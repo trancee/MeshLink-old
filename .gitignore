@@ -14,3 +14,5 @@ xcuserdata/
 # Maestro Runner
 drivers/
 reports/
+
+e2e-local.properties

@@ -157,6 +157,8 @@ layout. Key points for agents:
 | `RoutingEngine.kt` | Babel routing: Hello/Update propagation, feasibility condition, route cache |
 | `PowerCoordinator.kt` | Battery-adaptive power modes with hysteresis |
 | `Compressor.kt` | Payload compression expect/actual (raw DEFLATE RFC 1951) |
+| `IosBleTransport.kt` | iOS BLE transport — CoreBluetooth central + peripheral |
+| `BleTransport.kt` | Android BLE transport — GATT client/server + scanner/advertiser |
 
 ### Expect/Actual Pattern
 
@@ -202,6 +204,24 @@ UI flows against the sample app using `maestro-runner`. It triggers on changes
 to `meshlink-sample/`, `maestro/`, or itself, and can be triggered manually via
 `workflow_dispatch`. Android flows run on an emulator; iOS flows run on a
 simulator.
+
+### Multi-Device BLE E2E Tests (`meshlink-appium/`)
+
+The `meshlink-appium` module runs multi-device E2E tests on **physical Android
+and iOS devices** over real BLE using `maestro-runner`. No Appium or Selenium—
+only JUnit 5 + ProcessBuilder. See [`meshlink-appium/README.md`](meshlink-appium/README.md).
+
+```bash
+# Auto-discovers connected devices, builds apps, runs tests
+./gradlew :meshlink-appium:test
+```
+
+Key features:
+- **Auto-discovery** of connected physical devices (`adb devices` + `xcrun xctrace`)
+- **Random device selection** with optional seed for reproducibility
+- **Auto-build** of Android APK and iOS .app before tests
+- **Cross-platform** flows with localized permission handling
+- **Device log capture** (logcat / idevicesyslog) filtered to MeshLink tags
 
 ## Error Handling
 

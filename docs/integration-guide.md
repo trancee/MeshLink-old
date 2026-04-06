@@ -484,3 +484,38 @@ for the full 6-state lifecycle and transition rules.
   buffer is above 80%.
 - **Configure `circuitBreakerMaxFailures`** — automatically stop sending to
   persistently failing peers.
+
+## Platform-Specific BLE Notes
+
+### Android
+
+- **BLE advertisement size limit:** Legacy BLE scan responses are limited to
+  31 bytes. The 16-byte MeshLink advertisement payload + 128-bit service UUID
+  exceeds this limit. The transport automatically retries without service data
+  in the scan response when `DATA_TOO_LARGE` is reported. Peers still discover
+  each other via the service UUID; the full advertisement payload is exchanged
+  after GATT connection.
+- **Permissions:** Android 12+ requires `BLUETOOTH_SCAN`, `BLUETOOTH_CONNECT`,
+  `BLUETOOTH_ADVERTISE`, and `ACCESS_FINE_LOCATION` runtime permissions.
+  Pre-grant these in CI via `adb shell pm grant`.
+- **GATT write type:** The transport uses write-with-response (ATT Write
+  Request) for reliable cross-platform delivery. Write-without-response caused
+  silent data loss on iOS receivers.
+
+### iOS
+
+- **Bluetooth permission:** The system Bluetooth permission dialog appears when
+  the app first accesses CoreBluetooth (on `start()`). This is a one-time
+  dialog per app install.
+- **BLE advertisement service data:** The `kCBAdvDataServiceData` dictionary
+  must use `CBUUID.UUIDString` (NSString) keys, not `CBUUID` objects.
+  CoreBluetooth's internal XPC serialization calls `UTF8String` on dictionary
+  keys; `CBUUID` does not implement this selector.
+- **GATT write characteristics:** Data write characteristics must include
+  `CBCharacteristicPropertyWrite` (not just `WriteWithoutResponse`) for the
+  `didReceiveWriteRequests` delegate to fire on incoming writes.
+- **WDA on physical devices:** When running UI tests with maestro-runner on
+  physical iOS devices, the developer certificate must be trusted on the device
+  (Settings → General → VPN & Device Management → Trust). The WebDriverAgent
+  bundle ID must also be changed from the default
+  `com.facebook.WebDriverAgentRunner` to a unique identifier.

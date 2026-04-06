@@ -443,7 +443,8 @@ class AndroidBleTransport(
         service.addCharacteristic(
             BluetoothGattCharacteristic(
                 dataWriteUuid,
-                BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE,
+                BluetoothGattCharacteristic.PROPERTY_WRITE or
+                    BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE,
                 BluetoothGattCharacteristic.PERMISSION_WRITE,
             ),
         )
@@ -505,9 +506,22 @@ class AndroidBleTransport(
 
             when (characteristic.uuid) {
                 controlWriteUuid, dataWriteUuid -> {
-                    _incomingData.tryEmit(
-                        IncomingData(addressToBytes(device.address), data),
-                    )
+                    val address = device.address
+                    val peerId = addressToBytes(address)
+
+                    // Register the device as a peer if not already tracked.
+                    // This handles the case where a remote device connects to
+                    // our GATT server before we discover it via scanning.
+                    if (!peerLastSeen.containsKey(address)) {
+                        logD { "Registering unknown GATT client $address as peer" }
+                        peerLastSeen[address] = System.currentTimeMillis()
+                        peerDevices[address] = device
+                        _advertisementEvents.tryEmit(
+                            AdvertisementEvent(peerId, ByteArray(0)),
+                        )
+                    }
+
+                    _incomingData.tryEmit(IncomingData(peerId, data))
                 }
             }
         }
@@ -644,7 +658,9 @@ class AndroidBleTransport(
         pendingWrites[address] = writeDeferred
 
         characteristic.value = data
-        characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+        characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+
+        logD { "GATT client: writing ${data.size}B to $address (write-with-response)" }
 
         if (!gatt.writeCharacteristic(characteristic)) {
             pendingWrites.remove(address)

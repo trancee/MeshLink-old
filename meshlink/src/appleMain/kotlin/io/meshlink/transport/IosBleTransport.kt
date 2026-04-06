@@ -228,7 +228,10 @@ class IosBleTransport(
 
         val peripheral = connectedPeripherals[peerIdHex]
             ?: findPeripheralForPeer(peerId)
-            ?: return
+        if (peripheral == null) {
+            logD("sendToPeer: no peripheral found for $peerIdHex")
+            return
+        }
 
         // Connect and discover if not already connected
         if (peripheral.state != CBPeripheralStateConnected) {
@@ -236,8 +239,13 @@ class IosBleTransport(
         }
 
         val peripheralUUID = peripheral.identifier.UUIDString
-        val writeChar = discoveredWriteCharacteristics[peripheralUUID] ?: return
+        val writeChar = discoveredWriteCharacteristics[peripheralUUID]
+        if (writeChar == null) {
+            logD("sendToPeer: no write characteristic for $peripheralUUID")
+            return
+        }
 
+        logD("sendToPeer: writing ${data.size}B to $peerIdHex")
         peripheral.writeValue(
             data.toNSData(),
             forCharacteristic = writeChar,
@@ -355,7 +363,7 @@ class IosBleTransport(
 
         val dataWriteChar = CBMutableCharacteristic(
             type = dataWriteUUID,
-            properties = CBCharacteristicPropertyWriteWithoutResponse,
+            properties = CBCharacteristicPropertyWrite or CBCharacteristicPropertyWriteWithoutResponse,
             value = null,
             permissions = 0x02u, // CBAttributePermissionsWriteable
         )
@@ -538,6 +546,24 @@ class IosBleTransport(
                 val peerId = derivePeerIdFromUUID(attRequest.central.identifier)
 
                 logD("Received write from $centralId, ${data.size} bytes")
+
+                // Register the central as a known peer if not already tracked.
+                // This handles the case where the GATT server receives data from
+                // a device before the scanner discovers it, which happens when
+                // the remote device connects to us before we scan it.
+                val peerIdHex = peerId.toHexString()
+                if (!knownPeers.containsKey(centralId)) {
+                    logD("Registering unknown central $centralId as peer $peerIdHex")
+                    // We can't create a TrackedPeer without a CBPeripheral, but we
+                    // need the peer in connectedPeripherals for sendToPeer to work.
+                    // The scanner will fill in the TrackedPeer when it discovers this device.
+                }
+
+                // Emit the advertisement event so MeshLink knows about this peer
+                // even if the scanner hasn't seen it yet.
+                _advertisementEvents.tryEmit(
+                    AdvertisementEvent(peerId = peerId, advertisementPayload = ByteArray(0)),
+                )
 
                 _incomingData.tryEmit(
                     IncomingData(peerId = peerId, data = data),

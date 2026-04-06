@@ -33,6 +33,14 @@ Broadcast as BLE service data in the scan response for peer discovery. Not
 framed with a type byte — this is a standalone payload carried inside a
 Service Data AD structure with the MeshLink 128-bit service UUID.
 
+> **Legacy BLE advertising limit:** The scan response is limited to 31 bytes.
+> With a 128-bit service UUID (16B) + 16B payload + 2B overhead = 34B, the
+> payload exceeds this limit on devices that do not support BLE 5.0 Extended
+> Advertising. The Android transport handles this gracefully: if advertising
+> fails with `DATA_TOO_LARGE`, it retries without service data in the scan
+> response. Peers can still discover each other via the service UUID; the
+> full advertisement payload is exchanged after GATT connection.
+
 **Source:** `AdvertisementCodec.kt` · `SIZE = 16`
 
 ```mermaid

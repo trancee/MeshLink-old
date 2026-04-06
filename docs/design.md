@@ -150,7 +150,15 @@ Base UUID: `7F3Axxxx-8FC5-11EC-B909-0242AC120002` (random 128-bit UUID with the 
 | **Data Write** | Central → Peripheral | Data chunks, chunk ACKs, delivery ACKs |
 | **Data Notify** | Peripheral → Central | Data chunks, chunk ACKs, delivery ACKs |
 
-**GATT write type semantics:** Control characteristics (0x0001–0x0002) use **write-with-response** (ATT Write Request) — handshake and control messages are low-frequency, high-importance, and cannot tolerate silent loss. Data characteristics (0x0003–0x0004) use **write-without-response** (ATT Write Command) — chunk transfers are high-frequency and protected by SACK retransmission, so the ~15ms per-write ATT round-trip is unnecessary overhead. This split maximizes data throughput while ensuring control-plane reliability.
+**GATT write type semantics:** All characteristics use **write-with-response** (ATT Write Request) by default. Both control and data write characteristics advertise `PROPERTY_WRITE | PROPERTY_WRITE_NO_RESPONSE` so clients may optionally use write-without-response for throughput-sensitive workloads, but the default transport implementation uses write-with-response for reliable delivery across all platforms. This ensures iOS CoreBluetooth's `didReceiveWriteRequests` delegate fires for every write, which is required for cross-platform interoperability.
+
+> **Design note:** An earlier design used write-without-response for data
+> characteristics to avoid the ~15ms ATT round-trip. In practice this caused
+> silent data loss on iOS (CoreBluetooth does not deliver write-without-response
+> data to the `didReceiveWriteRequests` callback when the characteristic only
+> declares `CBCharacteristicPropertyWriteWithoutResponse`). The throughput
+> impact of write-with-response is negligible at typical BLE mesh message sizes
+> and is compensated by SACK-based retransmission at the protocol layer.
 
 Every write/notification carries a **1-byte type prefix** identifying the message type. See [wire-format-spec.md § Message Types](wire-format-spec.md#message-types) for the complete type table and byte layouts.
 
