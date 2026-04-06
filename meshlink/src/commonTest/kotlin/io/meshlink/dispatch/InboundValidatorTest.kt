@@ -49,6 +49,7 @@ class InboundValidatorTest {
         return validator to diagnosticSink
     }
 
+    @Suppress("DEPRECATION")
     private fun DiagnosticSink.drain(): List<DiagnosticEvent> {
         val events = mutableListOf<DiagnosticEvent>()
         drainTo(events)

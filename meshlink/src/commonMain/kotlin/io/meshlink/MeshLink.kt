@@ -313,7 +313,7 @@ class MeshLink(
         protocolVersion = config.protocolVersion,
         isPaused = { pauseManager.isPaused },
         localPowerMode = { powerCoordinator.currentMode.ordinal },
-        localKeyHash = { localPublicKeyHash()?.copyOfRange(0, AdvertisementCodec.KEY_HASH_SIZE) ?: ByteArray(0) },
+        localKeyHash = { localPublicKeyHash().copyOfRange(0, AdvertisementCodec.KEY_HASH_SIZE) },
         localMeshHash = AdvertisementCodec.meshHash(config.appId),
     )
 

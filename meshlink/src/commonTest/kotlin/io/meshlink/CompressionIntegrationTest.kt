@@ -14,6 +14,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class CompressionIntegrationTest {
 
     private val peerIdAlice = ByteArray(12) { (0xA0 + it).toByte() }
