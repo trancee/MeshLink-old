@@ -733,7 +733,7 @@ Returns the optimal `CryptoProvider` for the current platform:
 - **JVM/Desktop:** `JvmCryptoProvider` (Java 21 JCA — Ed25519, X25519, ChaCha20-Poly1305, SHA-256)
 - **Android API 33+:** `AndroidJcaCryptoProvider` (JCA with hardware-accelerated Ed25519/X25519), with fallback to `PureKotlinCryptoProvider` if JCA initialization fails
 - **Android API 26–32:** `PureKotlinCryptoProvider` (JCA lacks Ed25519/X25519 before API 33)
-- **Apple (iOS/macOS):** `PureKotlinCryptoProvider` (pure Kotlin, no CryptoKit interop)
+- **Apple (iOS/macOS):** `AppleCryptoKitProvider` (hardware-accelerated CryptoKit via Swift static library bridge — Curve25519.Signing, Curve25519.KeyAgreement, ChaChaPoly, SHA256, HKDF)
 - **Linux:** `PureKotlinCryptoProvider`
 
 **Associated type:**

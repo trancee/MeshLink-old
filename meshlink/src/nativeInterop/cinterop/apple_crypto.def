@@ -1,0 +1,53 @@
+// C declarations for the CryptoKit Swift bridge (MeshLinkCrypto.swift).
+// These functions are compiled from Swift with @_cdecl and linked as a
+// static library. The cinterop tool uses these declarations to generate
+// Kotlin/Native bindings.
+//
+// Linked frameworks: CryptoKit (via Swift static library)
+linkerOpts = -framework CryptoKit
+
+---
+
+#include <stdint.h>
+
+// ── Ed25519 ──────────────────────────────────────────────────
+// Returns 0 on success, -1 on failure.
+int32_t meshlink_ed25519_generate(uint8_t *pub_out, uint8_t *priv_out);
+int32_t meshlink_ed25519_sign(const uint8_t *priv_key, const uint8_t *message,
+                              int32_t message_len, uint8_t *sig_out);
+// Returns 1 = valid, 0 = invalid, -1 = error.
+int32_t meshlink_ed25519_verify(const uint8_t *pub_key, const uint8_t *message,
+                                int32_t message_len, const uint8_t *signature);
+
+// ── X25519 ───────────────────────────────────────────────────
+// Returns 0 on success, -1 on failure.
+int32_t meshlink_x25519_generate(uint8_t *pub_out, uint8_t *priv_out);
+// Returns 0 on success, -1 on failure, -2 on all-zero secret (RFC 7748 §6.1).
+int32_t meshlink_x25519_shared_secret(const uint8_t *priv_key,
+                                      const uint8_t *pub_key,
+                                      uint8_t *secret_out);
+
+// ── ChaCha20-Poly1305 ───────────────────────────────────────
+// Encrypt: returns output length (plaintext_len + 16) on success, -1 on failure.
+// Output format: ciphertext || 16-byte Poly1305 tag.
+int32_t meshlink_chacha20_seal(const uint8_t *key, const uint8_t *nonce,
+                               const uint8_t *plaintext, int32_t plaintext_len,
+                               const uint8_t *aad, int32_t aad_len,
+                               uint8_t *out);
+// Decrypt: returns plaintext length on success, -1 on failure.
+// Input format: ciphertext || 16-byte Poly1305 tag.
+int32_t meshlink_chacha20_open(const uint8_t *key, const uint8_t *nonce,
+                               const uint8_t *ciphertext_and_tag,
+                               int32_t ct_len,
+                               const uint8_t *aad, int32_t aad_len,
+                               uint8_t *out);
+
+// ── SHA-256 ──────────────────────────────────────────────────
+void meshlink_sha256(const uint8_t *data, int32_t data_len, uint8_t *hash_out);
+
+// ── HKDF-SHA256 ──────────────────────────────────────────────
+// Returns 0 on success, -1 on failure.
+int32_t meshlink_hkdf_sha256(const uint8_t *ikm, int32_t ikm_len,
+                             const uint8_t *salt, int32_t salt_len,
+                             const uint8_t *info, int32_t info_len,
+                             int32_t output_len, uint8_t *out);

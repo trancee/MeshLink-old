@@ -1,3 +1,4 @@
+import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
 import org.jetbrains.kotlin.gradle.plugin.mpp.apple.XCFramework
 
 plugins {
@@ -50,6 +51,96 @@ kotlin {
             baseName = "MeshLink"
             isStatic = true
             xcf.add(this)
+        }
+    }
+
+    // ── CryptoKit Swift bridge for Apple targets ────────────────
+    // Compile MeshLinkCrypto.swift into a per-target static library,
+    // then link it into every Apple binary via cinterop.
+    val swiftSourceFile = file("src/nativeInterop/swift/MeshLinkCrypto.swift")
+    val swiftBuildDir = layout.buildDirectory.dir("swift").get().asFile
+
+    fun appleTargetTriple(target: KotlinNativeTarget): String = when (target.name) {
+        "iosArm64" -> "arm64-apple-ios14.0"
+        "iosSimulatorArm64" -> "arm64-apple-ios14.0-simulator"
+        "macosArm64" -> "arm64-apple-macos11.0"
+        else -> error("Unknown Apple target: ${target.name}")
+    }
+
+    fun appleSdk(target: KotlinNativeTarget): String = when (target.name) {
+        "iosArm64" -> "iphoneos"
+        "iosSimulatorArm64" -> "iphonesimulator"
+        "macosArm64" -> "macosx"
+        else -> error("Unknown Apple target: ${target.name}")
+    }
+
+    fun appleSwiftPlatform(target: KotlinNativeTarget): String = when (target.name) {
+        "iosArm64" -> "iphoneos"
+        "iosSimulatorArm64" -> "iphonesimulator"
+        "macosArm64" -> "macosx"
+        else -> error("Unknown Apple target: ${target.name}")
+    }
+
+    val appleTargets = listOf(
+        kotlin.targets.getByName("iosArm64") as KotlinNativeTarget,
+        kotlin.targets.getByName("iosSimulatorArm64") as KotlinNativeTarget,
+        kotlin.targets.getByName("macosArm64") as KotlinNativeTarget,
+    )
+
+    for (target in appleTargets) {
+        val targetDir = File(swiftBuildDir, target.name)
+        val staticLib = File(targetDir, "libMeshLinkCrypto.a")
+
+        // Task: compile Swift → static library
+        val compileTask = tasks.register<Exec>("compileSwiftCrypto_${target.name}") {
+            group = "build"
+            description = "Compile CryptoKit Swift bridge for ${target.name}"
+            inputs.file(swiftSourceFile)
+            outputs.file(staticLib)
+            doFirst { targetDir.mkdirs() }
+            val sdkName = appleSdk(target)
+            val triple = appleTargetTriple(target)
+            val swiftSrc = swiftSourceFile.absolutePath
+            val libOut = staticLib.absolutePath
+            // Use shell command substitution so xcrun runs at execution
+            // time, not configuration time (configuration-cache safe).
+            commandLine(
+                "/bin/sh", "-c",
+                "xcrun --sdk $sdkName swiftc" +
+                    " -emit-library -static" +
+                    " -target $triple" +
+                    " -sdk \$(xcrun --sdk $sdkName --show-sdk-path)" +
+                    " -O" +
+                    " -module-name MeshLinkCrypto" +
+                    " -o $libOut" +
+                    " $swiftSrc",
+            )
+        }
+
+        // Add cinterop + linker configuration
+        target.compilations.getByName("main") {
+            cinterops {
+                val apple_crypto by creating {
+                    defFile("src/nativeInterop/cinterop/apple_crypto.def")
+                    // Ensure Swift library is compiled before cinterop runs
+                    tasks.named(interopProcessingTaskName) {
+                        dependsOn(compileTask)
+                    }
+                }
+            }
+        }
+
+        // Link the static library and Swift runtime into all binaries for this target
+        val swiftPlatform = appleSwiftPlatform(target)
+        target.binaries.all {
+            linkerOpts(
+                "-L${targetDir.absolutePath}",
+                "-lMeshLinkCrypto",
+                // Swift toolchain compatibility libraries (required when
+                // linking a Swift static lib into a non-Swift binary).
+                "-L/usr/lib/swift",
+                "-L${System.getenv("DEVELOPER_DIR") ?: "/Applications/Xcode.app/Contents/Developer"}/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$swiftPlatform",
+            )
         }
     }
 
