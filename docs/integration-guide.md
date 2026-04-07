@@ -489,12 +489,12 @@ for the full 6-state lifecycle and transition rules.
 
 ### Android
 
-- **BLE advertisement size limit:** Legacy BLE scan responses are limited to
-  31 bytes. The 16-byte MeshLink advertisement payload + 128-bit service UUID
-  exceeds this limit. The transport automatically retries without service data
-  in the scan response when `DATA_TOO_LARGE` is reported. Peers still discover
-  each other via the service UUID; the full advertisement payload is exchanged
-  after GATT connection.
+- **BLE advertisement payload:** The 16-byte advertisement payload is encoded
+  as a second 128-bit service UUID alongside the 32-bit advertisement UUID
+  (`0x4d455348` = `"MESH"`) via `GattConstants.payloadToUuid()`. Both fit in a
+  single 27-byte ad packet (flags 3B + 32-bit UUID 6B + 128-bit data UUID 18B).
+  No scan response is used. The 32-bit UUID is used for scan filtering;
+  the 128-bit UUID carries version, power mode, mesh hash, and key hash.
 - **Permissions:** Android 12+ requires `BLUETOOTH_SCAN`, `BLUETOOTH_CONNECT`,
   `BLUETOOTH_ADVERTISE`, and `ACCESS_FINE_LOCATION` runtime permissions.
   Pre-grant these in CI via `adb shell pm grant`.
@@ -514,8 +514,10 @@ for the full 6-state lifecycle and transition rules.
 - **GATT write characteristics:** Data write characteristics must include
   `CBCharacteristicPropertyWrite` (not just `WriteWithoutResponse`) for the
   `didReceiveWriteRequests` delegate to fire on incoming writes.
-- **WDA on physical devices:** When running UI tests with maestro-runner on
-  physical iOS devices, the developer certificate must be trusted on the device
-  (Settings → General → VPN & Device Management → Trust). The WebDriverAgent
-  bundle ID must also be changed from the default
-  `com.facebook.WebDriverAgentRunner` to a unique identifier.
+- **WDA on physical devices:** When running E2E tests with maestro-runner on
+  physical iOS devices, WDA (WebDriverAgent) is automatically built and
+  installed before the first test. The developer certificate must be trusted
+  on the device (Settings → General → VPN & Device Management → Trust). The
+  WDA bundle ID must be changed from the default
+  `com.facebook.WebDriverAgentRunner` to a unique identifier (set
+  `ios.wdaBundleId` in `e2e-local.properties`).

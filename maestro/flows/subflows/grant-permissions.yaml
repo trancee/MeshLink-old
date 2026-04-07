@@ -3,9 +3,8 @@ name: Grant Permissions
 tags:
   - subflow
 ---
-# Called only when a permission dialog is blocking mesh start.
+# Handle permission dialogs that block mesh start.
 # In CI, permissions are pre-granted via adb/simctl so this never runs.
-# Locally, this handles first-launch permission dialogs.
 
 # ── Android 12+ BLE permission dialogs ──
 - runFlow:
@@ -22,17 +21,16 @@ tags:
           text: "Allow"
           optional: true
       - tapOn:
-          text: "While using the app"
+          text: "While using the app|Bei Nutzung der App|Nur während der Nutzung"
           optional: true
       - tapOn:
-          text: "Precise"
+          text: "Precise|Genau"
           optional: true
 
-# ── iOS Bluetooth permission dialog ──
+# ── iOS system permission alerts ──
 - runFlow:
     when:
       platform: iOS
     commands:
-      - tapOn:
-          text: "OK"
-          optional: true
+      - acceptAlert:
+          timeout: 3000

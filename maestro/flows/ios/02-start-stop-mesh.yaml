@@ -5,7 +5,7 @@ tags:
   - lifecycle
   - ios
 ---
-- launchApp
+- runFlow: ../subflows/launch-app-ios.yaml
 
 # Verify initial state
 - assertVisible: "Start Mesh"

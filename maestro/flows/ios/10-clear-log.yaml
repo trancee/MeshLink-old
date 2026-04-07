@@ -4,7 +4,7 @@ tags:
   - messaging
   - ios
 ---
-- launchApp
+- runFlow: ../subflows/launch-app-ios.yaml
 
 # Start mesh to generate log entries
 - runFlow: ../subflows/start-mesh.yaml

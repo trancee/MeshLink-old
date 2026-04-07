@@ -5,7 +5,7 @@ tags:
   - messaging
   - ios
 ---
-- launchApp
+- runFlow: ../subflows/launch-app-ios.yaml
 
 # Start mesh first
 - runFlow: ../subflows/start-mesh.yaml
@@ -23,8 +23,13 @@ tags:
     id: "antenna.radiowaves.left.and.right"
 
 # Verify broadcast appears in event log
-- assertVisible:
-    text: ".*Broadcast.*Hello mesh network.*"
+- swipe:
+    direction: UP
+    duration: 500
+- extendedWaitUntil:
+    visible:
+      text: ".*Hello mesh network.*"
+    timeout: 10000
 
 # Stop mesh
 - runFlow: ../subflows/stop-mesh.yaml

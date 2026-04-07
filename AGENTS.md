@@ -205,22 +205,23 @@ to `meshlink-sample/`, `maestro/`, or itself, and can be triggered manually via
 `workflow_dispatch`. Android flows run on an emulator; iOS flows run on a
 simulator.
 
-### Multi-Device BLE E2E Tests (`meshlink-appium/`)
+### Multi-Device BLE E2E Tests (`meshlink-e2e/`)
 
-The `meshlink-appium` module runs multi-device E2E tests on **physical Android
+The `meshlink-e2e` module runs multi-device E2E tests on **physical Android
 and iOS devices** over real BLE using `maestro-runner`. No Appium or Selenium—
-only JUnit 5 + ProcessBuilder. See [`meshlink-appium/README.md`](meshlink-appium/README.md).
+only JUnit 5 + ProcessBuilder. See [`meshlink-e2e/README.md`](meshlink-e2e/README.md).
 
 ```bash
 # Auto-discovers connected devices, builds apps, runs tests
-./gradlew :meshlink-appium:test
+./gradlew :meshlink-e2e:test
 ```
 
 Key features:
 - **Auto-discovery** of connected physical devices (`adb devices` + `xcrun xctrace`)
 - **Random device selection** with optional seed for reproducibility
 - **Auto-build** of Android APK and iOS .app before tests
-- **Cross-platform** flows with localized permission handling
+- **Automatic WDA setup** on iOS (built once, reused for all tests)
+- **Cross-platform** flows with localized permission handling (EN/DE/FR/ES/IT)
 - **Device log capture** (logcat / idevicesyslog) filtered to MeshLink tags
 
 ## Error Handling

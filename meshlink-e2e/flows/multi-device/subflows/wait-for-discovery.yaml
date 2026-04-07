@@ -1,0 +1,17 @@
+appId: io.meshlink.sample
+name: "[Multi] Wait for Peer Discovery"
+tags:
+  - subflow
+  - multi-device
+---
+# Wait up to 90s for BLE peer discovery.
+# The discovery log entry contains "🔵" (blue circle emoji) which is unique
+# to peer discovery events. Health card text like "Connected peers:" does
+# NOT contain this emoji, preventing false-positive matches.
+# Scroll down first to ensure the event log area is visible.
+- swipe:
+    direction: UP
+    duration: 300
+- extendedWaitUntil:
+    visible: "🔵"
+    timeout: 90000

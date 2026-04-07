@@ -227,6 +227,15 @@ final class MeshLinkViewModel: ObservableObject {
 
         collectFlow(meshLink.diagnosticEvents) { [weak self] (event: DiagnosticEvent) in
             guard let self else { return }
+            let emoji: String
+            switch event.severity.name {
+            case "WARN":  emoji = "⚠️"
+            case "ERROR": emoji = "❌"
+            case "FATAL": emoji = "💥"
+            default:      emoji = "ℹ️"
+            }
+            let detail = (event.payload["message"] as? String) ?? ""
+            self.log("\(emoji) [\(event.code.name)] \(detail)")
             self.diagnosticCounter += 1
             let entry = DiagnosticEntry(
                 id: "\(event.monotonicMillis)-\(event.code.name)-\(self.diagnosticCounter)",
@@ -299,7 +308,6 @@ private func collectFlow<T: AnyObject>(
         do {
             try await flow.collect(collector: collector)
         } catch {
-            print("Flow collection ended: \(error.localizedDescription)")
         }
     }
 }

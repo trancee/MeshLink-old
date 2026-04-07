@@ -97,7 +97,7 @@ class MeshLinkViewModel(application: Application) : AndroidViewModel(application
                 when (event) {
                     is PeerEvent.Found -> {
                         val hexId = event.peerId.toHex()
-                        log("🔵 Peer discovered: $hexId")
+                        log("🔵 Peer found: $hexId")
                         _discoveredPeers.update { peers ->
                             // Simulated RSSI — a real transport would supply the actual value.
                             val rssi = (-90..-40).random()
@@ -137,6 +137,14 @@ class MeshLinkViewModel(application: Application) : AndroidViewModel(application
         }
         viewModelScope.launch {
             meshLink.diagnosticEvents.collect { event ->
+                val emoji = when (event.severity) {
+                    Severity.INFO -> "ℹ️"
+                    Severity.WARN -> "⚠️"
+                    Severity.ERROR -> "❌"
+                    Severity.FATAL -> "💥"
+                }
+                val detail = event.payload["message"] ?: ""
+                log("$emoji [${event.code}] $detail")
                 _diagnosticEvents.update { events ->
                     (events + event).takeLast(500)
                 }

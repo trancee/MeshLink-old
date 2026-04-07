@@ -1,0 +1,41 @@
+# Gherkin: Scenario: Bidirectional messaging between two peers
+#
+# Role: DEVICE_A — sends "from alice", receives "from bob".
+
+appId: io.meshlink.sample
+name: "[Bidirectional] Device A"
+tags:
+  - multi-device
+  - messaging
+timeout: 180000
+onFlowComplete:
+  - stopApp
+---
+- runFlow: subflows/start-mesh-fresh.yaml
+- runFlow: subflows/wait-for-discovery.yaml
+- waitForAnimationToEnd
+
+# Select the peer
+- tapOn:
+    text: ".*Broadcast.*"
+- waitForAnimationToEnd
+- tapOn:
+    text: ".*…"
+
+# Send message
+- tapOn: "Message"
+- inputText: "from alice"
+- hideKeyboard
+- tapOn:
+    text: "^Send$"
+
+- extendedWaitUntil:
+    visible: "Sent"
+    timeout: 10000
+
+# Wait for message from device B
+- extendedWaitUntil:
+    visible: "from bob"
+    timeout: 60000
+
+- runFlow: subflows/stop-mesh.yaml

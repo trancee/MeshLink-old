@@ -1,0 +1,11 @@
+appId: io.meshlink.sample
+name: "[Multi] Stop Mesh"
+tags:
+  - subflow
+  - multi-device
+---
+- tapOn: "Stop Mesh"
+- extendedWaitUntil:
+    visible: "Start Mesh"
+    timeout: 15000
+- stopApp

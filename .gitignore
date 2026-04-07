@@ -15,4 +15,5 @@ xcuserdata/
 drivers/
 reports/
 
+# E2E local config (contains team IDs, device UDIDs)
 e2e-local.properties

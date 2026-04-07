@@ -1,0 +1,24 @@
+# Gherkin: Scenario: Broadcast reaches all neighbors
+#
+# Role: RECEIVER — starts mesh, waits for the broadcast.
+
+appId: io.meshlink.sample
+name: "[Broadcast] Receiver"
+tags:
+  - multi-device
+  - messaging
+  - broadcast
+timeout: 180000
+onFlowComplete:
+  - stopApp
+---
+- runFlow: subflows/start-mesh-fresh.yaml
+- runFlow: subflows/wait-for-discovery.yaml
+
+# Wait for broadcast message to arrive
+- extendedWaitUntil:
+    visible:
+        text: ".*hello everyone.*"
+    timeout: 60000
+
+- runFlow: subflows/stop-mesh.yaml

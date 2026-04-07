@@ -1,0 +1,39 @@
+# Gherkin: Scenario: Handshake diagnostic events are emitted during key exchange
+#   When two peers discover each other and the Noise XX handshake executes
+#   Then HANDSHAKE_EVENT diagnostics should appear
+#
+# Role: DEVICE — starts mesh, waits for discovery, checks diagnostics.
+# Both devices run this same flow.
+
+appId: io.meshlink.sample
+name: "[Handshake Diagnostics] Verify"
+tags:
+  - multi-device
+  - diagnostics
+  - handshake
+timeout: 180000
+onFlowComplete:
+  - stopApp
+---
+- runFlow: subflows/start-mesh-fresh.yaml
+- runFlow: subflows/wait-for-discovery.yaml
+
+# Wait for handshake to complete
+- waitForAnimationToEnd
+
+# Navigate to Diagnostics tab
+- tapOn:
+    text: "^Diagnostics$"
+- waitForAnimationToEnd
+
+# Verify HANDSHAKE_EVENT diagnostic was emitted
+- extendedWaitUntil:
+    visible:
+        text: ".*HANDSHAKE_EVENT.*"
+    timeout: 30000
+
+# Go back to Chat and stop
+- tapOn:
+    text: "^Chat$"
+- waitForAnimationToEnd
+- runFlow: subflows/stop-mesh.yaml

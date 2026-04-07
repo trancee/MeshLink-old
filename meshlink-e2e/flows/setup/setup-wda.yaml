@@ -1,0 +1,9 @@
+# Triggers WDA build/install + app installation on iOS.
+# Does NOT launch the app — the test flows handle that.
+# The assertTrue is a no-op that always passes.
+appId: io.meshlink.sample
+name: "[Setup] Build WDA and install app"
+tags:
+  - setup
+---
+- assertTrue: "true"

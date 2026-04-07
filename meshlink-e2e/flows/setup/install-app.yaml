@@ -1,0 +1,32 @@
+# Minimal flow for app installation + first-launch permission handling.
+# maestro-runner installs --app-file before executing commands.
+appId: io.meshlink.sample
+name: "[Setup] Install and verify app launch"
+tags:
+  - setup
+onFlowComplete:
+  - stopApp
+---
+- launchApp
+
+# Android: Google Play Protect "Send app for a security check?" dialog
+# Tap "Don't send" (last button). Localized: DE="Nicht senden", FR="Ne pas envoyer"
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - tapOn:
+          text: "Don't send|Nicht senden|Ne pas envoyer|No enviar|Non inviare"
+          optional: true
+
+# iOS: system alerts (Bluetooth permission) — acceptAlert only works on iOS
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - acceptAlert:
+          timeout: 3000
+      - acceptAlert:
+          timeout: 3000
+
+- assertVisible: "MeshLink Sample"

@@ -4,7 +4,7 @@ tags:
   - diagnostics
   - ios
 ---
-- launchApp
+- runFlow: ../subflows/launch-app-ios.yaml
 
 # Navigate to diagnostics
 - tapOn: "Diagnostics"

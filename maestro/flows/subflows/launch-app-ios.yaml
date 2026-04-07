@@ -1,0 +1,13 @@
+appId: io.meshlink.sample
+name: "[iOS] Launch App"
+tags:
+  - subflow
+  - ios
+---
+# Launch app and handle iOS system permission alerts.
+# acceptAlert taps the positive button (OK/Allow/Erlauben) in any language.
+- launchApp
+- acceptAlert:
+    timeout: 3000
+- acceptAlert:
+    timeout: 3000

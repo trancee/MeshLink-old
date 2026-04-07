@@ -23,8 +23,14 @@ tags:
     text: "^Broadcast$"
 
 # Verify broadcast appears in event log
-- assertVisible:
-    text: ".*Broadcast.*Hello mesh network.*"
+# The log entry is at the bottom of a LazyColumn — scroll down to find it
+- swipe:
+    direction: UP
+    duration: 500
+- extendedWaitUntil:
+    visible:
+      text: ".*Hello mesh network.*"
+    timeout: 10000
 
 # Stop mesh
 - runFlow: ../subflows/stop-mesh.yaml

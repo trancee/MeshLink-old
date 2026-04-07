@@ -1,0 +1,23 @@
+# Gherkin: Scenario: Mesh can be stopped and restarted with full functionality
+#
+# Role: RECEIVER — stays running the whole time, receives message after sender restarts.
+
+appId: io.meshlink.sample
+name: "[Restart] Receiver — stay running"
+tags:
+  - multi-device
+  - lifecycle
+timeout: 300000
+onFlowComplete:
+  - stopApp
+---
+- runFlow: subflows/start-mesh-fresh.yaml
+- runFlow: subflows/wait-for-discovery.yaml
+
+# Wait for the post-restart message
+- extendedWaitUntil:
+    visible:
+        text: ".*after restart.*"
+    timeout: 180000
+
+- runFlow: subflows/stop-mesh.yaml

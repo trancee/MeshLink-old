@@ -131,17 +131,18 @@ BLE is available on all modern iOS/Android devices, power-efficient, no pairing 
 
 Each MeshLink device exposes a single GATT service with **two characteristic pairs** (write + notify each):
 
-**GATT UUIDs:** MeshLink uses a single base UUID with 16-bit offsets for the service and characteristics:
+**GATT UUIDs:** All MeshLink UUIDs share the `4d455348` prefix (`"MESH"` in ASCII hex) with sequential offsets:
 
 | Resource | UUID |
 |----------|------|
-| **Service** | `0x7F3A` (16-bit, CRC-16/ARC of "MESH") |
-| **Control Write** | Base UUID + offset `0x0001` |
-| **Control Notify** | Base UUID + offset `0x0002` |
-| **Data Write** | Base UUID + offset `0x0003` |
-| **Data Notify** | Base UUID + offset `0x0004` |
+| **Advertisement** | `4d455348-0000-1000-8000-00805f9b34fb` (32-bit Bluetooth Base UUID) |
+| **Service** | `4d455348-0001-1000-8000-000000000000` |
+| **Control Write** | `4d455348-0002-1000-8000-000000000000` |
+| **Control Notify** | `4d455348-0003-1000-8000-000000000000` |
+| **Data Write** | `4d455348-0004-1000-8000-000000000000` |
+| **Data Notify** | `4d455348-0005-1000-8000-000000000000` |
 
-Base UUID: `7F3Axxxx-8FC5-11EC-B909-0242AC120002` (random 128-bit UUID with the 16-bit service UUID embedded at `xxxx`). The 16-bit service UUID `0x7F3A` is used in BLE advertisements for space efficiency (see §3 Protocol Versioning & Advertisement Layout).
+The advertisement UUID uses the Bluetooth Base UUID suffix (`-00805f9b34fb`) so BLE stacks recognize it as a 32-bit UUID (6 bytes in ads vs 18 bytes for 128-bit). The GATT service and characteristics use a custom suffix to avoid Bluetooth SIG reserved ranges.
 
 | Characteristic | Direction | Traffic |
 |----------------|-----------|---------|
@@ -314,13 +315,15 @@ Message IDs are **128-bit random** identifiers (16 bytes) generated from the pla
 
 Protocol version, mesh network hash, and key hash are bit-packed into the BLE advertisement payload (16 bytes total). See [wire-format-spec.md § BLE Advertisement Payload](wire-format-spec.md#ble-advertisement-payload-16-bytes) for the byte layout.
 
+**Advertisement encoding:** The 16-byte payload is carried as a **second 128-bit service UUID** alongside the 32-bit advertisement UUID (`0x4d455348` = `"MESH"`). Both fit in a single 27-byte ad packet (flags 3B + 32-bit UUID 6B + 128-bit data UUID 18B). No scan response is used. On the receiver, the data UUID is decoded back to 16 bytes via `GattConstants.uuidToPayload()`. The 32-bit UUID is used for scan filtering; the 128-bit UUID carries the payload.
+
 > **Unified peer ID:** The 12-byte key hash in the BLE advertisement is identical to the 12-byte wire protocol peer ID (first 12 bytes of SHA-256 of the X25519 public key). No dual-ID mapping is needed.
 
 **Mesh network isolation:** The advertisement includes a **16-bit FNV-1a hash of the `appId`** string. Scanning peers skip connections to devices with non-matching mesh hashes, isolating different apps at the BLE scan level — before any GATT connection or handshake occurs. When `appId` is null, the hash is `0x0000`, which matches all peers (backward compatible). As a second layer, inbound messages with a non-matching `appId` hash are silently dropped at the recipient.
 
 **Version pre-check:** The 4-bit version field in byte 0 allows scanning peers to determine the remote protocol version *before* connecting. If a peer scans an advertisement with an unsupported major version, it skips the connection entirely. Version negotiation occurs during the Noise XX handshake (see §12).
 
-**iOS background discoverability:** The scan response carries a duplicate of the 16-bit service UUID (`0x7F3A`) in a Complete List of 16-bit Service UUIDs AD structure, ensuring MeshLink peers remain discoverable regardless of iOS background state.
+**iOS background discoverability:** The advertisement carries the 32-bit service UUID (`0x4d455348`) as the primary service UUID AD structure, ensuring MeshLink peers remain discoverable regardless of iOS background state.
 
 > **Scaling note:** In multi-app deployments (10+ apps at a festival), per-message processing cost scales with total mesh-wide message volume. Monitor `bufferUtilizationPercent` and consider tuning rate limits.
 
@@ -1024,7 +1027,7 @@ Each BLE GATT connection between two mesh nodes follows a strict **connection es
 
 1. **BLE connect** — OS-level GATT connection (`connectionTimeout`, default 10s)
 2. **MTU negotiation** — request maximum MTU; reject if effective MTU < 100 bytes (`MTU_TOO_SMALL` diagnostic)
-3. **GATT service discovery** — `discoverServices()` → `discoverCharacteristics()` (10s timeout; failure → disconnect + `DISCOVERY_TIMEOUT` diagnostic). If the MeshLink service UUID (`0x7F3A`) is not found among discovered services → disconnect + `SERVICE_NOT_FOUND` diagnostic.
+3. **GATT service discovery** — `discoverServices()` → `discoverCharacteristics()` (10s timeout; failure → disconnect + `DISCOVERY_TIMEOUT` diagnostic). If the MeshLink service UUID is not found among discovered services → disconnect + `SERVICE_NOT_FOUND` diagnostic.
 4. **Noise XX handshake** — mutual authentication + key exchange (`handshakeTimeout`, default 8s)
 
 **Total budget:** 23 seconds maximum from scan to encrypted session. Each step must complete before the next begins. Failure at any step → disconnect + appropriate diagnostic event. No partial-step retry — reconnection occurs via normal BLE discovery.

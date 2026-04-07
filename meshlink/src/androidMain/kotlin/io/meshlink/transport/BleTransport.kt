@@ -71,11 +71,11 @@ class AndroidBleTransport(
         var debugLogging: Boolean = false
     }
 
-    private inline fun logD(msg: () -> String) {
+    private inline fun logD(crossinline msg: () -> String) {
         if (debugLogging) Log.d(TAG, msg())
     }
 
-    private inline fun logW(msg: () -> String) {
+    private inline fun logW(crossinline msg: () -> String) {
         if (debugLogging) Log.w(TAG, msg())
     }
 
@@ -213,23 +213,31 @@ class AndroidBleTransport(
             .setConnectable(BleConstants.ADVERTISE_CONNECTABLE)
             .build()
 
-        val data = AdvertiseData.Builder()
-            .addServiceUuid(ParcelUuid(serviceUuid))
-            .setIncludeDeviceName(false)
-            .setIncludeTxPowerLevel(false)
-            .build()
+        val advertisementUuid = UUID.fromString(GattConstants.ADVERTISEMENT_UUID)
 
-        val scanResponseBuilder = AdvertiseData.Builder()
+        // Single ad packet: 16-bit service UUID (4B) + 128-bit data UUID (18B) + flags (3B) = 25B
+        // No scan response needed.
+        val dataBuilder = AdvertiseData.Builder()
+            .addServiceUuid(ParcelUuid(advertisementUuid))
             .setIncludeDeviceName(false)
             .setIncludeTxPowerLevel(false)
-        if (advertisementServiceData.isNotEmpty()) {
-            scanResponseBuilder.addServiceData(ParcelUuid(serviceUuid), advertisementServiceData)
+        if (advertisementServiceData.size == 16) {
+            val dataUuid = UUID.fromString(GattConstants.payloadToUuid(advertisementServiceData))
+            dataBuilder.addServiceUuid(ParcelUuid(dataUuid))
+            logD {
+                "startAdvertising() — advertisementUUID=$advertisementUuid, dataUuid=$dataUuid, " +
+                    "mode=${BleConstants.ADVERTISE_MODE}, connectable=true"
+            }
+        } else {
+            logD {
+                "startAdvertising() — advertisementUUID=$advertisementUuid, " +
+                    "mode=${BleConstants.ADVERTISE_MODE}, connectable=true"
+            }
         }
-        val scanResponse = scanResponseBuilder.build()
+        val data = dataBuilder.build()
 
         try {
-            logD { "startAdvertising() — service=$serviceUuid, mode=${BleConstants.ADVERTISE_MODE}, connectable=true" }
-            adv.startAdvertising(settings, data, scanResponse, advertiseCallback)
+            adv.startAdvertising(settings, data, advertiseCallback)
         } catch (e: Exception) {
             logW { "⚠️ startAdvertising() threw: ${e::class.simpleName}: ${e.message}" }
         }
@@ -310,13 +318,20 @@ class AndroidBleTransport(
             .setReportDelay(BleConstants.SCAN_REPORT_DELAY_MS)
             .build()
 
-        val filter = ScanFilter.Builder()
+        val advertisementUuid = UUID.fromString(GattConstants.ADVERTISEMENT_UUID)
+        val filterAdvertisement = ScanFilter.Builder()
+            .setServiceUuid(ParcelUuid(advertisementUuid))
+            .build()
+        val filterService = ScanFilter.Builder()
             .setServiceUuid(ParcelUuid(serviceUuid))
             .build()
 
         try {
-            logD { "startScanning() — filter=service:$serviceUuid, mode=${BleConstants.SCAN_MODE}" }
-            sc.startScan(listOf(filter), settings, scanCallback)
+            logD {
+                "startScanning() — filters=[advertisementUUID:$advertisementUuid, " +
+                    "serviceUUID:$serviceUuid], mode=${BleConstants.SCAN_MODE}"
+            }
+            sc.startScan(listOf(filterAdvertisement, filterService), settings, scanCallback)
             logD { "✅ Scan started" }
         } catch (e: Exception) {
             logW { "⚠️ startScan() threw: ${e::class.simpleName}: ${e.message}" }
@@ -361,8 +376,15 @@ class AndroidBleTransport(
         peerDevices[address] = device
 
         val scanRecord = result.scanRecord
-        val payload = scanRecord
-            ?.getServiceData(ParcelUuid(serviceUuid))
+
+        // Extract advertisement payload from the second service UUID.
+        // The 16-byte payload is encoded as a 128-bit UUID (see GattConstants.payloadToUuid).
+        // Skip the 16-bit advertisement UUID used for scan filtering.
+        val advertisementUuid = UUID.fromString(GattConstants.ADVERTISEMENT_UUID)
+        val payload = scanRecord?.serviceUuids
+            ?.map { it.uuid }
+            ?.firstOrNull { it != serviceUuid && it != advertisementUuid }
+            ?.let { GattConstants.uuidToPayload(it.toString()) }
             ?: ByteArray(0)
 
         if (isNew) {
@@ -370,7 +392,7 @@ class AndroidBleTransport(
             val deviceName = scanRecord?.deviceName ?: "unknown"
             val serviceDataKeys = scanRecord?.serviceData?.keys?.joinToString { it.uuid.toString() } ?: "none"
             logD {
-                "📡 NEW peer discovered: $address ($deviceName), RSSI=${result.rssi}, " +
+                "📡 NEW peer found: $address ($deviceName), RSSI=${result.rssi}, " +
                     "serviceUUIDs=[$serviceUuids], serviceDataKeys=[$serviceDataKeys], payload=${payload.size}B"
             }
         } else {
@@ -383,6 +405,19 @@ class AndroidBleTransport(
     // =========================================================================
     // Peer Timeout Monitor
     // =========================================================================
+
+    /**
+     * Immediately emit a [PeerLostEvent] if the peer was tracked.
+     * Called on GATT disconnection (server or client side) so the upper
+     * layers learn about the lost peer without waiting for the sweep timer.
+     */
+    private fun emitPeerLost(address: String) {
+        if (peerLastSeen.remove(address) != null) {
+            logD { "🔴 Peer lost (GATT disconnect): $address" }
+            peerDevices.remove(address)
+            _peerLostEvents.tryEmit(PeerLostEvent(addressToBytes(address)))
+        }
+    }
 
     private fun startPeerTimeoutMonitor(scope: CoroutineScope) {
         scope.launch {
@@ -476,8 +511,15 @@ class AndroidBleTransport(
 
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
             logD { "GATT server: connection state change device=${device.address}, status=$status, newState=$newState" }
-            if (newState == BluetoothProfile.STATE_CONNECTED) {
-                peerDevices[device.address] = device
+            when (newState) {
+                BluetoothProfile.STATE_CONNECTED -> {
+                    peerDevices[device.address] = device
+                }
+                BluetoothProfile.STATE_DISCONNECTED -> {
+                    val address = device.address
+                    activeConnections.remove(address)?.close()
+                    emitPeerLost(address)
+                }
             }
         }
 
@@ -576,6 +618,7 @@ class AndroidBleTransport(
                     activeConnections.remove(address)
                     gatt.close()
                     cancelPendingWrite(address, "GATT error (status=$status)")
+                    emitPeerLost(address)
                     if (!servicesReady.isCompleted) {
                         servicesReady.completeExceptionally(
                             BleTransportException("GATT error connecting to $address (status=$status)"),
@@ -591,6 +634,7 @@ class AndroidBleTransport(
                         activeConnections.remove(address)
                         gatt.close()
                         cancelPendingWrite(address, "Disconnected from $address")
+                        emitPeerLost(address)
                         if (!servicesReady.isCompleted) {
                             servicesReady.completeExceptionally(
                                 BleTransportException("Connection lost to $address"),

@@ -1,0 +1,48 @@
+# Gherkin: Scenario: Mesh can be stopped and restarted with full functionality
+#
+# Role: SENDER — restarts mesh and sends a message after rediscovery.
+
+appId: io.meshlink.sample
+name: "[Restart] Sender — restart and send"
+tags:
+  - multi-device
+  - lifecycle
+timeout: 300000
+onFlowComplete:
+  - stopApp
+---
+- runFlow: subflows/start-mesh-fresh.yaml
+- runFlow: subflows/wait-for-discovery.yaml
+- waitForAnimationToEnd
+
+# Stop mesh
+- runFlow: subflows/stop-mesh.yaml
+
+# Wait briefly then restart
+- waitForAnimationToEnd
+- tapOn: "Start Mesh"
+- assertVisible: "Stop Mesh"
+
+# Wait for rediscovery
+- extendedWaitUntil:
+    visible: "Peer"
+    timeout: 90000
+- waitForAnimationToEnd
+
+# Select peer and send message
+- tapOn:
+    text: ".*Broadcast.*"
+- waitForAnimationToEnd
+- tapOn:
+    text: ".*…"
+- tapOn: "Message"
+- inputText: "after restart"
+- hideKeyboard
+- tapOn:
+    text: "^Send$"
+
+- extendedWaitUntil:
+    visible: "Sent"
+    timeout: 10000
+
+- runFlow: subflows/stop-mesh.yaml

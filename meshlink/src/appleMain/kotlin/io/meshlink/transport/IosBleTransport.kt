@@ -41,7 +41,6 @@ import platform.CoreBluetooth.CBService
 import platform.CoreBluetooth.CBUUID
 import platform.Foundation.NSData
 import platform.Foundation.NSError
-import platform.Foundation.NSLog
 import platform.Foundation.NSNumber
 import platform.Foundation.NSUUID
 import platform.Foundation.NSUserDefaults
@@ -99,9 +98,10 @@ class IosBleTransport(
         private const val USER_DEFAULTS_PEER_ID_KEY = "io.meshlink.localPeerId"
 
         /**
-         * Enable verbose BLE debug logging via NSLog.
+         * Enable verbose BLE debug logging.
          * Set to `true` to trace scanning, advertising, GATT connections,
-         * and data flow. Output appears in Xcode console.
+         * and data flow. On Apple platforms, output goes to stderr
+         * and is visible in macOS Console.app / Xcode console.
          *
          * ```swift
          * IosBleTransport.companion.debugLogging = true
@@ -111,12 +111,13 @@ class IosBleTransport(
     }
 
     private fun logD(msg: String) {
-        if (debugLogging) NSLog("$TAG: $msg")
+        if (debugLogging) println("D/$TAG: $msg")
     }
 
     // -- GATT UUIDs --
 
     private val serviceUUID = CBUUID.UUIDWithString(GattConstants.SERVICE_UUID)
+    private val advertisementUUID = CBUUID.UUIDWithString(GattConstants.ADVERTISEMENT_UUID)
     private val controlWriteUUID = CBUUID.UUIDWithString(GattConstants.CONTROL_WRITE_UUID)
     private val controlNotifyUUID = CBUUID.UUIDWithString(GattConstants.CONTROL_NOTIFY_UUID)
     private val dataWriteUUID = CBUUID.UUIDWithString(GattConstants.DATA_WRITE_UUID)
@@ -283,6 +284,18 @@ class IosBleTransport(
     // Peer sweep (timeout detection)
     // ========================
 
+    /**
+     * Immediately emit a [PeerLostEvent] if the peer was tracked.
+     * Called on GATT disconnection so the upper layers learn about
+     * the lost peer without waiting for the sweep timer.
+     */
+    private fun emitPeerLost(peripheralId: String) {
+        val peer = knownPeers.remove(peripheralId) ?: return
+        logD("\uD83D\uDD34 Peer lost (GATT disconnect): ${peer.peerId.toHexString()}")
+        connectedPeripherals.values.removeAll { it.identifier.UUIDString == peripheralId }
+        _peerLostEvents.tryEmit(PeerLostEvent(peer.peerId))
+    }
+
     private fun startPeerSweep() {
         peerSweepJob = scope.launch {
             while (isActive) {
@@ -301,10 +314,14 @@ class IosBleTransport(
             now - peer.lastSeenMillis > PEER_TIMEOUT_MS
         }
         for ((key, peer) in timedOut) {
-            logD("Peer timed out: ${peer.peerId.toHexString()}")
+            val elapsed = now - peer.lastSeenMillis
+            logD("🔴 Peer timed out: ${peer.peerId.toHexString()} (last seen ${elapsed}ms ago)")
             knownPeers.remove(key)
             connectedPeripherals.values.removeAll { it.identifier.UUIDString == key }
             _peerLostEvents.tryEmit(PeerLostEvent(peer.peerId))
+        }
+        if (debugLogging && knownPeers.isNotEmpty()) {
+            logD("Peer sweep: ${knownPeers.size} active peers tracked")
         }
     }
 
@@ -381,31 +398,43 @@ class IosBleTransport(
         )
 
         gattService = service
+        logD("GATT service setup: ${serviceUUID.UUIDString} (4 characteristics)")
         peripheralManager?.addService(service)
     }
 
     private fun startAdvertising() {
-        val advData = mutableMapOf<Any?, Any?>(
-            CBAdvertisementDataServiceUUIDsKey to listOf(serviceUUID),
-        )
-        if (advertisementServiceData.isNotEmpty()) {
-            advData["kCBAdvDataServiceData"] = mapOf<Any?, Any?>(
-                serviceUUID to advertisementServiceData.toNSData(),
+        // Advertise with the 16-bit UUID + encode the 16-byte advertisement
+        // payload as a second 128-bit UUID. Both fit in a single 25-byte ad
+        // packet (flags 3B + 16-bit UUID 4B + 128-bit UUID 18B = 25B).
+        val serviceUuids = mutableListOf<Any?>(advertisementUUID)
+        if (advertisementServiceData.size == 16) {
+            val dataUuidStr = GattConstants.payloadToUuid(advertisementServiceData)
+            val dataUuid = CBUUID.UUIDWithString(dataUuidStr)
+            serviceUuids.add(dataUuid)
+            logD(
+                "startAdvertising() — advertisementUUID={advertisementUUID.UUIDString}, " +
+                    "dataUUID=$dataUuidStr"
             )
+        } else {
+            logD("startAdvertising() — advertisementUUID={advertisementUUID.UUIDString}")
         }
-        logD(
-            "startAdvertising() — serviceUUID=${serviceUUID.UUIDString}, serviceData=${advertisementServiceData.size}B"
+
+        val advData = mapOf<Any?, Any?>(
+            CBAdvertisementDataServiceUUIDsKey to serviceUuids,
         )
         peripheralManager?.startAdvertising(advData)
-        logD("✅ Advertising started for service ${serviceUUID.UUIDString}")
     }
 
     private fun startScanning() {
+        logD(
+            "startScanning() — filters=[advertisementUUID:${advertisementUUID.UUIDString}, " +
+                "serviceUUID:${serviceUUID.UUIDString}], allowDuplicates=true"
+        )
         centralManager?.scanForPeripheralsWithServices(
-            serviceUUIDs = listOf(serviceUUID),
+            serviceUUIDs = listOf(advertisementUUID, serviceUUID),
             options = mapOf<Any?, Any?>(CBCentralManagerScanOptionAllowDuplicatesKey to true),
         )
-        logD("Started scanning for service ${serviceUUID.UUIDString}")
+        logD("✅ Scan started")
     }
 
     // ========================
@@ -425,7 +454,7 @@ class IosBleTransport(
                 else -> "state(${central.state})"
             }
             // Always log — critical for diagnosing BLE issues
-            NSLog("$TAG: Central manager state: $stateName")
+            println("I/$TAG: Central manager state: $stateName")
             if (central.state == CBCentralManagerStatePoweredOn) {
                 centralManagerReady = true
                 startScanning()
@@ -450,7 +479,8 @@ class IosBleTransport(
                 existing.lastSeenMillis = now
                 // Suppress repeated "Peer seen" logs — they fire on every scan cycle
             } else {
-                logD("📡 NEW peer discovered: $peripheralUUID, RSSI=$RSSI, payload=${advertisementPayload.size}B")
+                logD("📡 NEW peer found: $peripheralUUID, RSSI=$RSSI, payload=${advertisementPayload.size}B")
+                logD("connectToDevice: $peripheralUUID")
                 knownPeers[peripheralUUID] = TrackedPeer(
                     peerId = peerId,
                     peripheral = didDiscoverPeripheral,
@@ -471,7 +501,8 @@ class IosBleTransport(
             central: CBCentralManager,
             didConnectPeripheral: CBPeripheral,
         ) {
-            logD("Connected to ${didConnectPeripheral.identifier.UUIDString}")
+            logD("GATT client: connected to ${didConnectPeripheral.identifier.UUIDString}")
+            logD("GATT client: discovering services...")
             didConnectPeripheral.discoverServices(listOf(serviceUUID))
         }
 
@@ -482,7 +513,8 @@ class IosBleTransport(
             error: NSError?,
         ) {
             logD(
-                "Failed to connect: ${didFailToConnectPeripheral.identifier.UUIDString}, error: ${error?.localizedDescription}",
+                "⚠️ GATT client: connection failed: ${didFailToConnectPeripheral.identifier.UUIDString}, " +
+                    "error: ${error?.localizedDescription}",
             )
         }
 
@@ -493,8 +525,9 @@ class IosBleTransport(
             error: NSError?,
         ) {
             val id = didDisconnectPeripheral.identifier.UUIDString
-            logD("Disconnected from $id, error: ${error?.localizedDescription}")
+            logD("GATT client: disconnected from $id, error: ${error?.localizedDescription}")
             discoveredWriteCharacteristics.remove(id)
+            emitPeerLost(id)
         }
     }
 
@@ -527,10 +560,10 @@ class IosBleTransport(
             error: NSError?,
         ) {
             if (error != null) {
-                logD("Failed to add service: ${error.localizedDescription}")
+                logD("⚠️ GATT server: failed to add service: ${error.localizedDescription}")
                 return
             }
-            logD("Service added successfully")
+            logD("GATT server: service added successfully")
             startAdvertising()
         }
 
@@ -545,7 +578,7 @@ class IosBleTransport(
 
                 val peerId = derivePeerIdFromUUID(attRequest.central.identifier)
 
-                logD("Received write from $centralId, ${data.size} bytes")
+                logD("GATT server: write from $centralId, ${data.size}B")
 
                 // Register the central as a known peer if not already tracked.
                 // This handles the case where the GATT server receives data from
@@ -582,10 +615,34 @@ class IosBleTransport(
             error: NSError?,
         ) {
             if (error != null) {
-                logD("Failed to start advertising: ${error.localizedDescription}")
+                logD("⚠️ Advertising failed: ${error.localizedDescription}")
             } else {
-                logD("Advertising started successfully")
+                logD("✅ Advertising started successfully")
             }
+        }
+
+        @ObjCSignatureOverride
+        override fun peripheralManager(
+            peripheral: CBPeripheralManager,
+            central: platform.CoreBluetooth.CBCentral,
+            didSubscribeToCharacteristic: CBCharacteristic,
+        ) {
+            logD(
+                "GATT server: central ${central.identifier.UUIDString}" +
+                    " subscribed to ${didSubscribeToCharacteristic.UUID.UUIDString}"
+            )
+        }
+
+        @ObjCSignatureOverride
+        override fun peripheralManager(
+            peripheral: CBPeripheralManager,
+            central: platform.CoreBluetooth.CBCentral,
+            didUnsubscribeFromCharacteristic: CBCharacteristic,
+        ) {
+            logD(
+                "GATT server: central ${central.identifier.UUIDString}" +
+                    " unsubscribed from ${didUnsubscribeFromCharacteristic.UUID.UUIDString}"
+            )
         }
     }
 
@@ -599,13 +656,14 @@ class IosBleTransport(
 
         override fun peripheral(peripheral: CBPeripheral, didDiscoverServices: NSError?) {
             if (didDiscoverServices != null) {
-                logD("Error discovering services: ${didDiscoverServices.localizedDescription}")
+                logD("⚠️ GATT client: service discovery failed: ${didDiscoverServices.localizedDescription}")
                 onReady?.invoke()
                 onReady = null
                 return
             }
 
             val services = peripheral.services ?: emptyList<Any>()
+            logD("GATT client: services discovered for ${peripheral.identifier.UUIDString} (${services.size} services)")
             for (service in services) {
                 val cbService = service as? CBService ?: continue
                 if (cbService.UUID == serviceUUID) {
@@ -623,7 +681,7 @@ class IosBleTransport(
             error: NSError?,
         ) {
             if (error != null) {
-                logD("Error discovering characteristics: ${error.localizedDescription}")
+                logD("⚠️ GATT client: characteristic discovery failed: ${error.localizedDescription}")
                 onReady?.invoke()
                 onReady = null
                 return
@@ -635,7 +693,10 @@ class IosBleTransport(
                 val cbChar = characteristic as? CBCharacteristic ?: continue
                 if (cbChar.UUID == dataWriteUUID || cbChar.UUID == controlWriteUUID) {
                     discoveredWriteCharacteristics[peripheral.identifier.UUIDString] = cbChar
-                    logD("Found write characteristic on ${peripheral.identifier.UUIDString}")
+                    logD(
+                        "GATT client: found write characteristic ${cbChar.UUID.UUIDString}" +
+                            " on ${peripheral.identifier.UUIDString}"
+                    )
                 }
             }
             onReady?.invoke()
@@ -649,7 +710,10 @@ class IosBleTransport(
             error: NSError?,
         ) {
             if (error != null) {
-                logD("Write error: ${error.localizedDescription}")
+                logD(
+                    "⚠️ GATT client: write error to ${peripheral.identifier.UUIDString}:" +
+                        " ${error.localizedDescription}"
+                )
             }
         }
 
@@ -660,7 +724,10 @@ class IosBleTransport(
             error: NSError?,
         ) {
             if (error != null) {
-                logD("Notification error: ${error.localizedDescription}")
+                logD(
+                    "⚠️ GATT client: notification error from ${peripheral.identifier.UUIDString}:" +
+                        " ${error.localizedDescription}"
+                )
                 return
             }
 
@@ -679,16 +746,25 @@ class IosBleTransport(
 
     @Suppress("UNCHECKED_CAST")
     private fun extractAdvertisementPayload(advertisementData: Map<Any?, *>): ByteArray {
-        // Try service data
-        val serviceData = advertisementData["kCBAdvDataServiceData"] as? Map<Any?, *>
-        if (serviceData != null) {
-            val data = serviceData[serviceUUID] as? NSData
-            if (data != null) return data.toByteArray()
+        // Extract payload from the second service UUID.
+        // The 16-byte advertisement payload is encoded as a 128-bit UUID
+        // (see GattConstants.payloadToUuid).
+        val serviceUuids = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? List<*>
+        if (serviceUuids != null) {
+            for (uuid in serviceUuids) {
+                val cbUuid = uuid as? CBUUID ?: continue
+                if (!cbUuid.isEqual(serviceUUID) &&
+                    !cbUuid.isEqual(advertisementUUID)
+                ) {
+                    // This is the data UUID — decode it back to 16 bytes
+                    return try {
+                        GattConstants.uuidToPayload(cbUuid.UUIDString)
+                    } catch (_: Exception) {
+                        ByteArray(0)
+                    }
+                }
+            }
         }
-
-        // Try manufacturer data
-        val mfgData = advertisementData["kCBAdvDataManufacturerData"] as? NSData
-        if (mfgData != null) return mfgData.toByteArray()
 
         return ByteArray(0)
     }

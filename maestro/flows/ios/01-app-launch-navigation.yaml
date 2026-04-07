@@ -5,7 +5,7 @@ tags:
   - navigation
   - ios
 ---
-- launchApp
+- runFlow: ../subflows/launch-app-ios.yaml
 
 # Chat tab is shown by default
 - assertVisible: "MeshLink Sample"

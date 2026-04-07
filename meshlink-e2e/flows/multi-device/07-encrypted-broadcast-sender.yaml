@@ -1,0 +1,35 @@
+# Gherkin: Scenario: Encrypted broadcast flood
+#   When Alice broadcasts "encrypted emergency alert"
+#   Then Bob should receive the broadcast
+#
+# Role: SENDER — waits for handshake, broadcasts encrypted message.
+
+appId: io.meshlink.sample
+name: "[Encrypted Broadcast] Sender"
+tags:
+  - multi-device
+  - messaging
+  - broadcast
+  - encryption
+timeout: 180000
+onFlowComplete:
+  - stopApp
+---
+- runFlow: subflows/start-mesh-fresh.yaml
+- runFlow: subflows/wait-for-discovery.yaml
+
+# Wait for handshake to complete (gives time for Noise XX)
+- waitForAnimationToEnd
+
+- tapOn: "Message"
+- inputText: "encrypted emergency alert"
+- hideKeyboard
+- tapOn:
+    text: "^Broadcast$"
+
+- extendedWaitUntil:
+    visible:
+        text: ".*Broadcast.*encrypted emergency alert.*"
+    timeout: 10000
+
+- runFlow: subflows/stop-mesh.yaml

@@ -1,0 +1,24 @@
+# Gherkin: Scenario: Encrypted broadcast flood
+#
+# Role: RECEIVER — waits for the encrypted broadcast.
+
+appId: io.meshlink.sample
+name: "[Encrypted Broadcast] Receiver"
+tags:
+  - multi-device
+  - messaging
+  - broadcast
+  - encryption
+timeout: 180000
+onFlowComplete:
+  - stopApp
+---
+- runFlow: subflows/start-mesh-fresh.yaml
+- runFlow: subflows/wait-for-discovery.yaml
+
+- extendedWaitUntil:
+    visible:
+        text: ".*encrypted emergency alert.*"
+    timeout: 60000
+
+- runFlow: subflows/stop-mesh.yaml

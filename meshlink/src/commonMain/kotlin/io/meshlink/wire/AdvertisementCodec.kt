@@ -10,13 +10,14 @@ package io.meshlink.wire
  * Bytes 4-15:  [12 bytes: truncated SHA-256 of X25519 public key]
  * ```
  *
- * **BLE size constraint:** The scan response carries a Service Data AD with
- * the 16-bit UUID alias `0x7F3A` (4 bytes overhead: 1 length + 1 type + 2 UUID),
- * leaving 27 bytes for payload. This codec uses 16 bytes.
+ * **BLE size constraint:** The advertisement payload is encoded as a second
+ * 128-bit service UUID alongside the 32-bit advertisement UUID (`0x4d455348`
+ * = `"MESH"`). Both fit in a single 27-byte ad packet. This codec produces
+ * the 16-byte payload that maps to the data UUID's 128 bits.
  *
- * The 128-bit UUID (`7F3Axxxx-8FC5-11EC-B909-0242AC120002`) is used in the
- * advertisement data for GATT service discovery. The scan response uses the
- * 16-bit alias for space efficiency.
+ * The 32-bit advertisement UUID is used for scan filtering. The 128-bit
+ * GATT service UUID (`4d455348-0001-...`) is used for GATT service discovery
+ * after connection.
  *
  * **Key hash = wire peer ID:** The 12-byte key hash in the advertisement is
  * identical to the wire protocol's 12-byte peer ID (first 12 bytes of SHA-256).

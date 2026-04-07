@@ -1,0 +1,23 @@
+# Gherkin: Scenario: Plaintext direct message between two neighbors
+#
+# Role: RECEIVER — starts mesh, waits for the incoming message.
+
+appId: io.meshlink.sample
+name: "[Direct Message] Receiver"
+tags:
+  - multi-device
+  - messaging
+timeout: 180000
+onFlowComplete:
+  - stopApp
+---
+- runFlow: subflows/start-mesh-fresh.yaml
+
+# Wait for the message from sender.
+# The event log auto-scrolls to the latest entry.
+- extendedWaitUntil:
+    visible:
+        text: ".*hello mesh.*"
+    timeout: 90000
+
+- runFlow: subflows/stop-mesh.yaml

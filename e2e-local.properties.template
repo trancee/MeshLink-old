@@ -1,0 +1,52 @@
+# ─────────────────────────────────────────────────────────────────
+# MeshLink E2E Test Configuration (local, not committed to git)
+# ─────────────────────────────────────────────────────────────────
+#
+# Copy this file to 'e2e-local.properties' and fill in your values.
+# The file is loaded automatically by :meshlink-e2e:test.
+#
+# All properties are optional — auto-discovery and auto-build work
+# without any configuration.
+#
+
+# ── iOS Code Signing ─────────────────────────────────────────────
+# Required for building the iOS sample app for physical devices.
+# Find your Team ID in Xcode → Settings → Accounts → Team ID column.
+#ios.teamId=XXXXXXXXXX
+#ios.codeSignIdentity=Apple Development
+
+# Custom WDA bundle ID — required because the default "com.facebook.WebDriverAgentRunner"
+# can't be registered to most development teams. Use your reverse-domain prefix.
+#ios.wdaBundleId=io.meshlink.WebDriverAgentRunner
+
+# ── Device Selection ─────────────────────────────────────────────
+# Leave blank to auto-discover and randomly select from connected devices.
+# Provide UDIDs to pin specific devices.
+#deviceA.udid=
+#deviceA.platform=android
+#deviceB.udid=
+#deviceB.platform=android
+
+# Random seed for reproducible device selection (blank = truly random).
+#device.seed=42
+
+# When both Android and iOS devices are connected, prefer a mixed pair.
+#device.preferMixed=true
+
+# ── App Binaries ─────────────────────────────────────────────────
+# Leave blank to auto-build from source before each test run.
+# Set to skip the build and use a pre-built binary.
+#app.android=
+#app.ios=
+
+# ── Appium / maestro-runner ──────────────────────────────────────
+# Override the maestro-runner binary path (default: found on PATH).
+#maestro.runner=maestro-runner
+
+# Override MAESTRO_RUNNER_HOME (where drivers/ directory lives).
+# Auto-detected from ~/.maestro-runner/bin if not set.
+#maestro.runner.home=
+
+# ── Android SDK ──────────────────────────────────────────────────
+# Usually auto-detected. Set only if adb is not on your PATH.
+#android.sdk=/Users/you/Library/Android/sdk

@@ -161,11 +161,24 @@ private struct ChatView: View {
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 32)
             } else {
-                LazyVStack(alignment: .leading, spacing: 4) {
-                    ForEach(Array(viewModel.logEntries.enumerated()), id: \.offset) { _, entry in
-                        Text(entry)
-                            .font(.system(.caption, design: .monospaced))
-                            .textSelection(.enabled)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 4) {
+                            ForEach(Array(viewModel.logEntries.enumerated()), id: \.offset) { index, entry in
+                                Text(entry)
+                                    .font(.system(.caption, design: .monospaced))
+                                    .textSelection(.enabled)
+                                    .id(index)
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 300)
+                    .onChange(of: viewModel.logEntries.count) { _ in
+                        if let last = viewModel.logEntries.indices.last {
+                            withAnimation {
+                                proxy.scrollTo(last, anchor: .bottom)
+                            }
+                        }
                     }
                 }
             }

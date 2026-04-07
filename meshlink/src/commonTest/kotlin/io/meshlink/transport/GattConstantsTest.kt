@@ -7,13 +7,20 @@ import kotlin.test.assertTrue
 class GattConstantsTest {
 
     @Test
-    fun serviceUuidIsRandom128Bit() {
-        // Must NOT use Bluetooth SIG Base UUID pattern (unassigned 16-bit UUIDs are silently dropped)
-        val sigBaseSuffix = "0000-1000-8000-00805f9b34fb"
-        assertTrue(!GattConstants.SERVICE_UUID.endsWith(sigBaseSuffix),
-            "Service UUID must not use Bluetooth SIG Base UUID pattern")
-        assertTrue(GattConstants.SERVICE_UUID.contains("c64fb997", ignoreCase = true),
-            "Service UUID should be the expected MeshLink UUID")
+    fun serviceUuidStartsWithMeshPrefix() {
+        assertTrue(
+            GattConstants.SERVICE_UUID.startsWith("4d455348"),
+            "Service UUID should start with 'MESH' hex prefix (4d455348)"
+        )
+    }
+
+    @Test
+    fun advertisementUuidIs32BitBluetoothBase() {
+        assertEquals(
+            "4d455348-0000-1000-8000-00805f9b34fb",
+            GattConstants.ADVERTISEMENT_UUID,
+            "Advertisement UUID should be 32-bit 'MESH' in Bluetooth Base UUID"
+        )
     }
 
     @Test
@@ -29,31 +36,51 @@ class GattConstantsTest {
     }
 
     @Test
-    fun allUuidsAreValidFormat() {
-        val uuidRegex = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", RegexOption.IGNORE_CASE)
+    fun allUuidsAreLowercaseAndValid() {
+        val uuidRegex = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
         listOf(
             GattConstants.SERVICE_UUID,
+            GattConstants.ADVERTISEMENT_UUID,
             GattConstants.CONTROL_WRITE_UUID,
             GattConstants.CONTROL_NOTIFY_UUID,
             GattConstants.DATA_WRITE_UUID,
             GattConstants.DATA_NOTIFY_UUID,
         ).forEach { uuid ->
-            assertTrue(uuidRegex.matches(uuid), "UUID should be valid format: $uuid")
+            assertTrue(uuidRegex.matches(uuid), "UUID should be valid lowercase format: $uuid")
         }
     }
 
     @Test
-    fun characteristicUuidsShareServiceBase() {
-        // All characteristic UUIDs share the same base (last 28 chars) as the service
-        val serviceBase = GattConstants.SERVICE_UUID.substring(8)
+    fun allUuidsShareMeshPrefix() {
+        listOf(
+            GattConstants.SERVICE_UUID,
+            GattConstants.ADVERTISEMENT_UUID,
+            GattConstants.CONTROL_WRITE_UUID,
+            GattConstants.CONTROL_NOTIFY_UUID,
+            GattConstants.DATA_WRITE_UUID,
+            GattConstants.DATA_NOTIFY_UUID,
+        ).forEach { uuid ->
+            assertTrue(
+                uuid.startsWith("4d455348"),
+                "UUID should start with 'MESH' hex prefix: $uuid"
+            )
+        }
+    }
+
+    @Test
+    fun characteristicUuidsShareServiceSuffix() {
+        // All characteristic UUIDs share the same suffix after the offset field
+        val serviceSuffix = GattConstants.SERVICE_UUID.substring(13) // "-1000-8000-000000000000"
         listOf(
             GattConstants.CONTROL_WRITE_UUID,
             GattConstants.CONTROL_NOTIFY_UUID,
             GattConstants.DATA_WRITE_UUID,
             GattConstants.DATA_NOTIFY_UUID,
         ).forEach { uuid ->
-            assertTrue(uuid.substring(8) == serviceBase,
-                "Characteristic UUID should share service base: $uuid")
+            assertTrue(
+                uuid.substring(13) == serviceSuffix,
+                "Characteristic UUID should share service suffix: $uuid"
+            )
         }
     }
 }

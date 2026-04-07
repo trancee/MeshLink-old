@@ -29,17 +29,17 @@ messages, the protocol defines a **16-byte BLE advertisement payload** and a
 
 ## BLE Advertisement Payload (16 bytes)
 
-Broadcast as BLE service data in the scan response for peer discovery. Not
-framed with a type byte — this is a standalone payload carried inside a
-Service Data AD structure with the MeshLink 128-bit service UUID.
+Carried in BLE advertisements as a second 128-bit service UUID alongside the
+32-bit advertisement UUID (`0x4d455348` = `"MESH"`). The 16 payload bytes map
+directly to the UUID's 128 bits (see `GattConstants.payloadToUuid()`). Not
+framed with a type byte.
 
-> **Legacy BLE advertising limit:** The scan response is limited to 31 bytes.
-> With a 128-bit service UUID (16B) + 16B payload + 2B overhead = 34B, the
-> payload exceeds this limit on devices that do not support BLE 5.0 Extended
-> Advertising. The Android transport handles this gracefully: if advertising
-> fails with `DATA_TOO_LARGE`, it retries without service data in the scan
-> response. Peers can still discover each other via the service UUID; the
-> full advertisement payload is exchanged after GATT connection.
+> **Advertisement encoding:** Both the 32-bit advertisement UUID (`0x4d455348`)
+> and the 128-bit data UUID fit in a single 27-byte ad packet (flags 3B +
+> 32-bit UUID 6B + 128-bit UUID 18B = 27B). No scan response is needed.
+> On the receiver, the second UUID (any UUID that is not the known
+> advertisement UUID or the 128-bit GATT service UUID) is decoded back to
+> 16 bytes via `GattConstants.uuidToPayload()`.
 
 **Source:** `AdvertisementCodec.kt` · `SIZE = 16`
 

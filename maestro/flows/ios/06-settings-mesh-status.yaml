@@ -5,7 +5,7 @@ tags:
   - lifecycle
   - ios
 ---
-- launchApp
+- runFlow: ../subflows/launch-app-ios.yaml
 
 # Check settings before starting mesh
 - tapOn: "Settings"

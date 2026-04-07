@@ -1,0 +1,37 @@
+# Gherkin: Scenario: Broadcast reaches all neighbors
+#   When Alice broadcasts "hello everyone"
+#   Then Bob should receive the broadcast
+#
+# Role: SENDER — discovers peer, broadcasts a message.
+
+appId: io.meshlink.sample
+name: "[Broadcast] Sender"
+tags:
+  - multi-device
+  - messaging
+  - broadcast
+timeout: 180000
+onFlowComplete:
+  - stopApp
+---
+- runFlow: subflows/start-mesh-fresh.yaml
+- runFlow: subflows/wait-for-discovery.yaml
+
+# Ensure Broadcast is selected (default recipient)
+- assertVisible:
+    text: ".*Broadcast.*"
+
+# Type and broadcast
+- tapOn: "Message"
+- inputText: "hello everyone"
+- hideKeyboard
+- tapOn:
+    text: "^Broadcast$"
+
+# Verify broadcast in log
+- extendedWaitUntil:
+    visible:
+        text: ".*Broadcast.*hello everyone.*"
+    timeout: 10000
+
+- runFlow: subflows/stop-mesh.yaml
