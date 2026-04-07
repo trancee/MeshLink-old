@@ -7,6 +7,9 @@ import io.meshlink.util.RateLimitResult
 import io.meshlink.util.toKey
 import io.meshlink.wire.WireCodec
 
+/** Must match the wire format peer ID size in MessagingCodec. */
+private const val WIRE_PEER_ID_SIZE = 12
+
 sealed interface BroadcastDecision {
     data object BufferFull : BroadcastDecision
     data object RateLimited : BroadcastDecision
@@ -40,14 +43,17 @@ class BroadcastPolicyChain(
 
         val msgIdBytes = generateMessageId()
 
-        // Sign broadcast content (remainingHops excluded — relays decrement it)
-        val signedData = msgIdBytes + localPeerId + appIdHash + payload
+        // Sign broadcast content (remainingHops excluded — relays decrement it).
+        // Pad origin to wire-format PEER_ID_SIZE to match what the receiver reconstructs
+        // from the decoded broadcast (the wire codec always reads/writes 12-byte origins).
+        val wireOrigin = localPeerId.copyOf(WIRE_PEER_ID_SIZE)
+        val signedData = msgIdBytes + wireOrigin + appIdHash + payload
         val signed = signData?.invoke(signedData)
         val signature = signed?.signature ?: ByteArray(0)
 
         val encodedFrame = WireCodec.encodeBroadcast(
             messageId = msgIdBytes,
-            origin = localPeerId,
+            origin = wireOrigin,
             remainingHops = maxHops,
             appIdHash = appIdHash,
             payload = payload,
