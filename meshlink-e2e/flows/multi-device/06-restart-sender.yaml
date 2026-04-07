@@ -13,36 +13,43 @@ onFlowComplete:
 ---
 - runFlow: subflows/start-mesh-fresh.yaml
 - runFlow: subflows/wait-for-discovery.yaml
-- waitForAnimationToEnd
 
 # Stop mesh
 - runFlow: subflows/stop-mesh.yaml
 
-# Wait briefly then restart
-- waitForAnimationToEnd
+# Restart mesh
 - tapOn: "Start Mesh"
-- assertVisible: "Stop Mesh"
-
-# Wait for rediscovery
 - extendedWaitUntil:
-    visible: "Peer"
-    timeout: 90000
-- waitForAnimationToEnd
+    visible: "Stop Mesh"
+    timeout: 10000
+
+# Wait for rediscovery and handshake after restart
+- runFlow: subflows/wait-for-discovery.yaml
+- extendedWaitUntil:
+    visible:
+        text: ".*handshake complete.*"
+    timeout: 30000
 
 # Select peer and send message
 - tapOn:
     text: ".*Broadcast.*"
-- waitForAnimationToEnd
 - tapOn:
     text: ".*…"
 - tapOn: "Message"
 - inputText: "after restart"
-- hideKeyboard
 - tapOn:
     text: "^Send$"
 
+# Verify sent
 - extendedWaitUntil:
-    visible: "Sent"
-    timeout: 10000
+    visible:
+        text: ".*Sent.*"
+    timeout: 15000
+
+# Wait for delivery confirmation
+- extendedWaitUntil:
+    visible:
+        text: ".*Delivered.*"
+    timeout: 30000
 
 - runFlow: subflows/stop-mesh.yaml

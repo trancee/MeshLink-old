@@ -1,6 +1,8 @@
 # Gherkin: Scenario: Peer found and lost events are emitted
 #
-# Role: RECEIVER — starts mesh, waits for discovery, then stops.
+# Role: RECEIVER — starts mesh, waits for discovery and handshake,
+# then stops. Must stay running long enough for the sender to also
+# verify discovery before stopping.
 
 appId: io.meshlink.sample
 name: "[Discovery] Receiver — peer found"
@@ -13,4 +15,12 @@ onFlowComplete:
 ---
 - runFlow: subflows/start-mesh-fresh.yaml
 - runFlow: subflows/wait-for-discovery.yaml
+
+# Wait for handshake to complete — this ensures both devices have
+# finished discovery and the sender has had time to verify.
+- extendedWaitUntil:
+    visible:
+        text: ".*handshake complete.*"
+    timeout: 30000
+
 - runFlow: subflows/stop-mesh.yaml
