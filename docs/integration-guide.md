@@ -514,10 +514,3 @@ for the full 6-state lifecycle and transition rules.
 - **GATT write characteristics:** Data write characteristics must include
   `CBCharacteristicPropertyWrite` (not just `WriteWithoutResponse`) for the
   `didReceiveWriteRequests` delegate to fire on incoming writes.
-- **WDA on physical devices:** When running E2E tests with maestro-runner on
-  physical iOS devices, WDA (WebDriverAgent) is automatically built and
-  installed before the first test. The developer certificate must be trusted
-  on the device (Settings → General → VPN & Device Management → Trust). The
-  WDA bundle ID must be changed from the default
-  `com.facebook.WebDriverAgentRunner` to a unique identifier (set
-  `ios.wdaBundleId` in `e2e-local.properties`).

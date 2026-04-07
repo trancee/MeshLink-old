@@ -381,7 +381,7 @@ All model classes are in the `io.meshlink.model` package.
 value class MessageId(val hex: String)
 ```
 
-A 16-byte random message identifier, represented as a 32-character hex string. Generated from the platform CSPRNG with 128 bits of entropy. Birthday-bound collision probability is ~2⁻⁶⁴ — negligible for any practical message volume.
+A 16-byte random message identifier, represented as a 32-character hex string.
 
 ### Message
 
@@ -471,8 +471,7 @@ Emitted when a peer rotates their Ed25519 identity key.
 | `previousKey` | `ByteArray` | The peer's previous Ed25519 public key. |
 | `newKey` | `ByteArray` | The peer's new Ed25519 public key. |
 
-This class implements custom `equals()` and `hashCode()` using
-`contentEquals()` / `contentHashCode()` for correct `ByteArray` comparison.
+Implements custom `equals()` / `hashCode()` using `contentEquals()` for correct `ByteArray` comparison.
 
 ### PeerDetail
 
@@ -855,8 +854,7 @@ data class TlvEntry(
 | `tag` | `UByte` | Extension tag identifier. Tags `0x00`–`0x7F` are reserved for protocol use; tags `0x80`–`0xFF` are available for application use. |
 | `value` | `ByteArray` | Extension value (0–65535 bytes). |
 
-Custom `equals()` and `hashCode()` implementations use `contentEquals` /
-`contentHashCode` for byte array comparison.
+Implements custom `equals()` / `hashCode()` using `contentEquals()` for byte array comparison.
 
 ### TlvCodec
 

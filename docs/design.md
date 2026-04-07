@@ -123,20 +123,6 @@ and [API Reference](api-reference.md) for the full module inventory.
 
 > **Note:** For the complete byte-level wire format specification, see [wire-format-spec.md](wire-format-spec.md).
 
-> **Diagnostic code note:** This section references several diagnostic codes
-> that describe **planned behavior** but are not yet implemented in the
-> `DiagnosticCode` enum. The following codes are design-level placeholders:
-> `L2CAP_BACKPRESSURE`, `L2CAP_OEM_PROBE`, `BUFFER_OOM`,
-> `DUPLICATE_CONNECTION_RESOLVED`, `VISITED_LIST_LOOP_DETECTED`,
-> `HANDSHAKE_FAILED`, `MTU_TOO_SMALL`, `DISCOVERY_TIMEOUT`,
-> `SERVICE_NOT_FOUND`, `WRITE_FAILED`, `NEIGHBOR_RATE_LIMIT_HIT`,
-> `KEY_ROTATION_WITH_INFLIGHT`. The current implementation maps these
-> scenarios to existing codes (e.g., `L2CAP_FALLBACK`, `SEND_FAILED`,
-> `MALFORMED_DATA`, `RATE_LIMIT_HIT`, `LOOP_DETECTED`, `HANDSHAKE_EVENT`)
-> or does not yet emit a diagnostic for the described condition. When
-> implementing these features, add the specific codes to the enum and
-> update [api-reference.md](api-reference.md) accordingly.
-
 ### BLE Transport: GATT + L2CAP CoC
 
 BLE is available on all modern iOS/Android devices, power-efficient, no pairing required. The hybrid GATT + L2CAP approach maximizes throughput without sacrificing compatibility — GATT is the guaranteed fallback. See [Appendix A](#appendix-a-decision-records) for alternatives evaluated.
@@ -389,11 +375,11 @@ Since every device operates as both BLE central and peripheral, two devices disc
 **Comparison method:** Key hashes are compared as unsigned byte arrays using **lexicographic (left-to-right) byte comparison**. The peer with the lexicographically higher 12-byte key hash acts as central. Both platforms must use identical comparison logic — a cross-platform golden test vector is included in Phase 0 conformance tests.
 
 **Edge cases:**
-- **Identical truncated key hashes:** Astronomically unlikely with 12 bytes (96-bit collision resistance), but if it happens, detect the duplicate during Noise XX handshake (same static key on both sessions) and tear down the second connection.
-- **One side doesn't see the other's advertisement** (e.g., iOS background overflow): The device that can see the ad connects regardless of the tie-breaking rule. If a connection already exists (the other side connected first), the new connection is rejected at the GATT level.
-- **On-demand connections for message delivery** bypass the tie-breaking convention — if a peer has data to send and needs to connect to a specific peer, it initiates regardless of the tie-breaking result. Tie-breaking only governs **mutual-discovery races** (when both sides see each other's advertisement simultaneously), not one-sided reconnection needs. There is no duplicate risk because the other side is not simultaneously trying to connect.
+- **Identical truncated key hashes:** Extremely unlikely (96-bit collision resistance). If it occurs, detected during Noise XX handshake and the second connection is torn down.
+- **One side doesn't see the other's advertisement:** The device that sees the ad connects regardless of the tie-breaking rule. Duplicate connections are rejected at the GATT level.
+- **On-demand connections** bypass tie-breaking — the sender initiates regardless. Tie-breaking only governs mutual-discovery races.
 
-**Simultaneous connection race:** If both peers initiate connections simultaneously (both scanning at the same time), both connections may complete including Noise XX handshake. After handshake, each peer evaluates the tie-breaking rule. The peer in the wrong role (should not be Central per the rule) closes its outbound connection. The correct-role connection survives. `DUPLICATE_CONNECTION_RESOLVED` diagnostic (INFO) emitted with `{peerKey, keptRole, closedRole}`.
+**Simultaneous connection race:** If both peers complete connections simultaneously (including Noise XX), the peer in the wrong role (per tie-breaking) closes its outbound connection. `DUPLICATE_CONNECTION_RESOLVED` diagnostic emitted.
 
 ### Payload Constraints
 
@@ -887,7 +873,7 @@ Each routed message carries a **Visited List** — the public key (or truncated 
 
 The visited list uses **12-byte peer IDs** (truncated SHA-256 of X25519 public key) rather than full 32-byte public keys. At 4 hops, this costs **48 bytes** (4 × 12 bytes). Collision risk at 96 bits (~2⁴⁸ birthday bound) is negligible for any practical mesh size. The hop counter provides a secondary backstop.
 
-**Hash collision risk:** Truncated SHA-256 (96-bit) collision probability is ~N²/2⁹⁶, negligible for meshes ≤10,000 peers. No mitigation implemented. A `VISITED_LIST_LOOP_DETECTED` diagnostic is emitted whenever a message is dropped due to visited-list match, carrying `{messageId, matchedHash, hopCount}` for forensic analysis.
+**Hash collision risk:** Truncated SHA-256 (96-bit) collision probability is ~N²/2⁹⁶, negligible for meshes ≤10,000 peers. A `VISITED_LIST_LOOP_DETECTED` diagnostic is emitted when a message is dropped due to visited-list match.
 
 **Origin peer Visited List:** The origin sender transmits with `visited_count=0` — it does not add itself to the visited list. The origin's identity is already encoded in the `sender` field of the routed_message envelope. The first relay receives V=0, adds its own hash (V=1), and forwards. This saves 12 bytes on single-hop messages.
 
@@ -918,14 +904,14 @@ When the recipient is temporarily unreachable, mesh nodes buffer encrypted messa
 
 **OOM handling:** If buffer allocation fails, emit `BUFFER_OOM` diagnostic and retry with half the configured size (floor: 256KB).
 
-**Low-memory response:** On OS memory warning (`TRIM_MEMORY_RUNNING_CRITICAL` on Android, `didReceiveMemoryWarning` on iOS), the library performs **tiered memory shedding**:
+**Low-memory response:** On OS memory warning, the library performs **tiered memory shedding**:
 1. **Flush relay buffers** — evict all relay message buffers (own-outbound preserved). **Active cut-through relay transfers are exempt** — only their idle buffer copies (completed relays) are evicted. Relay senders will retry via SACK.
 2. **Shrink dedup set** — evict oldest 50% of dedup entries. Risk: some recently-seen messages may be redelivered as duplicates (acceptable under memory pressure).
 3. **Drop lowest-priority connections** — reduce active connections to 50% of current power mode limit, evicting idle connections LRU-style (active transfers evicted last). Active cut-through transfers that were exempt from tier 1 ARE evicted at this tier — a **NACK (`chunk_ack` with bitmask=0)** is sent to the sender so they retry immediately instead of waiting for `chunkInactivityTimeout`.
 
 Each tier is triggered only if the previous tier was insufficient. A `memoryPressure` diagnostic event is emitted at each tier.
 
-**Engine state is NOT shed under memory pressure.** Routing cache and peer table are naturally bounded by `routeCacheTtlMillis` and BLE range. Shedding engine state provides negligible relief compared to the buffer (256KB–8MB configurable, typically 512KB–4MB at runtime) and dedup set (200KB) targeted by the 3 tiers. Route cache TTL expiry and sweep timers already evict stale entries. Post-v1: if Wi-Fi transport expands reachability to 1000+ peers, LRU eviction may be added.
+**Engine state is NOT shed under memory pressure.** Routing cache and peer table are naturally bounded by TTL and BLE range. Buffer and dedup set provide far more relief.
 
 - **Buffer eviction policy** (when buffer is full, applied in tier order):
 
@@ -957,8 +943,7 @@ flowchart TD
     K1 --> L["Evict from lowest\ntier first"]
 ```
 
-- The `bufferTTL` is a maximum, not a guarantee — early eviction under memory or capacity pressure is expected.
-- **Metadata exposure accepted for v1:** Buffering peers can observe sender/recipient public keys, message sizes, and timestamps. Deferred to post-v1.
+- The `bufferTTL` is a maximum, not a guarantee — early eviction under pressure is expected.
 
 **Relay buffer accounting:** The buffer pool is **shared** for own-outbound and relay traffic, with a **75% relay cap** (soft — relay can use full pool when no own-outbound messages are queued). The remaining **25% is reserved** for the device's own outbound messages.
 
@@ -977,7 +962,7 @@ Relay nodes use **cut-through forwarding** — chunks are forwarded to the next 
 
 **Relay buffer copy eviction:** Evicted at the **chunk inactivity timeout (30s)** or on receiving the **final chunk ACK** from the next-hop — whichever comes first. Relay buffer copies count toward the 75% relay cap in the main buffer pool.
 
-**Battery death mid-transfer:** If a receiving device's battery dies during a multi-chunk transfer, the reassembly buffer and any unflushed dedup entries are lost. The sender times out (30s chunk inactivity) and retries the entire message. Since the original transfer never completed delivery, this is a bandwidth cost (re-sending chunks), not a correctness issue — no duplicate delivery occurs at the application layer.
+**Battery death mid-transfer:** If a receiving device dies during a multi-chunk transfer, the sender times out (30s chunk inactivity) and retries. No duplicate delivery occurs since the original transfer never completed.
 
 **Hop-by-hop re-encryption:** Each chunk arriving at a relay is encrypted under the inbound Noise XX session. The relay decrypts it (revealing the E2E ciphertext bytes, NOT the plaintext) and re-encrypts under the outbound Noise XX session before forwarding. This is a per-chunk operation but involves only symmetric crypto (ChaCha20-Poly1305), which is fast.
 
@@ -1029,7 +1014,7 @@ The sender's identity is authenticated by the Noise K handshake itself — no ex
 
 The encryption pipeline is: compress → E2E encrypt (Noise K) → chunk → hop-by-hop encrypt (Noise XX) → BLE transmit. Relays decrypt/re-encrypt the hop-by-hop layer only (E2E ciphertext is opaque). See [diagrams.md § Multi-Hop Routed Message Flow](diagrams.md#4-multi-hop-routed-message-flow) for the full sequence diagram.
 
-**Payload compression:** When `compressionEnabled = true` (default), payloads are compressed with raw DEFLATE (RFC 1951) **before** E2E encryption (compress-then-encrypt). Compression wraps the payload in a 1-byte envelope: `0x00` prefix for uncompressed payloads (below `compressionMinBytes`, default 128 bytes) or `0x01` + 4-byte LE original size + raw DEFLATE data. The envelope is transparent to relays — it sits inside the E2E ciphertext. Platform implementations use `java.util.zip.Deflater(BEST_SPEED, true)`/`Inflater(true)` with instance reuse (JVM/Android), Apple's `COMPRESSION_ZLIB` which already produces raw DEFLATE (Apple), and `deflateInit2` with `windowBits = -15` for raw DEFLATE (Linux). See [wire-format-spec.md § Compression Envelope](wire-format-spec.md#compression-envelope-inside-encrypted-payload) for the binary layout.
+**Payload compression:** When `compressionEnabled = true` (default), payloads are compressed with raw DEFLATE (RFC 1951) **before** E2E encryption (compress-then-encrypt). The 1-byte envelope prefix (`0x00` uncompressed, `0x01` + size + DEFLATE data) is transparent to relays — it sits inside the E2E ciphertext. See [compression-analysis.md](compression-analysis.md) for algorithm selection rationale and [wire-format-spec.md § Compression Envelope](wire-format-spec.md#compression-envelope-inside-encrypted-payload) for the binary layout.
 
 ### Hop-by-Hop Layer: Noise XX
 
@@ -1080,9 +1065,9 @@ A malicious relay could record and replay a `RoutedMessage` envelope. To prevent
 
 This creates **defense-in-depth**: replay counter (primary) + dedup set (backup). Both must fail simultaneously for a duplicate to reach the consuming app after a crash.
 
-**Timing side-channel analysis:** All cryptographic operations (Curve25519 DH, ChaCha20-Poly1305 AEAD) use platform crypto constant-time implementations (Java JCA for JVM/Android, iOS CryptoKit for iOS). The pure Kotlin Ed25519/X25519 fallback (Android API 26–32) uses constant-time field arithmetic. BLE transport jitter (~5ms) makes sub-microsecond timing attacks on peer table lookups impractical. No additional constant-time mitigations are required for v1. Revisit if a lower-jitter transport (Wi-Fi Direct) is added post-v1.
+**Timing side-channel analysis:** All cryptographic operations use platform constant-time implementations (Java JCA, iOS CryptoKit). The pure Kotlin Ed25519/X25519 fallback uses constant-time field arithmetic. BLE transport jitter (~5ms) makes sub-microsecond timing attacks impractical.
 
-**Physical tamper resistance:** Physical device compromise (flash memory access, counter reset) is outside the threat model. An attacker with physical access can extract the Ed25519 private key, making counter manipulation redundant. Apps requiring tamper resistance should use hardware-backed keystores (Android StrongBox, iOS Secure Enclave) for identity storage — MeshLink supports this via the platform secure storage abstraction.
+**Physical tamper resistance:** Physical device compromise is outside the threat model. Apps requiring tamper resistance should use hardware-backed keystores (Android StrongBox, iOS Secure Enclave).
 
 **Counter store eviction policy:** Per-sender replay counter store: **1,000 entries** (configurable via `replayCounterMaxEntries`, LRU) with **30-day** inactivity threshold. Memory: 16 bytes × 1,000 = 16 KB (negligible).
 
@@ -1104,7 +1089,7 @@ A malicious peer in BLE range could flood the mesh with fake messages, exhaustin
 
 Rationale: 20/min = 4× typical app messaging rate (~5 msg/min). At 50 senders × 20 msg/min = ~17 msg/s — well within mesh capacity. An attacker must generate new device keys (expensive) to exceed the per-sender limit. The rate limit is keyed on `(neighbor, sender)` — a flood from one sender 2 hops away does not consume the relay neighbor's quota for other senders.
 
-**High-frequency apps (IoT sensors):** Apps sending >20 messages/min should increase `peerRateLimit` accordingly. The default (20/min) targets chat apps (~5 msg/min × 4× headroom). IoT apps emitting 1 reading/second need `peerRateLimit = 120` (2× actual rate for headroom).
+**High-frequency apps (IoT sensors):** Apps sending >20 messages/min should increase `peerRateLimit` accordingly.
 
 **Chunk inactivity timeout:** If no new chunk is received for an in-progress transfer within **30 seconds** (configurable), the incomplete transfer is dropped and the reassembly buffer is freed. **Timer semantics:** The 30-second timer **resets on each received chunk** (last-chunk, not first-chunk). This means slow but progressing transfers stay alive — only truly stalled transfers time out. Each relay in a multi-hop path runs its **own independent** 30-second timer for the transfer segment it's processing. The timeout is measured on the **receiver side** for both GATT and L2CAP, even if the sender's L2CAP credits are temporarily exhausted. This prevents chunk flooding attacks where a sender starts transfers it never intends to complete.
 
@@ -1112,7 +1097,7 @@ Rationale: 20/min = 4× typical app messaging rate (~5 msg/min). At 50 senders �
 
 **NACK rate limiting:** To prevent amplification attacks (attacker floods with many fake sender IDs, causing the peer to emit a NACK for each), outgoing NACKs are rate-limited to **10 per second per neighbor**. NACKs beyond this threshold are silently dropped — the attacker receives no feedback, limiting the attack's effectiveness.
 
-**Residual risk:** A coordinated attack from multiple BLE devices could still overwhelm a peer (each attacker gets its own 20 msg/min quota). BLE's physical proximity requirement (~30m range) limits the practical attack surface, but this should be revisited if MeshLink is deployed in adversarial environments.
+**Residual risk:** A coordinated attack from multiple BLE devices could still overwhelm a peer. BLE's proximity requirement (~30m range) limits the practical attack surface.
 
 ### Sybil Attack Mitigation
 
@@ -1183,7 +1168,7 @@ Behavior: (1) Generate new Ed25519 keypair, (2) store new private key in secure 
 
 **Rotation announcement wire format:** See [wire-format-spec.md § Rotation Announcement](wire-format-spec.md#0x02--rotation-announcement) for the 201-byte byte layout. The 136-byte signable payload includes old/new keys (4 × 32 bytes) and a timestamp (8 bytes), signed with an Ed25519 signature by the old key.
 
-**Concurrent sends during rotation:** `rotateIdentity()` takes effect immediately — it does NOT wait for in-flight transfers to complete. Messages currently being sent use the old key; recipients accept both old and new keys during the rotation grace period (75 seconds). `KEY_ROTATION_WITH_INFLIGHT(activeTransfers: N)` diagnostic emitted if transfers are active at rotation time. If a recipient receives a message encrypted with an unknown key during a rotation window, the message is buffered for up to one keepalive interval pending rotation announcement arrival; on timeout, `onTransferFailed(messageId, keyRotationPending)` fires on the sender side (via delivery ACK timeout).
+**Concurrent sends during rotation:** `rotateIdentity()` takes effect immediately — it does NOT wait for in-flight transfers. Messages currently being sent use the old key; recipients accept both keys during the 75-second grace period. `KEY_ROTATION_WITH_INFLIGHT` diagnostic emitted if transfers are active.
 
 **TOFU interaction with rotation:** When a peer receives a rotation announcement signed by a pinned key, the new key is auto-accepted in **both** `strict` and `softRepin` modes (signed rotations are trusted transitions, not compromise indicators). `onKeyChanged` callback fires in both modes.
 
@@ -1202,107 +1187,25 @@ When a device first discovers a peer's public key in the mesh, it **pins that ke
 
 **Tradeoff:** `softRepin` prioritizes usability — a peer reinstalling their app doesn't break communication with the entire mesh. `strict` mode is available for apps in adversarial environments.
 
-**Duplicate identity detection (planned, not yet implemented):** If a peer observes the same Ed25519 public key advertised from two different BLE MAC addresses simultaneously, it should emit a diagnostic event. This feature is not yet implemented — no `DUPLICATE_IDENTITY` diagnostic code or `onSecurityWarning` callback exists in the current codebase. When implemented, the library will not resolve the conflict — the app/user decides (e.g., revoke and `rotateIdentity()`).
+**Duplicate identity detection (planned):** If a peer observes the same Ed25519 public key from two different BLE MAC addresses simultaneously, a diagnostic event will be emitted. The library will not resolve the conflict — the app/user decides.
 
 **Key storage requirement:** Ed25519 private keys MUST be stored in platform secure storage (Android Keystore via EncryptedSharedPreferences, iOS Keychain). This is a security requirement, not a suggestion — storing keys in plaintext files or shared preferences would allow trivial key extraction and identity cloning. Post-v1: hardware key attestation could bind keys to specific devices, preventing cloning entirely.
 
 ### Cryptographic Implementation Requirements
 
-The following requirements apply to **all** cryptographic code in the library —
-existing implementations and future additions. These were identified during a
-security review (2026-04) and codified here so they are considered in the
-planning phase for any future feature work.
+The following requirements apply to **all** cryptographic code in the library.
+Identified during a security review (2026-04) and codified here for any future
+feature work.
 
-#### R1: Validate X25519 Shared Secrets (RFC 7748 §6.1)
-
-All X25519 shared-secret computations **MUST** check for the all-zero output.
-A malicious peer can supply a low-order public key (e.g., all zeros or a point
-on a small subgroup) that produces a predictable zero shared secret, making
-derived encryption keys trivially recoverable. This affects Noise K (E2E) and
-Noise XX (hop-by-hop) alike.
-
-**Requirement:** After every `scalarMult` operation used to derive a shared
-secret, verify the result is non-zero using a constant-time accumulator.
-Reject with an error if zero.
-
-#### R2: Constant-Time Comparison for All Security-Sensitive Bytes
-
-All comparisons of security-sensitive byte arrays (AEAD tags, signatures,
-public-key pins, session secrets) **MUST** use constant-time comparison to
-prevent timing side-channel attacks. Kotlin's `contentEquals` short-circuits
-on the first differing byte and **MUST NOT** be used in security contexts.
-
-**Requirement:** Use the shared `io.meshlink.util.constantTimeEquals()` utility
-for any comparison where the data being compared is secret or where early
-termination could leak information to an attacker who can measure timing.
-This includes:
-- AEAD authentication tag verification
-- Ed25519 signature verification (point comparison)
-- Trust store key-pin matching
-- Any future MAC or hash comparison in a verification path
-
-#### R3: Zeroize Key Material After Use
-
-Private keys, shared secrets, session keys, and intermediate key derivation
-material (IKM, PRK) **MUST** be overwritten with zeros as soon as they are no
-longer needed. This reduces the window during which sensitive material is
-readable from process memory (cold-boot attacks, core dumps, debug attach).
-
-**Requirement:** Call `io.meshlink.util.zeroize()` on:
-- Ephemeral private keys immediately after DH computation
-- HKDF input key material and derived keys after use
-- Session secrets when removed from per-peer maps
-- Old private keys during identity rotation (before dereferencing)
-
-Note: On JVM, `ByteArray.fill(0)` is best-effort (GC may retain copies), but
-it still significantly reduces the practical attack window.
-
-#### R4: Replay Counter Zero Must Not Bypass Protection
-
-When encryption is required (`requireEncryption = true` and `SecurityEngine`
-is active), inbound messages with `replayCounter = 0` **MUST** be rejected.
-Counter zero is only acceptable when running without encryption — allowing it
-with encryption active would let an attacker replay captured messages by
-zeroing the counter field.
-
-**Requirement:** Any new message type or flow that carries a replay counter
-must enforce this rule. The check lives in `InboundValidator.checkReplay()`.
-
-#### R5: Decryption Failure Must Be Logged
-
-When decryption fails and the raw payload is passed through (e.g., for relay
-scenarios where the sender lacked the destination's key), a diagnostic
-warning **MUST** be emitted. Silent passthrough masks potential injection
-attacks and makes debugging impossible.
-
-**Requirement:** All code paths that fall through on decryption failure must
-emit `DiagnosticCode.DECRYPTION_FAILED` with context about the sender and
-failure reason.
-
-#### R6: Trust Store Index Integrity
-
-The persisted trust store index (CSV list of pinned peer IDs) **MUST** be
-protected with an HMAC digest to detect tampering. On load, if the digest
-fails verification, the index must be rebuilt from individual pin entries
-that still pass validation.
-
-**Requirement:** When adding new persisted indexes or catalogs to
-`SecureStorage`, include an HMAC digest alongside the data. The digest key
-can be a fixed domain-separation string (the goal is integrity detection,
-not confidentiality — the `SecureStorage` backend provides encryption).
-
-#### R7: Diagnostic Privacy — Redact Peer Identifiers
-
-Diagnostic messages **MUST** support peer ID redaction to prevent traffic
-analysis from log output. When `diagnosticRedactPeerIds = true`, peer IDs
-in diagnostic payloads are replaced with short SHA-256 hashes that are useful
-for log correlation but not linkable to actual peer identities.
-
-**Requirement:** All new diagnostic emissions that include peer IDs must use
-`io.meshlink.util.diagnosticPeerId(peerId, config.diagnosticRedactPeerIds)`
-instead of raw hex encoding. The `PeerHandshakeManager` pattern is the
-reference implementation.
-
+| ID | Requirement | Rationale |
+|----|-------------|----------|
+| R1 | **Validate X25519 shared secrets** — reject all-zero output after every `scalarMult` using a constant-time check (RFC 7748 §6.1) | A malicious peer can supply a low-order public key producing a predictable zero shared secret. Affects Noise K and Noise XX. |
+| R2 | **Constant-time comparison** for all security-sensitive bytes — use `constantTimeEquals()`, never `contentEquals` | `contentEquals` short-circuits on the first differing byte, leaking information via timing. Applies to AEAD tags, signatures, key pins, session secrets. |
+| R3 | **Zeroize key material after use** — call `zeroize()` on ephemeral private keys, HKDF material, session secrets, and old keys during rotation | Reduces the window for cold-boot attacks, core dumps, and debug attach. Best-effort on JVM (GC may retain copies). |
+| R4 | **Reject replay counter zero** when encryption is active (`requireEncryption = true`) | Counter zero with encryption active would let an attacker replay captured messages by zeroing the counter field. |
+| R5 | **Log decryption failures** — emit `DECRYPTION_FAILED` diagnostic on all passthrough code paths | Silent passthrough masks injection attacks and makes debugging impossible. |
+| R6 | **HMAC-protect persisted trust store index** — rebuild from individual pins if digest fails | Detects tampering of the CSV peer ID index in `SecureStorage`. |
+| R7 | **Redact peer IDs in diagnostics** when `diagnosticRedactPeerIds = true` — use `diagnosticPeerId()` | Prevents traffic analysis from log output. Short SHA-256 hashes are useful for correlation but not linkable to actual peers. |
 ### Security Hardening (STRIDE-A Audit, 2026-04)
 
 A STRIDE-A threat model analysis identified 40 threats across 18 components
@@ -1431,15 +1334,14 @@ Post-v1 mitigations:
 - Rotating sender/recipient pseudonyms (unlinkable headers)
 - Onion-style routing (each hop only knows next hop, not origin/destination)
 
-**L2CAP-specific threat model (accepted risks):**
+**L2CAP-specific accepted risks:**
 
-1. **Passive BLE sniffing on insecure L2CAP:** An attacker with a Bluetooth sniffer can observe raw L2CAP frames. Noise XX ciphertext is opaque, but **traffic analysis** is possible — frame sizes, timing, and which devices exchange data reveal communication patterns. **Accepted risk:** same exposure as GATT; BLE-level encryption (pairing) would mitigate but conflicts with the no-pairing mesh discovery model.
+1. **Passive BLE sniffing:** Traffic analysis possible (frame sizes, timing). Same exposure as GATT. BLE-level encryption would mitigate but conflicts with the no-pairing mesh model.
+2. **L2CAP frame-dropping downgrade:** An attacker can force Noise XX nonce desync → L2CAP teardown → GATT fallback (throughput downgrade only). Diagnostic `suspiciousL2capDrops` emitted on repeated teardowns.
 
-2. **L2CAP frame-dropping downgrade attack:** Without BLE-level encryption, an attacker can intercept the BLE connection and selectively drop L2CAP frames. This causes Noise XX nonce desynchronization → L2CAP teardown → GATT fallback (a throughput downgrade). The attacker cannot read or modify content (Noise XX prevents this) but can force the slower transport. **Mitigation:** The diagnostic stream emits `suspiciousL2capDrops(peer, count)` when repeated L2CAP teardowns occur to the same peer in a short window. Detection only — prevention would require BLE-level encryption (pairing).
+**Route poisoning (accepted risk):** A malicious peer could advertise low route costs to attract traffic as a blackhole. Route cost sanity validation (§4) catches trivial attacks. Sophisticated attacks with plausible costs are accepted: BLE proximity limits the attack surface, and E2E encryption prevents content access.
 
-**Route poisoning (accepted risk):** A malicious peer physically present in BLE range could advertise artificially low route costs, attracting traffic as a blackhole. Route cost sanity validation (§4) catches trivial attacks (cost < link cost). Sophisticated attacks with plausible costs are accepted as a v1 risk: BLE's physical proximity requirement limits the attack surface, E2E encryption prevents content access, and the attacker can only deny service. Post-v1 mitigation: reputation scoring based on delivery success rate per relay.
-
-**Replay window shift (accepted risk):** A theoretical attack where a sender transmits a message with an artificially high counter value, shifting the recipient's sliding window forward and causing legitimate messages with "normal" counters to be rejected. This requires possession of the sender's private key (to produce valid Noise K ciphertext). At that point, the attacker has full impersonation capability — replay window manipulation is the least concern. Key compromise is addressed by `rotateIdentity()`.
+**Replay window shift (accepted risk):** An attacker could send a message with an artificially high counter, shifting the recipient's sliding window. This requires possession of the sender's private key, at which point full impersonation is already possible. Key compromise is addressed by `rotateIdentity()`.
 
 ---
 
@@ -1464,7 +1366,7 @@ Post-v1 mitigations:
 
 **Broadcast size constraint (GATT):** Broadcasts must fit in a single GATT write. Max signed payload = MTU − 136 bytes (at typical 244-byte MTU: 108 bytes). On L2CAP, broadcasts can be up to `maxMessageSize`.
 
-**No group messaging in v1.** Broadcast covers 'announce to everyone nearby'; proper group conversations (key agreement, membership) deferred to post-v1. **No v1 preparation for groups** — no group key fields, no reserved group types, no membership lists. Clean break: v2 group messaging will build from scratch. Existing v1 mechanisms (opaque relay forwarding, reserved wire format types 0x0C–0xFF, Noise XX capability byte) provide sufficient extensibility hooks without pre-building group primitives. YAGNI.
+**No group messaging in v1.** Proper group conversations (key agreement, membership) deferred to post-v1.
 
 **No broadcast self-delivery:** The sender's `onMessageReceived` callback does **not** fire for broadcasts the sender originated — the sender already has the content. The dedup set filters by message ID. **Self-send exception:** Unicast `send(ownPubKey)` delivers asynchronously to `onMessageReceived` as a convenience for echo/testing. No BLE activity occurs for self-send.
 
@@ -1784,19 +1686,16 @@ events. `sentData` captures outbound frames for assertions.
 
 ### Post-v1 Candidates
 
-- Metadata protection (rotating pseudonyms, message padding)
+- Metadata protection (rotating pseudonyms)
 - Group messaging with group key agreement
-- Per-message forward secrecy (Double Ratchet layered on top of Noise sessions)
+- Per-message forward secrecy (Double Ratchet layered on Noise sessions)
 - Multi-device key synchronization
 - Larger payload support (>100KB) with progressive download
-- Mesh analytics/diagnostics API for consuming apps
-- ~~Per-message compression~~ ✅ **Implemented** — raw DEFLATE (RFC 1951) payload compression with configurable `compressionEnabled` (default `true`) and `compressionMinBytes` (default 128). Compress-then-encrypt envelope inside E2E payload. See §5.
-- Sliding window ACK window size auto-tuning based on connection quality (v1 includes basic halve/double; post-v1 adds bandwidth estimation, RTT-based adjustment, and per-peer adaptive profiles)
-- Onion-style routing for metadata protection (each hop only knows next hop)
-- Multi-Point Relay (MPR) broadcast optimization — select a minimum subset of Neighbors that covers all 2-hop Peers, and only relay broadcasts through MPRs. Reduces broadcast traffic by up to 75% in dense meshes (20+ Peers). Adapted from OLSR.
-- Congestion-aware route selection — add a "load" field to Peer Announcements (buffer utilization %, active Transfer count). Factor load into route cost to proactively route around busy Relays instead of discovering congestion via NACK.
-- Neighbor Unreachability Detection (NUD) — active keepalive probing of Neighbors to detect failures faster than passive Advertisement timeout + 2 sweep intervals. Reduces failure detection to 1–2 probe intervals at the cost of additional BLE traffic.
-- Network coding at Relays — XOR-based coding to improve throughput when multiple flows share the same Relay. Significant implementation complexity for marginal BLE bandwidth gain.
+- Onion-style routing (each hop only knows next hop)
+- Multi-Point Relay (MPR) broadcast optimization (adapted from OLSR)
+- Congestion-aware route selection (load field in Peer Announcements)
+- Neighbor Unreachability Detection (NUD) — active keepalive probing
+- Sliding window ACK auto-tuning (bandwidth estimation, RTT-based adjustment)
 
 ### Protocol Governance & Versioning
 
@@ -1836,7 +1735,7 @@ L2CAP provides 3–10× throughput over GATT with built-in flow control. Insecur
 
 ### A3. Routing Strategy
 
-**Chosen: Babel (RFC 8966, adapted for BLE).** Loop-free at all times via feasibility condition. Native composite metrics. Heterogeneous timer support maps to PowerProfile. Key propagation via Update messages. Tradeoff: ~60 bytes/5s Hello overhead (0.06% BLE bandwidth). See [routing-protocol-analysis.md](routing-protocol-analysis.md).
+**Chosen: Babel (RFC 8966, adapted for BLE).** Loop-free at all times via feasibility condition. Native composite metrics. Heterogeneous timer support maps to PowerProfile. Key propagation via Update messages. See [routing-protocol-analysis.md](routing-protocol-analysis.md) for the full evaluation of 7 routing RFCs.
 
 **Rejected:** AODV (no loop-free guarantee during convergence, RREQ flooding expensive), flooding (bandwidth waste), gossip (idle overhead), proactive DSDV (continuous gossip).
 

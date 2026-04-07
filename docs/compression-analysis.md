@@ -125,30 +125,14 @@ flowchart TD
   Frame overhead (9+ bytes) is larger than raw DEFLATE for small messages.
 - **gzip** — Same DEFLATE algorithm but 18 bytes of mandatory overhead.
   Strictly worse than zlib/raw DEFLATE for BLE.
-- **LZFSE** — Apple-only natively. Pure Kotlin port is feasible (~5,400 LOC)
-  but encoder needs 685 KB scratch memory (21× DEFLATE) and small payloads
-  fall back to LZVN which lacks entropy coding. See [LZFSE Deep-Dive](#lzfse-deep-dive).
+- **LZFSE** — Apple-only natively. Encoder needs 685 KB scratch memory (21×
+  DEFLATE) and small payloads fall back to LZVN which lacks entropy coding.
 - **LZ4** — Ultra-fast but poor compression ratio. Not worth the 1-byte
   envelope overhead when most messages would not compress meaningfully.
 
-## LZFSE Deep-Dive (Summary)
-
-LZFSE (Lempel-Ziv Finite State Entropy) is Apple's open-source compression
-algorithm (2016). The [reference implementation](https://github.com/lzfse/lzfse)
-is ~5,400 lines of pure C99, making a Kotlin port feasible (~14–18 weeks).
-However, it was rejected for three reasons:
-
-1. **Encoder memory is prohibitive.** ~685 KB scratch space (21× DEFLATE's
-   32 KB) — exceeds MeshLink's `minimalOverhead` buffer capacity (64 KB) by 10×.
-2. **Wrong payload sweet spot.** Below 4 KB, LZFSE falls back to LZVN (LZ77
-   without entropy coding) — worse than DEFLATE's Huffman for MeshLink's
-   typical sub-1 KB payloads.
-3. **Disproportionate effort.** 14–18 weeks of porting + ongoing maintenance
-   for marginal gain on the ~10–20% of messages above 4 KB.
-
 ## Wire Envelope Format
 
-See [wire-format-spec.md § Compression Envelope](docs/wire-format-spec.md#compression-envelope-inside-encrypted-payload)
+See [wire-format-spec.md § Compression Envelope](wire-format-spec.md#compression-envelope-inside-encrypted-payload)
 for the byte layout. The only change from zlib is that compressed data is now
 raw DEFLATE (RFC 1951) instead of zlib-wrapped (RFC 1950). This is a breaking
 wire format change handled by protocol version negotiation.
