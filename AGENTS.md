@@ -242,10 +242,10 @@ Custom binary protocol — no protobuf. All parsers in `WireCodec.kt`.
 - **Type byte** at offset 0: `0x00` Handshake through `0x0B` DeliveryAck
 - **Endianness:** little-endian for chunk offsets, replay counters, SACK
   bitmasks; big-endian for protocol version, timestamps, PSM
-- **Key sizes:** 8-byte peer IDs, 32-byte Ed25519/X25519 keys, 64-byte
-  signatures
-- **TLV extensions:** 7 fixed-length message types (Keepalive, ChunkAck, Nack,
-  ResumeRequest, RouteRequest, RouteReply, DeliveryAck) support trailing TLV
+- **Key sizes:** 12-byte peer IDs (truncated SHA-256), 32-byte Ed25519/X25519
+  keys, 64-byte signatures
+- **TLV extensions:** 5 fixed-length message types (Keepalive, ChunkAck, Nack,
+  ResumeRequest, DeliveryAck) support trailing TLV
   extension areas for backward-compatible schema evolution. Tags `0x00`–`0x7F`
   reserved for protocol; `0x80`–`0xFF` for applications. See `TlvCodec.kt`.
 

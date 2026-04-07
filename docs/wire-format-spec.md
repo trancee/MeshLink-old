@@ -780,7 +780,7 @@ payload fields.
 
 Used for: Chunk `sequenceNumber`/`totalChunks`, Chunk ACK `ackSequence`/
 `sackBitmask`, Routed Message `replayCounter`,
-Route Request/Reply `requestId`, Resume
+Hello/Update `seqNo`/`metric`, Resume
 Request `bytesReceived`, Keepalive `timestampMillis`.
 
 | Function | Width | Description |
@@ -810,8 +810,9 @@ Quick reference for the byte order of every multi-byte field in the protocol.
 | Chunk ACK | `ackSequence` | 2 | **LE** |
 | Chunk ACK | `sackBitmask` | 8 | **LE** |
 | Routed Message | `replayCounter` | 8 | **LE** |
-| Route Request | `requestId` | 4 | **LE** |
-| Route Reply | `requestId` | 4 | **LE** |
+| Hello | `seqNo` | 2 | **LE** |
+| Update | `metric` | 2 | **LE** |
+| Update | `seqNo` | 2 | **LE** |
 | Resume Request | `bytesReceived` | 4 | **LE** |
 | Keepalive | `timestampMillis` | 8 | **LE** |
 | Rotation | `timestampMillis` | 8 | **BE** |

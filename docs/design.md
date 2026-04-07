@@ -48,7 +48,7 @@ ios/                       ← Platform-specific (~7%)
   └── storage/             ← Keychain key storage
 ```
 
-**Crypto library strategy:** Crypto primitives (Curve25519, Ed25519, ChaCha20-Poly1305, SHA-256) use **platform-native crypto** — no third-party crypto dependencies. JVM/Desktop: Java 21 built-in (Ed25519, X25519, ChaCha20-Poly1305, SHA-256). Android API 33+: Java native. Android API 26–32: pure Kotlin Ed25519/X25519 fallback (JCA lacks these before API 31/33), with JCA for ChaCha20-Poly1305 and SHA-256. iOS: CryptoKit via Kotlin/Native interop (Curve25519.Signing, Curve25519.KeyAgreement, ChaChaPoly, SHA256, HKDF). The Noise Protocol state machine (XX + K patterns) is implemented in shared Kotlin code on top of these primitives (~500-800 lines).
+**Crypto library strategy:** Crypto primitives (Curve25519, Ed25519, ChaCha20-Poly1305, SHA-256) use **platform-native crypto where available**, with a pure-Kotlin fallback. JVM/Desktop: Java 21 JCA built-in (`JvmCryptoProvider` — Ed25519, X25519, ChaCha20-Poly1305, SHA-256). Android API 33+: JCA native (`AndroidJcaCryptoProvider`, with fallback to `PureKotlinCryptoProvider` if JCA init fails). Android API 26–32: `PureKotlinCryptoProvider` (JCA lacks Ed25519/X25519 before API 33). Apple (iOS/macOS) and Linux: `PureKotlinCryptoProvider` (pure Kotlin implementations of all primitives; CryptoKit interop deferred to a future release). The Noise Protocol state machine (XX + K patterns) is implemented in shared Kotlin code on top of these primitives (~500-800 lines).
 
 **Reference app:** Built with **Compose Multiplatform** — a single codebase for both Android and iOS. Compose Multiplatform UI for iOS is Beta as of 2026, which is acceptable for a development/testing tool. **Four screens:**
 1. **Chat screen** (demo mode) — send/receive text messages to discovered peers. Demonstrates `send()`, `.messages`, `.peers` integration patterns.
@@ -122,6 +122,20 @@ and [API Reference](api-reference.md) for the full module inventory.
 ## 3. Transport Layer
 
 > **Note:** For the complete byte-level wire format specification, see [wire-format-spec.md](wire-format-spec.md).
+
+> **Diagnostic code note:** This section references several diagnostic codes
+> that describe **planned behavior** but are not yet implemented in the
+> `DiagnosticCode` enum. The following codes are design-level placeholders:
+> `L2CAP_BACKPRESSURE`, `L2CAP_OEM_PROBE`, `BUFFER_OOM`,
+> `DUPLICATE_CONNECTION_RESOLVED`, `VISITED_LIST_LOOP_DETECTED`,
+> `HANDSHAKE_FAILED`, `MTU_TOO_SMALL`, `DISCOVERY_TIMEOUT`,
+> `SERVICE_NOT_FOUND`, `WRITE_FAILED`, `NEIGHBOR_RATE_LIMIT_HIT`,
+> `KEY_ROTATION_WITH_INFLIGHT`. The current implementation maps these
+> scenarios to existing codes (e.g., `L2CAP_FALLBACK`, `SEND_FAILED`,
+> `MALFORMED_DATA`, `RATE_LIMIT_HIT`, `LOOP_DETECTED`, `HANDSHAKE_EVENT`)
+> or does not yet emit a diagnostic for the described condition. When
+> implementing these features, add the specific codes to the enum and
+> update [api-reference.md](api-reference.md) accordingly.
 
 ### BLE Transport: GATT + L2CAP CoC
 
@@ -220,9 +234,9 @@ If **either** peer lacks L2CAP support, the data plane remains on GATT data char
 
 | Offset | Size | Field |
 |--------|------|-------|
-| 0 | 1 byte | Message type (same 1-byte prefix: 0x09 broadcast, 0x05 chunk, 0x0A routed_message) |
+| 0 | 1 byte | Frame type: `0x00` DATA, `0x01` ACK, `0x02` CLOSE (see `L2capFrameCodec`). The MeshLink message type byte (e.g., `0x09`, `0x05`, `0x0A`) is inside the payload, not in the frame header. |
 | 1 | 3 bytes | Payload length (little-endian, max ~16MB) |
-| 4 | N bytes | Payload |
+| 4 | N bytes | Payload (contains the MeshLink wire message including its type prefix byte) |
 
 Overhead: 4 bytes per message (vs 1 byte on GATT). Negligible at data-plane message sizes.
 
@@ -301,7 +315,7 @@ flowchart TD
 
 All message types use a **hand-specified binary format** — no protobuf, no schema language. Design rationale:
 
-- **Little-endian by default:** All multi-byte integer fields are unsigned little-endian unless explicitly stated otherwise (matches ARM-native byte order on both iOS and Android).
+- **Mixed endianness:** Most multi-byte integer fields are unsigned little-endian (matching ARM-native byte order), but some fields use big-endian — notably the Noise XX Handshake Payload (`protocolVersion`, `l2capPsm`) and the Rotation Announcement `timestampMillis`. See [wire-format-spec.md § Endianness Summary](wire-format-spec.md#appendix-endianness-summary) for the authoritative per-field reference.
 - **TLV extension areas** — five fixed-length message types (Keepalive, ChunkAck, Nack, ResumeRequest, DeliveryAck) include trailing TLV extensions for backward-compatible schema evolution. See [wire-format-spec.md § TLV Extension Area](wire-format-spec.md#tlv-extension-area).
 - **No self-describing format** — parsers must know the protocol version to decode. Maximizes payload efficiency on bandwidth-constrained BLE.
 
@@ -1044,7 +1058,7 @@ Noise XX provides mutual authentication, session-level forward secrecy, and simp
 | Message 2 (`← e, ee, s, es`) | Responder → Initiator | Yes (responder authenticated) | `version(2) + capability(1) + l2cap_psm(2)` = 5 bytes |
 | Message 3 (`→ s, se`) | Initiator → Responder | Yes (both authenticated) | `version(2) + capability(1) + l2cap_psm(2)` = 5 bytes |
 
-Both payloads are encrypted and use the **blanket little-endian encoding rule**: `version` = uint16 LE (major×256 + minor), `capability` = 1 byte (bit 0 = L2CAP, bits 1–7 reserved; unknown bits silently ignored per §12 Protocol Governance & Versioning), `l2cap_psm` = uint16 LE (`0x0000` = no L2CAP support). **Forward-compatible payload extension:** Receivers MUST accept payloads ≥5 bytes and silently ignore any trailing bytes beyond the first 5. This allows minor versions to append new fields (e.g., max-chunk-size hint) without a major version bump. After Message 3, both peers know each other's protocol version, L2CAP capability, and PSM. Version negotiation rules (§12 Protocol Governance & Versioning) apply to the exchanged versions. If version negotiation fails (gap > 1 major version), the connection is torn down immediately.
+Both payloads are encrypted. Field encoding: `version` = uint16 **BE** (big-endian, major×256 + minor), `capability` = 1 byte (bit 0 = L2CAP, bits 1–7 reserved; unknown bits silently ignored per §12 Protocol Governance & Versioning), `l2cap_psm` = uint16 **BE** (`0x0000` = no L2CAP support). See [wire-format-spec.md § Noise XX Handshake Payload](wire-format-spec.md#noise-xx-handshake-payload-5-bytes) for the authoritative byte layout. **Forward-compatible payload extension:** Receivers MUST accept payloads ≥5 bytes and silently ignore any trailing bytes beyond the first 5. This allows minor versions to append new fields (e.g., max-chunk-size hint) without a major version bump. After Message 3, both peers know each other's protocol version, L2CAP capability, and PSM. Version negotiation rules (§12 Protocol Governance & Versioning) apply to the exchanged versions. If version negotiation fails (gap > 1 major version), the connection is torn down immediately.
 
 **Extension model:** Capability bits (8 flags in the capability byte) are the sole mechanism for feature negotiation. Both peers AND their capability bytes; features requiring unsupported bits are disabled for that session. No TLV encoding — the 8-bit capability field provides sufficient feature flags for v1–v3. The reserved 5th payload byte is set to `0x00` by v1 peers and ignored if non-zero. Capability byte exhaustion (all 8 bits used) is addressed at the next major version bump.
 
@@ -1155,7 +1169,7 @@ meshLink.rotateIdentity()  // generates new Ed25519 keypair, broadcasts rotation
   5. Securely erase the old private key from memory (never persisted post-rotation)
   6. Re-establish Noise XX sessions with connected neighbors using the new key
 - Peers in `softRepin` mode automatically accept the new key
-- Peers in `strict` mode fire `onKeyChanged(peer, oldKey, newKey)` — the consuming app must call `repinKey(peer)` to accept
+- Peers in `strict` mode fire `onKeyChanged(peer, oldKey, newKey)` — the consuming app must handle the key change (note: `repinKey()` API is not yet implemented; strict mode currently rejects the key change and emits a `KeyChangeEvent`)
 - **Warning:** Peers not reachable during rotation will reject future messages until they receive the announcement (via broadcast or direct contact). Undecryptable messages are **dropped** — the sender retries after the announcement propagates the new key.
 - **In-flight message impact:** Relays are unaffected (forward opaquely). Only the **destination** is affected if it hasn't received the rotation announcement → Noise K unseal fails → message dropped. The sender's retry mechanism (`bufferTTL`=5min) exceeds announcement propagation (~10-30s), so recovery is automatic.
 - **No post-rotation send hold** — the ~30s drop window is acceptable for this rare, user-initiated operation.
@@ -1163,9 +1177,9 @@ meshLink.rotateIdentity()  // generates new Ed25519 keypair, broadcasts rotation
 
 **`rotateIdentity()` API:**
 ```kotlin
-suspend fun rotateIdentity(): Result<PublicKey>
+fun rotateIdentity(): Result<Unit>
 ```
-Behavior: (1) Generate new Ed25519 keypair, (2) store new private key in secure storage alongside old key, (3) sign rotation announcement with **old** key: `{oldPubKey, newPubKey, signature}`, (4) broadcast announcement to all connected neighbors, (5) return `Result.Success(newPublicKey)` once announcement is sent. Old-key sessions get a 75-second grace period (see key rotation teardown). Failure: `Result.Failure(keyStorageFailed)` on secure storage write failure; `IllegalStateException` if not in `running` state.
+Behavior: (1) Generate new Ed25519 keypair, (2) store new private key in secure storage alongside old key, (3) sign rotation announcement with **old** key: `{oldPubKey, newPubKey, signature}`, (4) broadcast announcement to all connected neighbors, (5) return `Result.success(Unit)` once rotation completes. Old-key sessions get a 75-second grace period (see key rotation teardown). Failure: `Result.Failure(keyStorageFailed)` on secure storage write failure; `IllegalStateException` if not in `running` state.
 
 **Rotation announcement wire format:** See [wire-format-spec.md § Rotation Announcement](wire-format-spec.md#0x02--rotation-announcement) for the 201-byte byte layout. The 136-byte signable payload includes old/new keys (4 × 32 bytes) and a timestamp (8 bytes), signed with an Ed25519 signature by the old key.
 
@@ -1182,13 +1196,13 @@ When a device first discovers a peer's public key in the mesh, it **pins that ke
 **TOFU pinning trigger:** Key pinning occurs **only after a successful Noise XX handshake** — NOT on route discovery. Public keys learned via Babel Updates are treated as **routing candidates** (used for route selection and address resolution) but are NOT trusted for TOFU pinning until mutual authentication via Noise XX confirms the peer actually holds the corresponding private key. This prevents a malicious relay from racing to inject a forged key via route discovery before the legitimate peer's announcement arrives. Once a key is pinned via handshake, subsequent announcements for that peer are validated against the pinned key.
 
 - **Default behavior (`softRepin`):** If a previously-pinned peer appears with a different public key (e.g., user reinstalled the app), the new key is silently accepted and re-pinned. The `onKeyChanged(peer, oldKey, newKey)` callback fires for app-level awareness — the app can alert the user or log the event. This prioritizes UX for typical use cases (festivals, hiking, casual chat) where app reinstalls are common.
-- **Strict mode (`strict`):** Messages from that peer are **rejected**. The library invokes `onKeyChanged(peer, oldKey, newKey)` and the consuming app must call **`repinKey(peer)`** to explicitly accept. This follows the SSH `known_hosts` model and is recommended for high-security deployments (enterprise, activism). Enabled via `trustMode = TrustMode.STRICT`.
+- **Strict mode (`strict`):** Messages from that peer are **rejected**. The library emits a `KeyChangeEvent` on the `keyChanges` flow. A `repinKey(peer)` API for explicit re-acceptance is **planned but not yet implemented** — currently, strict mode rejects the changed key until the peer is re-discovered. This follows the SSH `known_hosts` model and is recommended for high-security deployments (enterprise, activism). Enabled via `trustMode = TrustMode.STRICT`.
 - **Security hook:** The **`onKeyChanged`** callback fires in both modes. In strict mode, the app must act on it. In softRepin mode, it's informational.
 - **No verification ceremony in the library itself** — the library does not implement safety number comparison or QR code verification. These are the consuming app's responsibility if needed.
 
 **Tradeoff:** `softRepin` prioritizes usability — a peer reinstalling their app doesn't break communication with the entire mesh. `strict` mode is available for apps in adversarial environments.
 
-**Duplicate identity detection:** If a peer observes the same Ed25519 public key advertised from two different BLE MAC addresses simultaneously, it emits `onSecurityWarning(DUPLICATE_IDENTITY, pubkey)`. The library does not resolve the conflict — the app/user decides (e.g., revoke and `rotateIdentity()`). This detects key theft but cannot prevent it.
+**Duplicate identity detection (planned, not yet implemented):** If a peer observes the same Ed25519 public key advertised from two different BLE MAC addresses simultaneously, it should emit a diagnostic event. This feature is not yet implemented — no `DUPLICATE_IDENTITY` diagnostic code or `onSecurityWarning` callback exists in the current codebase. When implemented, the library will not resolve the conflict — the app/user decides (e.g., revoke and `rotateIdentity()`).
 
 **Key storage requirement:** Ed25519 private keys MUST be stored in platform secure storage (Android Keystore via EncryptedSharedPreferences, iOS Keychain). This is a security requirement, not a suggestion — storing keys in plaintext files or shared preferences would allow trivial key extraction and identity cloning. Post-v1: hardware key attestation could bind keys to specific devices, preventing cloning entirely.
 

@@ -730,7 +730,12 @@ for AEAD encryption, SHA-256 for hashing, and HKDF-SHA256 for key derivation.
 expect fun CryptoProvider(): CryptoProvider
 ```
 
-Returns a `PureKotlinCryptoProvider` on all platforms (no native bindings).
+Returns the optimal `CryptoProvider` for the current platform:
+- **JVM/Desktop:** `JvmCryptoProvider` (Java 21 JCA — Ed25519, X25519, ChaCha20-Poly1305, SHA-256)
+- **Android API 33+:** `AndroidJcaCryptoProvider` (JCA with hardware-accelerated Ed25519/X25519), with fallback to `PureKotlinCryptoProvider` if JCA initialization fails
+- **Android API 26–32:** `PureKotlinCryptoProvider` (JCA lacks Ed25519/X25519 before API 33)
+- **Apple (iOS/macOS):** `PureKotlinCryptoProvider` (pure Kotlin, no CryptoKit interop)
+- **Linux:** `PureKotlinCryptoProvider`
 
 **Associated type:**
 
