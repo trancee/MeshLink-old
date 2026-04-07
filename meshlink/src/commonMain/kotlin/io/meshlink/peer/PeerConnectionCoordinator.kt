@@ -105,7 +105,10 @@ class PeerConnectionCoordinator(
         if (securityEngine != null && !securityEngine.isHandshakeComplete(peerId)) {
             if (securityEngine.isHandshakeInProgress(peerId)) {
                 // Handshake already in progress — no action needed
-            } else if (shouldInitiate(peerId, remotePowerMode, remoteKeyHash)) {
+            } else {
+                // Always initiate if no handshake is complete or in progress.
+                // Simultaneous initiation from both sides is resolved by the
+                // deterministic tie-breaker in PeerHandshakeManager.handleIncoming().
                 val isPinned = trustStore?.let { ts ->
                     val key = securityEngine.peerPublicKey(peerKey)
                     key != null && ts.verify(peerKey.toString(), key) is VerifyResult.Trusted

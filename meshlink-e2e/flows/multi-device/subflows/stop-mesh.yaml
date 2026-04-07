@@ -8,4 +8,3 @@ tags:
 - extendedWaitUntil:
     visible: "Start Mesh"
     timeout: 15000
-- stopApp

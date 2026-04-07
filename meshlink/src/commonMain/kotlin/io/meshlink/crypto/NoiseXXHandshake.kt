@@ -17,6 +17,9 @@ class NoiseXXHandshake private constructor(
     private val isInitiator: Boolean,
 ) {
     private var localEphemeral: CryptoKeyPair? = null
+
+    /** The local ephemeral public key, available after writeMessage is called. */
+    val localEphemeralPublicKey: ByteArray? get() = localEphemeral?.publicKey
     private var remoteEphemeralPub: ByteArray? = null
     private var remoteStaticPub: ByteArray? = null
     private var chainingKey: ByteArray = ByteArray(32)

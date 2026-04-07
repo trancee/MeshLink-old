@@ -186,7 +186,7 @@ class AndroidBleTransport(
             Context.MODE_PRIVATE,
         )
         val existing = prefs.getString(BleConstants.PREFS_KEY_LOCAL_PEER_ID, null)
-        if (existing != null) {
+        if (existing != null && existing.length == BleConstants.LOCAL_PEER_ID_LENGTH * 2) {
             return existing.toBytes()
         }
         val newId = ByteArray(BleConstants.LOCAL_PEER_ID_LENGTH)
@@ -439,20 +439,6 @@ class AndroidBleTransport(
     // Peer Timeout Monitor
     // =========================================================================
 
-    /**
-     * Immediately emit a [PeerLostEvent] if the peer was tracked.
-     * Called on GATT disconnection (server or client side) so the upper
-     * layers learn about the lost peer without waiting for the sweep timer.
-     */
-    private fun emitPeerLost(address: String) {
-        val entry = knownPeers.entries.firstOrNull {
-            it.value.address == address || it.value.gattAddress == address
-        } ?: return
-        knownPeers.remove(entry.key)
-        logD { "🔴 Peer lost (GATT disconnect): ${entry.key} ($address)" }
-        _peerLostEvents.tryEmit(PeerLostEvent(entry.key.bytes))
-    }
-
     private var lastLoggedPeerCount = 0
 
     private fun startPeerTimeoutMonitor(scope: CoroutineScope) {
@@ -558,7 +544,6 @@ class AndroidBleTransport(
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     val address = device.address
                     activeConnections.remove(address)?.close()
-                    emitPeerLost(address)
                 }
             }
         }
@@ -679,7 +664,6 @@ class AndroidBleTransport(
                     activeConnections.remove(address)
                     gatt.close()
                     cancelPendingWrite(address, "GATT error (status=$status)")
-                    emitPeerLost(address)
                     if (!servicesReady.isCompleted) {
                         servicesReady.completeExceptionally(
                             BleTransportException("GATT error connecting to $address (status=$status)"),
@@ -695,7 +679,6 @@ class AndroidBleTransport(
                         activeConnections.remove(address)
                         gatt.close()
                         cancelPendingWrite(address, "Disconnected from $address")
-                        emitPeerLost(address)
                         if (!servicesReady.isCompleted) {
                             servicesReady.completeExceptionally(
                                 BleTransportException("Connection lost to $address"),

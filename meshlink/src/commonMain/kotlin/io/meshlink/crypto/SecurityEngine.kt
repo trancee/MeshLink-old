@@ -16,7 +16,7 @@ import io.meshlink.wire.RotationAnnouncement
  */
 class SecurityEngine(
     private val crypto: CryptoProvider,
-    private val localPeerId: ByteArray,
+    localPeerId: ByteArray = ByteArray(0),
     private val handshakePayload: ByteArray = byteArrayOf(),
     private val clock: () -> Long = { 0L },
     private val rotationFreshnessWindowMillis: Long = 30_000L,
@@ -197,9 +197,19 @@ class SecurityEngine(
 
     // --- State management ---
 
+    /** Clear handshake and session state for a single peer (e.g. on disconnect). */
+    fun clearPeer(peerId: ByteArray) {
+        handshakeManager.clearPeer(peerId)
+        val key = peerId.toKey()
+        sessionSecrets.remove(key)?.let { zeroize(it) }
+        peerPublicKeys.remove(key)?.let { zeroize(it) }
+        lastRotationTimestampMillis.remove(key)
+    }
+
     fun clear() {
         // Security: zeroize all sensitive key material before removing references.
         // Prevents old keys/secrets from lingering in heap memory.
+        handshakeManager.clear()
         sessionSecrets.values.forEach { zeroize(it) }
         peerPublicKeys.values.forEach { zeroize(it) }
         zeroize(localKeyPair.privateKey)

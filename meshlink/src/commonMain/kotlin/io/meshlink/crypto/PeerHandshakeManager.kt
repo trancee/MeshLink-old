@@ -6,6 +6,7 @@ import io.meshlink.diagnostics.Severity
 import io.meshlink.util.ByteArrayKey
 import io.meshlink.util.diagnosticPeerId
 import io.meshlink.util.toKey
+import io.meshlink.util.zeroize
 import io.meshlink.wire.WireCodec
 
 /**
@@ -69,14 +70,27 @@ class PeerHandshakeManager(
         // handshake for this peer, both sides raced to initiate. Use deterministic
         // tie-breaking: the peer with the higher ID stays as initiator, the lower
         // one yields and becomes the responder.
+        // On collision (both sides sent step-0), compare the raw step-0
+        // messages to deterministically decide who stays initiator.
+        // Using the message bytes ensures both sides compare the same values
+        // regardless of how peer IDs are formatted.
         if (hsMsg.step.toInt() == 0 && key in handshakes) {
-            val weWin = compareUnsignedBytes(localPeerId, fromPeerId) > 0
+            val theirMsg = hsMsg.noiseMessage
+            val ourHs = handshakes[key]!!
+            // Compare our ephemeral public key with theirs.
+            // The ephemeral keys are unique per handshake and are embedded
+            // in the step-0 Noise message (first 32 bytes = ephemeral key).
+            val ourEphemeral = ourHs.localEphemeralPublicKey
+            val weWin = if (ourEphemeral != null && theirMsg.size >= 32) {
+                compareUnsignedBytes(ourEphemeral, theirMsg.copyOfRange(0, 32)) > 0
+            } else {
+                compareUnsignedBytes(localPeerId, fromPeerId) > 0
+            }
             if (weWin) {
-                // We have the higher ID — keep our initiator role, ignore their step-0.
                 diagnosticSink?.emit(
                     DiagnosticCode.HANDSHAKE_EVENT,
                     Severity.INFO,
-                    "⚠ handshake collision — we win tie-break, keeping initiator role (peer=$peerLabel…)",
+                    "⚠ handshake collision — keeping initiator role (peer=$peerLabel…)",
                 )
                 return null
             }
@@ -91,6 +105,21 @@ class PeerHandshakeManager(
 
         val isNewResponder = key !in handshakes
 
+        // If we receive step-0 for a peer that already has completed session keys,
+        // the peer has restarted. Clear old keys so stale encrypted messages from
+        // the previous session don't interfere with the new handshake.
+        if (isNewResponder && hsMsg.step.toInt() == 0 && key in sessionKeys) {
+            sessionKeys.remove(key)?.let { result ->
+                zeroize(result.sendKey)
+                zeroize(result.receiveKey)
+            }
+            diagnosticSink?.emit(
+                DiagnosticCode.HANDSHAKE_EVENT,
+                Severity.INFO,
+                "peer restarted — cleared old session keys (peer=$peerLabel…)",
+            )
+        }
+
         val hs = handshakes.getOrPut(key) {
             NoiseXXHandshake.responder(crypto, localStaticKeyPair)
         }
@@ -102,8 +131,18 @@ class PeerHandshakeManager(
             "← msg received (step=${hsMsg.step}, ${hsMsg.noiseMessage.size}B, role=$role, peer=$peerLabel…)",
         )
 
-        // Read the incoming message
-        hs.readMessage(hsMsg.noiseMessage)
+        // Read the incoming message. Catch decryption failures from stale
+        // messages (e.g. leftover GATT data from a previous session after restart).
+        try {
+            hs.readMessage(hsMsg.noiseMessage)
+        } catch (_: Exception) {
+            diagnosticSink?.emit(
+                DiagnosticCode.HANDSHAKE_EVENT,
+                Severity.WARN,
+                "ignoring bad handshake message (stale data?) for peer=$peerLabel\u2026",
+            )
+            return null
+        }
 
         if (hs.isComplete) {
             sessionKeys[key] = hs.finalize()
@@ -144,6 +183,26 @@ class PeerHandshakeManager(
 
     /** Whether a handshake with this peer is currently in progress. */
     fun isInProgress(peerId: ByteArray): Boolean = peerId.toKey() in handshakes
+
+    /** Clear handshake and session state for a single peer. */
+    fun clearPeer(peerId: ByteArray) {
+        val key = peerId.toKey()
+        handshakes.remove(key)
+        sessionKeys.remove(key)?.let { result ->
+            zeroize(result.sendKey)
+            zeroize(result.receiveKey)
+        }
+    }
+
+    /** Clear all handshake and session state. Called on mesh stop. */
+    fun clear() {
+        handshakes.clear()
+        sessionKeys.values.forEach { result ->
+            zeroize(result.sendKey)
+            zeroize(result.receiveKey)
+        }
+        sessionKeys.clear()
+    }
 
     /** Get session keys for a peer, or null if handshake not complete. */
     fun getSessionKeys(peerId: ByteArray): NoiseXXHandshake.HandshakeResult? =

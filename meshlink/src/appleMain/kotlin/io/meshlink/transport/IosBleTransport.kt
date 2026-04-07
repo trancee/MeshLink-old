@@ -286,21 +286,6 @@ class IosBleTransport(
     // Peer sweep (timeout detection)
     // ========================
 
-    /**
-     * Immediately emit a [PeerLostEvent] if the peer was tracked.
-     * Called on GATT disconnection so the upper layers learn about
-     * the lost peer without waiting for the sweep timer.
-     */
-    private fun emitPeerLost(peripheralId: String) {
-        val entry = knownPeers.entries
-            .firstOrNull {
-                it.value.peripheralUUID == peripheralId || it.value.centralUUID == peripheralId
-            } ?: return
-        knownPeers.remove(entry.key)
-        logD("\uD83D\uDD34 Peer lost (GATT disconnect): ${entry.key}")
-        _peerLostEvents.tryEmit(PeerLostEvent(entry.key.bytes))
-    }
-
     private fun startPeerSweep() {
         peerSweepJob = scope.launch {
             while (isActive) {
@@ -546,7 +531,6 @@ class IosBleTransport(
             val id = didDisconnectPeripheral.identifier.UUIDString
             logD("GATT client: disconnected from $id, error: ${error?.localizedDescription}")
             discoveredWriteCharacteristics.remove(id)
-            emitPeerLost(id)
         }
     }
 

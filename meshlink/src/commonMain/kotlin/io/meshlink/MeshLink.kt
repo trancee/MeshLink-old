@@ -539,6 +539,7 @@ class MeshLink(
 
     private suspend fun handlePeerLost(s: CoroutineScope, peerId: ByteArray) {
         val action = peerConnectionCoordinator.onPeerLost(peerId)
+        securityEngine?.clearPeer(peerId)
         safeEmit(_peers, PeerEvent.Lost(action.peerId), "peers")
         healthReporter.emitHealthUpdate()
         val lostKey = peerId.toKey()
