@@ -5,9 +5,14 @@ tags:
   - multi-device
 ---
 # Wait up to 30s for BLE peer discovery.
-# The discovery log entry contains "🔵" (blue circle emoji) which is unique
-# to peer discovery events. The event log auto-scrolls to the latest entry,
-# so no manual scrolling is needed.
+# Check the recipient dropdown for a peer entry ("…" suffix).
+# After confirming discovery, re-select Broadcast to leave the
+# recipient in its default state for the calling flow.
+- tapOn:
+    text: ".*Broadcast.*|.*…"
 - extendedWaitUntil:
-    visible: "🔵"
-    timeout: 60000
+    visible:
+        text: ".*…"
+    timeout: 30000
+- tapOn:
+    text: ".*Broadcast.*"

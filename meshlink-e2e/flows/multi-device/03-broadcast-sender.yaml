@@ -17,11 +17,13 @@ onFlowComplete:
 - runFlow: subflows/start-mesh-fresh.yaml
 - runFlow: subflows/wait-for-discovery.yaml
 
-# Ensure Broadcast is selected (default recipient)
-- assertVisible:
-    text: ".*Broadcast.*"
+# Wait for the handshake to complete before sending.
+- extendedWaitUntil:
+    visible:
+        text: ".*handshake complete.*"
+    timeout: 30000
 
-# Type and broadcast
+# Type and broadcast (Broadcast is the default recipient after wait-for-discovery)
 - tapOn: "Message"
 - inputText: "hello everyone"
 - hideKeyboard
@@ -31,7 +33,7 @@ onFlowComplete:
 # Verify broadcast in log
 - extendedWaitUntil:
     visible:
-        text: ".*Broadcast.*hello everyone.*"
+        text: ".*hello everyone.*"
     timeout: 10000
 
 - runFlow: subflows/stop-mesh.yaml

@@ -334,7 +334,7 @@ fun ChatScreen(viewModel: MeshLinkViewModel) {
 
             LaunchedEffect(logs.size) {
                 if (logs.isNotEmpty()) {
-                    listState.animateScrollToItem(logs.size - 1)
+                    listState.scrollToItem(logs.size - 1)
                 }
             }
         }

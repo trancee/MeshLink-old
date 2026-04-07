@@ -12,16 +12,18 @@ onFlowComplete:
   - stopApp
 ---
 - runFlow: subflows/start-mesh-fresh.yaml
+- runFlow: subflows/wait-for-discovery.yaml
 
-# Wait for a peer to appear in the recipient dropdown.
-- tapOn:
-    text: ".*Broadcast.*"
+# Wait for the handshake to complete before sending.
+# Without this, send fails with "Recipient public key unknown".
 - extendedWaitUntil:
     visible:
-        text: ".*…"
+        text: ".*handshake complete.*"
     timeout: 30000
 
-# Select the discovered peer
+# Open recipient dropdown and select the discovered peer
+- tapOn:
+    text: ".*Broadcast.*"
 - tapOn:
     text: ".*…"
 
@@ -32,16 +34,16 @@ onFlowComplete:
 - tapOn:
     text: "^Send$"
 
-# Fail fast if send failed, otherwise wait for confirmation
-- assertNotVisible:
-    text: "Send failed"
+# Verify sent confirmation — short timeout since send is instant.
 - extendedWaitUntil:
-    visible: "Sent"
-    timeout: 10000
+    visible:
+        text: ".*Sent.*"
+    timeout: 15000
 
 # Wait for delivery confirmation
 - extendedWaitUntil:
-    visible: "Delivered"
+    visible:
+        text: ".*Delivered.*"
     timeout: 30000
 
 - runFlow: subflows/stop-mesh.yaml

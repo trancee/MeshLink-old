@@ -78,6 +78,7 @@ private fun ByteArray.toNSData(): NSData {
 private data class TrackedPeer(
     val peripheral: CBPeripheral,
     val peripheralUUID: String,
+    var centralUUID: String? = null,
     var lastSeenMillis: Long,
 )
 
@@ -149,6 +150,10 @@ class IosBleTransport(
 
     /** peerId → tracked peer state */
     private val knownPeers = mutableMapOf<ByteArrayKey, TrackedPeer>()
+    private var lastLoggedPeerCount = 0
+
+    /** Buffered GATT writes from central UUIDs not yet associated with a scanned peer. */
+    private val pendingGattWrites = mutableMapOf<String, MutableList<ByteArray>>()
     private var peerSweepJob: Job? = null
 
     // -- Connection state for writing to peers --
@@ -214,6 +219,7 @@ class IosBleTransport(
         }
 
         knownPeers.clear()
+        pendingGattWrites.clear()
         discoveredWriteCharacteristics.clear()
         peripheralDelegates.clear()
         peripheralManagerReady = false
@@ -287,7 +293,9 @@ class IosBleTransport(
      */
     private fun emitPeerLost(peripheralId: String) {
         val entry = knownPeers.entries
-            .firstOrNull { it.value.peripheralUUID == peripheralId } ?: return
+            .firstOrNull {
+                it.value.peripheralUUID == peripheralId || it.value.centralUUID == peripheralId
+            } ?: return
         knownPeers.remove(entry.key)
         logD("\uD83D\uDD34 Peer lost (GATT disconnect): ${entry.key}")
         _peerLostEvents.tryEmit(PeerLostEvent(entry.key.bytes))
@@ -316,8 +324,10 @@ class IosBleTransport(
             knownPeers.remove(peerKey)
             _peerLostEvents.tryEmit(PeerLostEvent(peerKey.bytes))
         }
-        if (debugLogging && knownPeers.isNotEmpty()) {
-            logD("Peer sweep: ${knownPeers.size} active peers tracked")
+        val currentCount = knownPeers.size
+        if (debugLogging && currentCount != lastLoggedPeerCount) {
+            logD("Peer sweep: $currentCount active peers tracked")
+            lastLoggedPeerCount = currentCount
         }
     }
 
@@ -482,6 +492,20 @@ class IosBleTransport(
                     peripheralUUID = peripheralUUID,
                     lastSeenMillis = now,
                 )
+
+                // Replay any GATT writes that arrived before this peer was scanned.
+                for ((centralId, buffered) in pendingGattWrites) {
+                    knownPeers[peerKey]?.centralUUID = centralId
+                    logD(
+                        "Replaying ${buffered.size} buffered GATT write(s)" +
+                            " from $centralId for peer ${peerId.toHex()}"
+                    )
+                    for (msg in buffered) {
+                        _incomingData.tryEmit(IncomingData(peerId, msg))
+                    }
+                    pendingGattWrites.remove(centralId)
+                    break
+                }
             }
 
             _advertisementEvents.tryEmit(
@@ -574,16 +598,32 @@ class IosBleTransport(
                 logD("GATT server: write from $centralId, ${data.size}B")
 
                 // Look up the real peer ID for this central.
-                // Ignore writes from unknown peers — we only accept peers
-                // whose advertisement payload provided a valid peer ID.
-                val entry = knownPeers.entries
+                var entry = knownPeers.entries
                     .firstOrNull { it.value.peripheralUUID == centralId }
-                if (entry == null) continue
-                val peerId = entry.key.bytes
-                entry.value.lastSeenMillis = io.meshlink.util.currentTimeMillis()
+                if (entry == null) {
+                    entry = knownPeers.entries
+                        .firstOrNull { it.value.centralUUID == centralId }
+                }
+                if (entry == null) {
+                    // Associate with a peer that has no central UUID yet.
+                    entry = knownPeers.entries
+                        .firstOrNull { it.value.centralUUID == null }
+                    if (entry != null) {
+                        entry.value.centralUUID = centralId
+                        logD("Associated central $centralId with peer ${entry.key}")
+                    }
+                }
+                if (entry == null) {
+                    // Peer not yet discovered via scan. Buffer the write
+                    // and replay it once didDiscoverPeripheral registers the peer.
+                    logD("Buffering GATT write from unscanned central $centralId (${data.size}B)")
+                    pendingGattWrites.getOrPut(centralId) { mutableListOf() }.add(data.copyOf())
+                    continue
+                }
 
+                entry.value.lastSeenMillis = io.meshlink.util.currentTimeMillis()
                 _incomingData.tryEmit(
-                    IncomingData(peerId = peerId, data = data),
+                    IncomingData(peerId = entry.key.bytes, data = data),
                 )
             }
 

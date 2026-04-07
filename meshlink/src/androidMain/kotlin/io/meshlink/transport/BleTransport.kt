@@ -138,6 +138,9 @@ class AndroidBleTransport(
     // --- GATT client connection pool ---
 
     private val activeConnections = ConcurrentHashMap<String, BluetoothGatt>()
+
+    /** Buffered GATT writes from addresses not yet associated with a scanned peer. */
+    private val pendingGattWrites = ConcurrentHashMap<String, MutableList<ByteArray>>()
     private val connectionMutexes = ConcurrentHashMap<String, Mutex>()
     private val pendingWrites = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
 
@@ -170,6 +173,7 @@ class AndroidBleTransport(
         scope?.cancel()
         scope = null
         knownPeers.clear()
+        pendingGattWrites.clear()
     }
 
     // =========================================================================
@@ -413,6 +417,21 @@ class AndroidBleTransport(
             }
         }
 
+        // Replay any GATT writes that arrived before this peer was scanned.
+        // Try all pending addresses — we can't know which GATT address maps
+        // to this scan address until we see a match.
+        if (knownPeers[peerKey]?.gattAddress == null) {
+            for ((gattAddr, buffered) in pendingGattWrites) {
+                knownPeers[peerKey]?.gattAddress = gattAddr
+                logD { "Replaying ${buffered.size} buffered GATT write(s) from $gattAddr for peer ${peerId.toHex()}" }
+                for (msg in buffered) {
+                    _incomingData.tryEmit(IncomingData(peerId, msg))
+                }
+                pendingGattWrites.remove(gattAddr)
+                break // only associate with the first buffered address
+            }
+        }
+
         _advertisementEvents.tryEmit(AdvertisementEvent(peerId, payload))
     }
 
@@ -434,6 +453,8 @@ class AndroidBleTransport(
         _peerLostEvents.tryEmit(PeerLostEvent(entry.key.bytes))
     }
 
+    private var lastLoggedPeerCount = 0
+
     private fun startPeerTimeoutMonitor(scope: CoroutineScope) {
         scope.launch {
             while (isActive) {
@@ -451,8 +472,10 @@ class AndroidBleTransport(
                     activeConnections.remove(peer.address)?.close()
                     _peerLostEvents.tryEmit(PeerLostEvent(peerKey.bytes))
                 }
-                if (debugLogging && knownPeers.isNotEmpty()) {
-                    logD { "Peer sweep: ${knownPeers.size} active peers tracked" }
+                val currentCount = knownPeers.size
+                if (debugLogging && currentCount != lastLoggedPeerCount) {
+                    logD { "Peer sweep: $currentCount active peers tracked" }
+                    lastLoggedPeerCount = currentCount
                 }
             }
         }
@@ -591,7 +614,10 @@ class AndroidBleTransport(
                         }
                     }
                     if (entry == null) {
-                        logD { "GATT write from unknown device $address — ignoring" }
+                        // Peer not yet discovered via scan. Buffer the write
+                        // and replay it once handleScanResult registers the peer.
+                        logD { "Buffering GATT write from unscanned device $address (${data.size}B)" }
+                        pendingGattWrites.getOrPut(address) { mutableListOf() }.add(data.copyOf())
                         return
                     }
 
