@@ -169,8 +169,19 @@ object MaestroRunner {
      * Install an APK on an Android device via `adb install`.
      * Much faster than going through maestro-runner because it skips
      * UIAutomator2 server startup.
+     *
+     * Disables Play Protect install-time verification first to prevent
+     * the "Send app for security check?" dialog from blocking installation.
      */
     private fun adbInstall(device: DeviceSpec): RunResult {
+        // Disable Play Protect install-time verification to avoid blocking dialog
+        ProcessBuilder(
+            listOf(
+                "adb", "-s", device.udid, "shell", "settings", "put", "global",
+                "package_verifier_user_consent", "-1"
+            )
+        ).start().waitFor(5, TimeUnit.SECONDS)
+
         val cmd = listOf("adb", "-s", device.udid, "install", "-r", "-g", device.appFile)
         println("→ ${cmd.joinToString(" ")}")
         val process = ProcessBuilder(cmd)

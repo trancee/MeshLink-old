@@ -7,16 +7,10 @@ name: "[Discovery] Sender — peer found then stops"
 tags:
   - multi-device
   - discovery
-timeout: 180000
+timeout: 60000
 onFlowComplete:
   - stopApp
 ---
 - runFlow: subflows/start-mesh-fresh.yaml
 - runFlow: subflows/wait-for-discovery.yaml
-
-# Wait for connection to stabilize after discovery
-- waitForAnimationToEnd
-- waitForAnimationToEnd
-
-# Stop mesh — this triggers "peer lost" on the other device
 - runFlow: subflows/stop-mesh.yaml

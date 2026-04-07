@@ -18,6 +18,7 @@ import io.meshlink.wire.WireCodec
 class PeerHandshakeManager(
     private val crypto: CryptoProvider,
     private val localStaticKeyPair: CryptoKeyPair,
+    private val localPeerId: ByteArray,
     private val localPayload: ByteArray = byteArrayOf(),
     private val diagnosticSink: DiagnosticSink? = null,
     /** When true, peer IDs in diagnostics are hashed to prevent traffic analysis. */
@@ -36,6 +37,7 @@ class PeerHandshakeManager(
     fun initiateHandshake(peerId: ByteArray, payload: ByteArray = byteArrayOf()): ByteArray? {
         val key = peerId.toKey()
         if (sessionKeys.containsKey(key)) return null // already complete
+        if (handshakes.containsKey(key)) return null // already in progress (e.g. responding)
 
         val peerLabel = diagnosticPeerId(peerId, redactPeerIds)
         diagnosticSink?.emit(
@@ -64,13 +66,25 @@ class PeerHandshakeManager(
         val hsMsg = WireCodec.decodeHandshake(wireData)
 
         // If we receive a step-0 message but already have an in-progress initiator
-        // handshake for this peer, both sides raced to initiate. Reset to responder
-        // to resolve the collision.
+        // handshake for this peer, both sides raced to initiate. Use deterministic
+        // tie-breaking: the peer with the higher ID stays as initiator, the lower
+        // one yields and becomes the responder.
         if (hsMsg.step.toInt() == 0 && key in handshakes) {
+            val weWin = compareUnsignedBytes(localPeerId, fromPeerId) > 0
+            if (weWin) {
+                // We have the higher ID — keep our initiator role, ignore their step-0.
+                diagnosticSink?.emit(
+                    DiagnosticCode.HANDSHAKE_EVENT,
+                    Severity.INFO,
+                    "⚠ handshake collision — we win tie-break, keeping initiator role (peer=$peerLabel…)",
+                )
+                return null
+            }
+            // They have the higher ID — yield to responder.
             diagnosticSink?.emit(
                 DiagnosticCode.HANDSHAKE_EVENT,
                 Severity.INFO,
-                "⚠ handshake collision detected — resetting to responder (peer=$peerLabel…)",
+                "⚠ handshake collision — yielding to responder role (peer=$peerLabel…)",
             )
             handshakes[key] = NoiseXXHandshake.responder(crypto, localStaticKeyPair)
         }
@@ -128,6 +142,9 @@ class PeerHandshakeManager(
     /** Whether the handshake with this peer is complete. */
     fun isComplete(peerId: ByteArray): Boolean = peerId.toKey() in sessionKeys
 
+    /** Whether a handshake with this peer is currently in progress. */
+    fun isInProgress(peerId: ByteArray): Boolean = peerId.toKey() in handshakes
+
     /** Get session keys for a peer, or null if handshake not complete. */
     fun getSessionKeys(peerId: ByteArray): NoiseXXHandshake.HandshakeResult? =
         sessionKeys[peerId.toKey()]
@@ -135,4 +152,19 @@ class PeerHandshakeManager(
     /** Get the peer's handshake payload, or null if handshake not complete. */
     fun getPeerPayload(peerId: ByteArray): ByteArray? =
         sessionKeys[peerId.toKey()]?.peerPayload
+
+    companion object {
+        /**
+         * Unsigned lexicographic byte-array comparison.
+         * Returns positive if [a] > [b], negative if [a] < [b], 0 if equal.
+         */
+        internal fun compareUnsignedBytes(a: ByteArray, b: ByteArray): Int {
+            val len = minOf(a.size, b.size)
+            for (i in 0 until len) {
+                val diff = (a[i].toInt() and 0xFF) - (b[i].toInt() and 0xFF)
+                if (diff != 0) return diff
+            }
+            return a.size - b.size
+        }
+    }
 }

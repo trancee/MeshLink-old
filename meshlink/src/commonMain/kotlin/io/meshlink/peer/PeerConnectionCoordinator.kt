@@ -103,7 +103,9 @@ class PeerConnectionCoordinator(
         var handshakeMessage: ByteArray? = null
         var handshakeRateLimited = false
         if (securityEngine != null && !securityEngine.isHandshakeComplete(peerId)) {
-            if (shouldInitiate(peerId, remotePowerMode, remoteKeyHash)) {
+            if (securityEngine.isHandshakeInProgress(peerId)) {
+                // Handshake already in progress — no action needed
+            } else if (shouldInitiate(peerId, remotePowerMode, remoteKeyHash)) {
                 val isPinned = trustStore?.let { ts ->
                     val key = securityEngine.peerPublicKey(peerKey)
                     key != null && ts.verify(peerKey.toString(), key) is VerifyResult.Trusted

@@ -59,7 +59,7 @@ class MultiDeviceMeshTest : MultiDeviceTestBase() {
             deviceA, multiDeviceFlow("01-discovery-sender.yaml"),
             deviceB, multiDeviceFlow("01-discovery-receiver.yaml"),
             File(outputDir, "01-discovery"),
-            timeoutSeconds = 300
+            timeoutSeconds = 120
         )
         assertPassed(resultA, "Discovery sender")
         assertPassed(resultB, "Discovery receiver")

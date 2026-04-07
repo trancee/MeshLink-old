@@ -43,15 +43,19 @@ private struct ChatView: View {
 
     var body: some View {
         NavigationView {
-            ScrollView {
+            VStack(spacing: 0) {
+                // Fixed top section — not scrollable
                 VStack(spacing: 16) {
                     healthCard
                     meshToggleButton
                     messagingSection
                     Divider()
-                    logSection
                 }
                 .padding(.horizontal)
+
+                // Event log — fills remaining space, pinned to bottom
+                logSection
+                    .padding(.horizontal)
             }
             .navigationTitle("MeshLink Sample")
             .toolbar {
@@ -158,8 +162,7 @@ private struct ChatView: View {
                 Text("No events yet. Start the mesh to begin.")
                     .foregroundColor(.secondary)
                     .font(.subheadline)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.vertical, 32)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -172,7 +175,6 @@ private struct ChatView: View {
                             }
                         }
                     }
-                    .frame(maxHeight: 300)
                     .onChange(of: viewModel.logEntries.count) { _ in
                         if let last = viewModel.logEntries.indices.last {
                             withAnimation {
@@ -183,6 +185,7 @@ private struct ChatView: View {
                 }
             }
         }
+        .frame(maxHeight: .infinity)
     }
 
     // MARK: - Helpers

@@ -17,6 +17,7 @@
 
 import Foundation
 import MeshLink
+import os.log
 
 // MARK: - Peer Info
 
@@ -264,7 +265,12 @@ final class MeshLinkViewModel: ObservableObject {
 
     // MARK: - Logging
 
-    private func log(_ entry: String) { logEntries.append(entry) }
+    private static let osLog = OSLog(subsystem: "io.meshlink.sample", category: "MeshLink")
+
+    private func log(_ entry: String) {
+        os_log("%{public}@", log: Self.osLog, type: .default, entry)
+        logEntries.append(entry)
+    }
     func clearLog() { logEntries.removeAll() }
     func clearDiagnostics() { diagnosticEntries.removeAll() }
 

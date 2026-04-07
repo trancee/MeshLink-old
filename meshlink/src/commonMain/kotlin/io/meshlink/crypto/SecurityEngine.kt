@@ -16,6 +16,7 @@ import io.meshlink.wire.RotationAnnouncement
  */
 class SecurityEngine(
     private val crypto: CryptoProvider,
+    private val localPeerId: ByteArray,
     private val handshakePayload: ByteArray = byteArrayOf(),
     private val clock: () -> Long = { 0L },
     private val rotationFreshnessWindowMillis: Long = 30_000L,
@@ -33,6 +34,7 @@ class SecurityEngine(
     private val handshakeManager = PeerHandshakeManager(
         crypto,
         localKeyPair,
+        localPeerId = localPeerId,
         localPayload = handshakePayload,
         diagnosticSink = diagnosticSink,
         redactPeerIds = redactPeerIds,
@@ -109,6 +111,9 @@ class SecurityEngine(
 
     fun isHandshakeComplete(peerId: ByteArray): Boolean =
         handshakeManager.isComplete(peerId)
+
+    fun isHandshakeInProgress(peerId: ByteArray): Boolean =
+        handshakeManager.isInProgress(peerId)
 
     // --- Replay protection ---
     // Note: Replay guards are independent of crypto (pure counter-based) and remain

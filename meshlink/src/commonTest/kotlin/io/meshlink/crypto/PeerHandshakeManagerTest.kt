@@ -15,14 +15,14 @@ class PeerHandshakeManagerTest {
     private val aliceStatic = crypto.generateX25519KeyPair()
     private val bobStatic = crypto.generateX25519KeyPair()
 
+    private val aliceId = byteArrayOf(0xAA.toByte())
+    private val bobId = byteArrayOf(0xBB.toByte())
+
     // --- TDD Cycle 1: Two peers complete handshake via message exchange ---
     @Test
     fun twoPeersCompleteHandshake() {
-        val aliceManager = PeerHandshakeManager(crypto, aliceStatic)
-        val bobManager = PeerHandshakeManager(crypto, bobStatic)
-
-        val bobId = byteArrayOf(0xBB.toByte())
-        val aliceId = byteArrayOf(0xAA.toByte())
+        val aliceManager = PeerHandshakeManager(crypto, aliceStatic, localPeerId = aliceId)
+        val bobManager = PeerHandshakeManager(crypto, bobStatic, localPeerId = bobId)
 
         // Alice initiates → produces msg1
         val msg1 = aliceManager.initiateHandshake(bobId)
@@ -58,7 +58,7 @@ class PeerHandshakeManagerTest {
     // --- TDD Cycle 2: Handshake not complete before all messages exchanged ---
     @Test
     fun handshakeNotCompleteBeforeAllMessages() {
-        val manager = PeerHandshakeManager(crypto, aliceStatic)
+        val manager = PeerHandshakeManager(crypto, aliceStatic, localPeerId = aliceId)
         val peerId = byteArrayOf(0x01)
 
         assertFalse(manager.isComplete(peerId))
@@ -71,11 +71,8 @@ class PeerHandshakeManagerTest {
     // --- TDD Cycle 3: Handshake carries payload (protocol version + capability + PSM) ---
     @Test
     fun handshakeCarriesPayload() {
-        val aliceManager = PeerHandshakeManager(crypto, aliceStatic)
-        val bobManager = PeerHandshakeManager(crypto, bobStatic)
-
-        val bobId = byteArrayOf(0xBB.toByte())
-        val aliceId = byteArrayOf(0xAA.toByte())
+        val aliceManager = PeerHandshakeManager(crypto, aliceStatic, localPeerId = aliceId)
+        val bobManager = PeerHandshakeManager(crypto, bobStatic, localPeerId = bobId)
 
         // Handshake payload: version(2B) + capability(1B) + L2CAP PSM(2B) = 5 bytes
         val alicePayload = byteArrayOf(0x01, 0x00, 0x03, 0x00, 0x50) // v1.0, cap=3, psm=80
@@ -92,11 +89,8 @@ class PeerHandshakeManagerTest {
     // --- TDD Cycle 4: Remote static key is accessible after handshake ---
     @Test
     fun remoteStaticKeyAvailableAfterHandshake() {
-        val aliceManager = PeerHandshakeManager(crypto, aliceStatic)
-        val bobManager = PeerHandshakeManager(crypto, bobStatic)
-
-        val bobId = byteArrayOf(0xBB.toByte())
-        val aliceId = byteArrayOf(0xAA.toByte())
+        val aliceManager = PeerHandshakeManager(crypto, aliceStatic, localPeerId = aliceId)
+        val bobManager = PeerHandshakeManager(crypto, bobStatic, localPeerId = bobId)
 
         val msg1 = aliceManager.initiateHandshake(bobId)!!
         val msg2 = bobManager.handleIncoming(aliceId, msg1)!!
@@ -114,7 +108,7 @@ class PeerHandshakeManagerTest {
     // --- TDD Cycle 5: Unknown peer returns no session keys ---
     @Test
     fun unknownPeerReturnsNull() {
-        val manager = PeerHandshakeManager(crypto, aliceStatic)
+        val manager = PeerHandshakeManager(crypto, aliceStatic, localPeerId = aliceId)
         assertNull(manager.getSessionKeys(byteArrayOf(0xFF.toByte())))
         assertFalse(manager.isComplete(byteArrayOf(0xFF.toByte())))
     }

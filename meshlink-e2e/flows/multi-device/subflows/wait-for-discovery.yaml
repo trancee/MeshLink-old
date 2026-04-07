@@ -4,14 +4,10 @@ tags:
   - subflow
   - multi-device
 ---
-# Wait up to 90s for BLE peer discovery.
+# Wait up to 30s for BLE peer discovery.
 # The discovery log entry contains "🔵" (blue circle emoji) which is unique
-# to peer discovery events. Health card text like "Connected peers:" does
-# NOT contain this emoji, preventing false-positive matches.
-# Scroll down first to ensure the event log area is visible.
-- swipe:
-    direction: UP
-    duration: 300
+# to peer discovery events. The event log auto-scrolls to the latest entry,
+# so no manual scrolling is needed.
 - extendedWaitUntil:
     visible: "🔵"
-    timeout: 90000
+    timeout: 60000

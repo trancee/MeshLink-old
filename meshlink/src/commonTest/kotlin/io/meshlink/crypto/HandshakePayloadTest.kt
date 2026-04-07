@@ -182,11 +182,11 @@ class HandshakePayloadTest {
         val alicePayload = HandshakePayload(0x0001u, 0x01u, 0x0050u).encode()
         val bobPayload = HandshakePayload(0x0001u, 0x00u, 0x0000u).encode()
 
-        val aliceManager = PeerHandshakeManager(crypto, aliceStatic, alicePayload)
-        val bobManager = PeerHandshakeManager(crypto, bobStatic, bobPayload)
-
         val bobId = byteArrayOf(0xBB.toByte())
         val aliceId = byteArrayOf(0xAA.toByte())
+
+        val aliceManager = PeerHandshakeManager(crypto, aliceStatic, localPeerId = aliceId, localPayload = alicePayload)
+        val bobManager = PeerHandshakeManager(crypto, bobStatic, localPeerId = bobId, localPayload = bobPayload)
 
         val msg1 = aliceManager.initiateHandshake(bobId)!!
         val msg2 = bobManager.handleIncoming(aliceId, msg1)!!
@@ -216,12 +216,12 @@ class HandshakePayloadTest {
         val aliceStatic = crypto.generateX25519KeyPair()
         val bobStatic = crypto.generateX25519KeyPair()
 
-        // No localPayload (default empty)
-        val aliceManager = PeerHandshakeManager(crypto, aliceStatic)
-        val bobManager = PeerHandshakeManager(crypto, bobStatic)
-
         val bobId = byteArrayOf(0xBB.toByte())
         val aliceId = byteArrayOf(0xAA.toByte())
+
+        // No localPayload (default empty)
+        val aliceManager = PeerHandshakeManager(crypto, aliceStatic, localPeerId = aliceId)
+        val bobManager = PeerHandshakeManager(crypto, bobStatic, localPeerId = bobId)
 
         val msg1 = aliceManager.initiateHandshake(bobId)!!
         val msg2 = bobManager.handleIncoming(aliceId, msg1)!!

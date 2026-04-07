@@ -66,7 +66,7 @@ class InboundValidatorTest {
 
     @Test
     fun cryptoRequiredTrueWhenSecurityEnginePresent() {
-        val se = SecurityEngine(PureKotlinCryptoProvider())
+        val se = SecurityEngine(PureKotlinCryptoProvider(), localPeerId = ByteArray(8))
         val (v, _) = createValidator(securityEngine = se)
         assertTrue(v.cryptoRequired)
     }
@@ -219,7 +219,7 @@ class InboundValidatorTest {
 
     @Test
     fun routeUpdateRejectsUnsignedWhenCryptoEnabled() {
-        val se = SecurityEngine(PureKotlinCryptoProvider())
+        val se = SecurityEngine(PureKotlinCryptoProvider(), localPeerId = ByteArray(8))
         val (v, sink) = createValidator(securityEngine = se)
         assertFalse(v.validateRouteUpdateSignature(key("peer01"), null, null, ByteArray(10)))
         val events = sink.drain()
@@ -230,7 +230,7 @@ class InboundValidatorTest {
 
     @Test
     fun routeUpdateRejectsInvalidSignature() {
-        val se = SecurityEngine(PureKotlinCryptoProvider())
+        val se = SecurityEngine(PureKotlinCryptoProvider(), localPeerId = ByteArray(8))
         val (v, sink) = createValidator(securityEngine = se)
         assertFalse(v.validateRouteUpdateSignature(
             key("peer01"),
@@ -245,14 +245,14 @@ class InboundValidatorTest {
 
     @Test
     fun broadcastRejectsEmptySignatureWhenCryptoEnabled() {
-        val se = SecurityEngine(PureKotlinCryptoProvider())
+        val se = SecurityEngine(PureKotlinCryptoProvider(), localPeerId = ByteArray(8))
         val (v, _) = createValidator(securityEngine = se)
         assertFalse(v.validateBroadcastSignature(ByteArray(0), ByteArray(0), ByteArray(10)))
     }
 
     @Test
     fun deliveryAckRejectsEmptySignatureWhenCryptoEnabled() {
-        val se = SecurityEngine(PureKotlinCryptoProvider())
+        val se = SecurityEngine(PureKotlinCryptoProvider(), localPeerId = ByteArray(8))
         val (v, _) = createValidator(securityEngine = se)
         assertFalse(v.validateDeliveryAckSignature(ByteArray(0), ByteArray(0), ByteArray(10)))
     }
@@ -270,7 +270,7 @@ class InboundValidatorTest {
 
     @Test
     fun unsealReturnsNullOnFailure() {
-        val se = SecurityEngine(PureKotlinCryptoProvider())
+        val se = SecurityEngine(PureKotlinCryptoProvider(), localPeerId = ByteArray(8))
         val (v, sink) = createValidator(securityEngine = se)
         val result = v.unsealPayload("garbage".encodeToByteArray(), "test context")
         assertNull(result)

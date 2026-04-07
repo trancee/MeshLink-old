@@ -217,6 +217,7 @@ class MeshLink(
     private val securityEngine: SecurityEngine? = crypto?.let {
         SecurityEngine(
             crypto = it,
+            localPeerId = transport.localPeerId,
             handshakePayload = HandshakePayload(
                 protocolVersion = ((config.protocolVersion.major shl 8) or config.protocolVersion.minor).toUShort(),
                 capabilityFlags = if (config.l2capEnabled) HandshakePayload.CAP_L2CAP else 0u,

@@ -1,6 +1,7 @@
 package io.meshlink.sample
 
 import android.app.Application
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.meshlink.MeshLink
@@ -249,6 +250,7 @@ class MeshLinkViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun log(entry: String) {
+        Log.d("MeshLink", entry)
         _logs.update { it + entry }
     }
 

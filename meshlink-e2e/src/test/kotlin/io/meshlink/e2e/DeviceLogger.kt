@@ -135,12 +135,13 @@ object DeviceLogger {
         }
         if (!available) return null
 
-        // Match on "MeshLink" to capture all MeshLink log output.
+        // The iOS sample app logs via os_log with subsystem "io.meshlink.sample"
+        // and category "MeshLink". Filter by process name for reliable capture.
         return listOf(
             "idevicesyslog",
             "-n",                               // WiFi
             "-u", udid,
-            "-m", "MeshLink",                   // match MeshLink log tag
+            "-p", "MeshLinkSample",              // filter by process name
             "-x"                                // exit when device disconnects
         )
     }
