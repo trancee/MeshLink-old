@@ -228,10 +228,24 @@ internal class MessageDispatcher(
         val broadcast = WireCodec.decodeBroadcast(data)
         val key = broadcast.messageId.toKey()
 
-        if (!validator.checkAppId(key, broadcast.appIdHash)) return
+        if (!validator.checkAppId(key, broadcast.appIdHash)) {
+            diagnosticSink.emit(
+                DiagnosticCode.APP_ID_REJECTED,
+                Severity.WARN,
+                "broadcast rejected: appId hash mismatch",
+            )
+            return
+        }
 
         val signedData = broadcast.messageId + broadcast.origin + broadcast.appIdHash + broadcast.payload
-        if (!validator.validateBroadcastSignature(broadcast.signature, broadcast.signerPublicKey, signedData)) return
+        if (!validator.validateBroadcastSignature(broadcast.signature, broadcast.signerPublicKey, signedData)) {
+            diagnosticSink.emit(
+                DiagnosticCode.MALFORMED_DATA,
+                Severity.WARN,
+                "broadcast rejected: signature verification failed",
+            )
+            return
+        }
 
         if (routingEngine.isDuplicate(key)) return
 

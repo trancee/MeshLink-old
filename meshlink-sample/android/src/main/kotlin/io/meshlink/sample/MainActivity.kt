@@ -45,6 +45,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -199,6 +200,7 @@ fun MeshLinkApp(viewModel: MeshLinkViewModel = viewModel()) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(viewModel: MeshLinkViewModel) {
+    val keyboardController = LocalSoftwareKeyboardController.current
     val health by viewModel.health.collectAsState()
     val logs by viewModel.logs.collectAsState()
     val isRunning by viewModel.isRunning.collectAsState()
@@ -299,6 +301,7 @@ fun ChatScreen(viewModel: MeshLinkViewModel) {
                 )
                 Button(
                     onClick = {
+                        keyboardController?.hide()
                         if (selectedPeerIndex == 0) {
                             viewModel.broadcastMessage(message)
                         } else {

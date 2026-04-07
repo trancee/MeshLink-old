@@ -204,6 +204,10 @@ private struct ChatView: View {
 
     private func sendMessage() {
         guard canSend else { return }
+        UIApplication.shared.sendAction(
+            #selector(UIResponder.resignFirstResponder),
+            to: nil, from: nil, for: nil
+        )
         if selectedPeerIndex == 0 {
             viewModel.broadcastMessage(messageText)
         } else {
