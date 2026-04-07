@@ -164,6 +164,14 @@ private struct ChatView: View {
                     .font(.subheadline)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             } else {
+                // Latest log entry — always visible for UI test assertions.
+                // LazyVStack only composes visible items, so Maestro may not
+                // find text inside the ScrollView.
+                Text(viewModel.logEntries.last ?? "")
+                    .font(.system(.caption, design: .monospaced))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 4) {

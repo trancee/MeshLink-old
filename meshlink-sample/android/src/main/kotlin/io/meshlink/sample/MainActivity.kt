@@ -45,6 +45,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -315,6 +316,21 @@ fun ChatScreen(viewModel: MeshLinkViewModel) {
 
             // ── Event log ──
             Text("Event Log", style = MaterialTheme.typography.titleMedium)
+
+            // Latest log entry — always visible for UI test assertions.
+            // LazyColumn only composes visible items, so Maestro may not
+            // find text that hasn't been scrolled into the viewport yet.
+            if (logs.isNotEmpty()) {
+                Text(
+                    text = logs.last(),
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp),
+                )
+            }
 
             val listState = rememberLazyListState()
             LazyColumn(
