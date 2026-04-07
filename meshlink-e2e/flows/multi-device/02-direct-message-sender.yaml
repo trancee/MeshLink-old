@@ -14,15 +14,12 @@ onFlowComplete:
 - runFlow: subflows/start-mesh-fresh.yaml
 
 # Wait for a peer to appear in the recipient dropdown.
-# The dropdown field shows "📡 Broadcast" initially; once a peer is discovered
-# the peer list updates and a "…" entry becomes available. Tap the dropdown
-# and wait for a peer entry to appear (no scrolling required).
 - tapOn:
     text: ".*Broadcast.*"
 - extendedWaitUntil:
     visible:
         text: ".*…"
-    timeout: 90000
+    timeout: 30000
 
 # Select the discovered peer
 - tapOn:
@@ -35,7 +32,9 @@ onFlowComplete:
 - tapOn:
     text: "^Send$"
 
-# Verify sent confirmation in log
+# Fail fast if send failed, otherwise wait for confirmation
+- assertNotVisible:
+    text: "Send failed"
 - extendedWaitUntil:
     visible: "Sent"
     timeout: 10000

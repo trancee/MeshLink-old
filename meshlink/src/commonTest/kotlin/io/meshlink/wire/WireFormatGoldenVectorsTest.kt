@@ -1,6 +1,6 @@
 package io.meshlink.wire
 
-import io.meshlink.util.hexToBytes
+import io.meshlink.util.toBytes
 import io.meshlink.util.toHex
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -52,7 +52,7 @@ class WireFormatGoldenVectorsTest {
 
     @Test
     fun chunkGoldenVectorDecodes() {
-        val decoded = WireCodec.decodeChunk(hexToBytes(chunkGoldenHex))
+        val decoded = WireCodec.decodeChunk(chunkGoldenHex.toBytes())
 
         assertContentEquals(messageId, decoded.messageId)
         assertEquals(0u.toUShort(), decoded.sequenceNumber)
@@ -89,7 +89,7 @@ class WireFormatGoldenVectorsTest {
 
     @Test
     fun chunkSubsequentGoldenVectorDecodes() {
-        val decoded = WireCodec.decodeChunk(hexToBytes(chunkSubsequentGoldenHex))
+        val decoded = WireCodec.decodeChunk(chunkSubsequentGoldenHex.toBytes())
 
         assertContentEquals(messageId, decoded.messageId)
         assertEquals(5u.toUShort(), decoded.sequenceNumber)
@@ -128,7 +128,7 @@ class WireFormatGoldenVectorsTest {
 
     @Test
     fun chunkAckGoldenVectorDecodes() {
-        val decoded = WireCodec.decodeChunkAck(hexToBytes(chunkAckGoldenHex))
+        val decoded = WireCodec.decodeChunkAck(chunkAckGoldenHex.toBytes())
 
         assertContentEquals(messageId, decoded.messageId)
         assertEquals(3u.toUShort(), decoded.ackSequence)
@@ -183,7 +183,7 @@ class WireFormatGoldenVectorsTest {
 
     @Test
     fun routedMessageGoldenVectorDecodes() {
-        val decoded = WireCodec.decodeRoutedMessage(hexToBytes(routedMessageGoldenHex))
+        val decoded = WireCodec.decodeRoutedMessage(routedMessageGoldenHex.toBytes())
 
         assertContentEquals(messageId, decoded.messageId)
         assertContentEquals(ByteArray(12) { 0x11 }, decoded.origin)
@@ -231,7 +231,7 @@ class WireFormatGoldenVectorsTest {
 
     @Test
     fun routedMessageWithVisitedListGoldenVectorDecodes() {
-        val decoded = WireCodec.decodeRoutedMessage(hexToBytes(routedWithVisitedGoldenHex))
+        val decoded = WireCodec.decodeRoutedMessage(routedWithVisitedGoldenHex.toBytes())
 
         assertContentEquals(messageId, decoded.messageId)
         assertEquals(5u.toUByte(), decoded.hopLimit)
@@ -287,7 +287,7 @@ class WireFormatGoldenVectorsTest {
 
     @Test
     fun broadcastGoldenVectorDecodes() {
-        val decoded = WireCodec.decodeBroadcast(hexToBytes(broadcastGoldenHex))
+        val decoded = WireCodec.decodeBroadcast(broadcastGoldenHex.toBytes())
 
         assertContentEquals(messageId, decoded.messageId)
         assertContentEquals(ByteArray(12) { 0xBB.toByte() }, decoded.origin)
@@ -331,7 +331,7 @@ class WireFormatGoldenVectorsTest {
 
     @Test
     fun deliveryAckGoldenVectorDecodes() {
-        val decoded = WireCodec.decodeDeliveryAck(hexToBytes(deliveryAckGoldenHex))
+        val decoded = WireCodec.decodeDeliveryAck(deliveryAckGoldenHex.toBytes())
 
         assertContentEquals(messageId, decoded.messageId)
         assertContentEquals(ByteArray(12) { 0xDD.toByte() }, decoded.recipientId)
@@ -368,7 +368,7 @@ class WireFormatGoldenVectorsTest {
 
     @Test
     fun resumeRequestGoldenVectorDecodes() {
-        val decoded = WireCodec.decodeResumeRequest(hexToBytes(resumeRequestGoldenHex))
+        val decoded = WireCodec.decodeResumeRequest(resumeRequestGoldenHex.toBytes())
 
         assertContentEquals(messageId, decoded.messageId)
         assertEquals(0x12345678u, decoded.bytesReceived)
@@ -407,7 +407,7 @@ class WireFormatGoldenVectorsTest {
 
     @Test
     fun keepaliveZeroGoldenVectorDecodes() {
-        val decoded = WireCodec.decodeKeepalive(hexToBytes(keepaliveZeroGoldenHex))
+        val decoded = WireCodec.decodeKeepalive(keepaliveZeroGoldenHex.toBytes())
         assertEquals(0u.toUByte(), decoded.flags)
         assertEquals(0uL, decoded.timestampMillis)
     }
@@ -421,7 +421,7 @@ class WireFormatGoldenVectorsTest {
 
     @Test
     fun keepaliveNonZeroGoldenVectorDecodes() {
-        val decoded = WireCodec.decodeKeepalive(hexToBytes(keepaliveNonZeroGoldenHex))
+        val decoded = WireCodec.decodeKeepalive(keepaliveNonZeroGoldenHex.toBytes())
         assertEquals(0u.toUByte(), decoded.flags)
         assertEquals(1_700_000_000_000uL, decoded.timestampMillis)
     }
@@ -431,7 +431,7 @@ class WireFormatGoldenVectorsTest {
     @Test
     fun allGoldenVectorsRoundTrip() {
         // Chunk
-        val chunkBytes = hexToBytes(chunkGoldenHex)
+        val chunkBytes = chunkGoldenHex.toBytes()
         val reEncoded = WireCodec.encodeChunk(
             messageId = WireCodec.decodeChunk(chunkBytes).messageId,
             sequenceNumber = WireCodec.decodeChunk(chunkBytes).sequenceNumber,
@@ -441,13 +441,13 @@ class WireFormatGoldenVectorsTest {
         assertEquals(chunkGoldenHex, reEncoded.toHex(), "Chunk round-trip mismatch")
 
         // ChunkAck
-        val ackBytes = hexToBytes(chunkAckGoldenHex)
+        val ackBytes = chunkAckGoldenHex.toBytes()
         val ack = WireCodec.decodeChunkAck(ackBytes)
         val reAck = WireCodec.encodeChunkAck(ack.messageId, ack.ackSequence, ack.sackBitmask)
         assertEquals(chunkAckGoldenHex, reAck.toHex(), "ChunkAck round-trip mismatch")
 
         // Broadcast
-        val bcast = WireCodec.decodeBroadcast(hexToBytes(broadcastGoldenHex))
+        val bcast = WireCodec.decodeBroadcast(broadcastGoldenHex.toBytes())
         val reBcast = WireCodec.encodeBroadcast(
             bcast.messageId, bcast.origin, bcast.remainingHops,
             bcast.appIdHash, bcast.payload, bcast.signature, bcast.signerPublicKey,
@@ -455,19 +455,19 @@ class WireFormatGoldenVectorsTest {
         assertEquals(broadcastGoldenHex, reBcast.toHex(), "Broadcast round-trip mismatch")
 
         // DeliveryAck
-        val dack = WireCodec.decodeDeliveryAck(hexToBytes(deliveryAckGoldenHex))
+        val dack = WireCodec.decodeDeliveryAck(deliveryAckGoldenHex.toBytes())
         val reDack = WireCodec.encodeDeliveryAck(
             dack.messageId, dack.recipientId, dack.signature, dack.signerPublicKey,
         )
         assertEquals(deliveryAckGoldenHex, reDack.toHex(), "DeliveryAck round-trip mismatch")
 
         // ResumeRequest
-        val rr = WireCodec.decodeResumeRequest(hexToBytes(resumeRequestGoldenHex))
+        val rr = WireCodec.decodeResumeRequest(resumeRequestGoldenHex.toBytes())
         val reRr = WireCodec.encodeResumeRequest(rr.messageId, rr.bytesReceived)
         assertEquals(resumeRequestGoldenHex, reRr.toHex(), "ResumeRequest round-trip mismatch")
 
         // Keepalive
-        val ka = WireCodec.decodeKeepalive(hexToBytes(keepaliveNonZeroGoldenHex))
+        val ka = WireCodec.decodeKeepalive(keepaliveNonZeroGoldenHex.toBytes())
         val reKa = WireCodec.encodeKeepalive(ka.timestampMillis, ka.flags)
         assertEquals(keepaliveNonZeroGoldenHex, reKa.toHex(), "Keepalive round-trip mismatch")
     }

@@ -12,7 +12,7 @@ import io.meshlink.transfer.TransferEngine
 import io.meshlink.util.ByteArrayKey
 import io.meshlink.util.DeliveryOutcome
 import io.meshlink.util.PauseManager
-import io.meshlink.util.hexToBytes
+import io.meshlink.util.toBytes
 import kotlinx.coroutines.flow.MutableSharedFlow
 
 private const val NEXTHOP_UNRELIABLE_THRESHOLD = 0.5
@@ -34,7 +34,7 @@ internal class SweepOperations(
 ) {
 
     fun sweep(seenPeers: Set<String>): Set<String> {
-        val seenKeys = seenPeers.map { ByteArrayKey(hexToBytes(it)) }.toSet()
+        val seenKeys = seenPeers.map { ByteArrayKey(it.toBytes()) }.toSet()
         val presenceEvicted = routingEngine.sweepPresence(seenKeys)
         for (peerId in presenceEvicted) {
             diagnosticSink.emit(DiagnosticCode.PEER_PRESENCE_EVICTED, Severity.INFO, "peerId=$peerId")

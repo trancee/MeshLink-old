@@ -23,6 +23,10 @@ import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.os.ParcelUuid
 import android.util.Log
+import io.meshlink.util.ByteArrayKey
+import io.meshlink.util.toBytes
+import io.meshlink.util.toHex
+import io.meshlink.util.toKey
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -112,11 +116,15 @@ class AndroidBleTransport(
 
     // --- Peer tracking ---
 
-    /** address → last-seen wall-clock ms */
-    private val peerLastSeen = ConcurrentHashMap<String, Long>()
+    private data class TrackedPeer(
+        val device: BluetoothDevice,
+        val address: String,
+        var gattAddress: String? = null,
+        var lastSeenMillis: Long,
+    )
 
-    /** address → BluetoothDevice (from scan or GATT server connection) */
-    private val peerDevices = ConcurrentHashMap<String, BluetoothDevice>()
+    /** peerId → tracked peer state */
+    private val knownPeers = ConcurrentHashMap<ByteArrayKey, TrackedPeer>()
 
     // --- GATT server ---
 
@@ -161,8 +169,7 @@ class AndroidBleTransport(
         closeAllConnections()
         scope?.cancel()
         scope = null
-        peerLastSeen.clear()
-        peerDevices.clear()
+        knownPeers.clear()
     }
 
     // =========================================================================
@@ -176,12 +183,12 @@ class AndroidBleTransport(
         )
         val existing = prefs.getString(BleConstants.PREFS_KEY_LOCAL_PEER_ID, null)
         if (existing != null) {
-            return hexToBytes(existing)
+            return existing.toBytes()
         }
         val newId = ByteArray(BleConstants.LOCAL_PEER_ID_LENGTH)
         SecureRandom().nextBytes(newId)
         prefs.edit()
-            .putString(BleConstants.PREFS_KEY_LOCAL_PEER_ID, bytesToHex(newId))
+            .putString(BleConstants.PREFS_KEY_LOCAL_PEER_ID, newId.toHex())
             .apply()
         return newId
     }
@@ -369,11 +376,6 @@ class AndroidBleTransport(
     private fun handleScanResult(result: ScanResult) {
         val device = result.device
         val address = device.address
-        val peerId = addressToBytes(address)
-        val isNew = !peerLastSeen.containsKey(address)
-
-        peerLastSeen[address] = System.currentTimeMillis()
-        peerDevices[address] = device
 
         val scanRecord = result.scanRecord
 
@@ -387,16 +389,28 @@ class AndroidBleTransport(
             ?.let { GattConstants.uuidToPayload(it.toString()) }
             ?: ByteArray(0)
 
-        if (isNew) {
+        // The real peer ID is the 12-byte key hash at bytes 4-15 of the advertisement payload.
+        // Ignore scan results without a valid advertisement payload.
+        if (payload.size < 16) return
+        val peerId = payload.copyOfRange(4, 16)
+        val peerKey = peerId.toKey()
+
+        val existing = knownPeers[peerKey]
+        if (existing != null) {
+            existing.lastSeenMillis = System.currentTimeMillis()
+        } else {
+            knownPeers[peerKey] = TrackedPeer(
+                device = device,
+                address = address,
+                lastSeenMillis = System.currentTimeMillis(),
+            )
             val serviceUuids = scanRecord?.serviceUuids?.joinToString { it.uuid.toString() } ?: "none"
             val deviceName = scanRecord?.deviceName ?: "unknown"
             val serviceDataKeys = scanRecord?.serviceData?.keys?.joinToString { it.uuid.toString() } ?: "none"
             logD {
-                "📡 NEW peer found: $address ($deviceName), RSSI=${result.rssi}, " +
+                "📡 NEW peer found: ${peerId.toHex()} ($address, $deviceName), RSSI=${result.rssi}, " +
                     "serviceUUIDs=[$serviceUuids], serviceDataKeys=[$serviceDataKeys], payload=${payload.size}B"
             }
-        } else {
-            // Suppress repeated "Peer seen" logs — they fire on every scan cycle
         }
 
         _advertisementEvents.tryEmit(AdvertisementEvent(peerId, payload))
@@ -412,11 +426,12 @@ class AndroidBleTransport(
      * layers learn about the lost peer without waiting for the sweep timer.
      */
     private fun emitPeerLost(address: String) {
-        if (peerLastSeen.remove(address) != null) {
-            logD { "🔴 Peer lost (GATT disconnect): $address" }
-            peerDevices.remove(address)
-            _peerLostEvents.tryEmit(PeerLostEvent(addressToBytes(address)))
-        }
+        val entry = knownPeers.entries.firstOrNull {
+            it.value.address == address || it.value.gattAddress == address
+        } ?: return
+        knownPeers.remove(entry.key)
+        logD { "🔴 Peer lost (GATT disconnect): ${entry.key} ($address)" }
+        _peerLostEvents.tryEmit(PeerLostEvent(entry.key.bytes))
     }
 
     private fun startPeerTimeoutMonitor(scope: CoroutineScope) {
@@ -424,18 +439,20 @@ class AndroidBleTransport(
             while (isActive) {
                 delay(BleConstants.PEER_TIMEOUT_CHECK_INTERVAL_MS)
                 val now = System.currentTimeMillis()
-                val timedOut = peerLastSeen.entries.filter { (_, lastSeen) ->
-                    now - lastSeen > BleConstants.PEER_LOST_TIMEOUT_MS
+                val timedOut = knownPeers.entries.filter { (_, peer) ->
+                    now - peer.lastSeenMillis > BleConstants.PEER_LOST_TIMEOUT_MS
                 }
-                for ((address, lastSeen) in timedOut) {
-                    logD { "🔴 Peer timed out: $address (last seen ${now - lastSeen}ms ago)" }
-                    peerLastSeen.remove(address)
-                    peerDevices.remove(address)
-                    _peerLostEvents.tryEmit(PeerLostEvent(addressToBytes(address)))
-                    activeConnections.remove(address)?.close()
+                for ((peerKey, peer) in timedOut) {
+                    logD {
+                        "🔴 Peer timed out: $peerKey" +
+                            " (last seen ${now - peer.lastSeenMillis}ms ago)"
+                    }
+                    knownPeers.remove(peerKey)
+                    activeConnections.remove(peer.address)?.close()
+                    _peerLostEvents.tryEmit(PeerLostEvent(peerKey.bytes))
                 }
-                if (debugLogging && peerLastSeen.isNotEmpty()) {
-                    logD { "Peer sweep: ${peerLastSeen.size} active peers tracked" }
+                if (debugLogging && knownPeers.isNotEmpty()) {
+                    logD { "Peer sweep: ${knownPeers.size} active peers tracked" }
                 }
             }
         }
@@ -513,7 +530,7 @@ class AndroidBleTransport(
             logD { "GATT server: connection state change device=${device.address}, status=$status, newState=$newState" }
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
-                    peerDevices[device.address] = device
+                    // Device tracked via knownPeers when discovered via scan
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     val address = device.address
@@ -549,21 +566,37 @@ class AndroidBleTransport(
             when (characteristic.uuid) {
                 controlWriteUuid, dataWriteUuid -> {
                     val address = device.address
-                    val peerId = addressToBytes(address)
 
-                    // Register the device as a peer if not already tracked.
-                    // This handles the case where a remote device connects to
-                    // our GATT server before we discover it via scanning.
-                    if (!peerLastSeen.containsKey(address)) {
-                        logD { "Registering unknown GATT client $address as peer" }
-                        peerLastSeen[address] = System.currentTimeMillis()
-                        peerDevices[address] = device
-                        _advertisementEvents.tryEmit(
-                            AdvertisementEvent(peerId, ByteArray(0)),
-                        )
+                    // Look up the real peer ID for this address.
+                    var entry = knownPeers.entries
+                        .firstOrNull { it.value.address == address }
+
+                    // If not found, the remote device may have connected
+                    // from a different BLE address than it advertises with
+                    // (common on iOS and Android with MAC rotation). Store
+                    // the GATT address so future writes are recognized.
+                    if (entry == null) {
+                        entry = knownPeers.entries
+                            .firstOrNull { it.value.gattAddress == address }
+                    }
+                    if (entry == null) {
+                        // First write from this address — find the most
+                        // recently discovered peer that has no GATT address
+                        // yet and associate this connection with it.
+                        entry = knownPeers.entries
+                            .firstOrNull { it.value.gattAddress == null }
+                        if (entry != null) {
+                            entry.value.gattAddress = address
+                            logD { "Associated GATT address $address with peer ${entry.key}" }
+                        }
+                    }
+                    if (entry == null) {
+                        logD { "GATT write from unknown device $address — ignoring" }
+                        return
                     }
 
-                    _incomingData.tryEmit(IncomingData(peerId, data))
+                    entry.value.lastSeenMillis = System.currentTimeMillis()
+                    _incomingData.tryEmit(IncomingData(entry.key.bytes, data))
                 }
             }
         }
@@ -594,7 +627,9 @@ class AndroidBleTransport(
     // =========================================================================
 
     override suspend fun sendToPeer(peerId: ByteArray, data: ByteArray) {
-        val address = bytesToAddress(peerId)
+        val peer = knownPeers[peerId.toKey()]
+            ?: throw BleTransportException("No BLE address known for peer ${peerId.toHex()}")
+        val address = peer.address
         val mutex = connectionMutexes.getOrPut(address) { Mutex() }
 
         mutex.withLock {
@@ -605,7 +640,7 @@ class AndroidBleTransport(
 
     private suspend fun connectToDevice(address: String): BluetoothGatt {
         logD { "connectToDevice: $address" }
-        val device = peerDevices[address]
+        val device = knownPeers.values.firstOrNull { it.address == address }?.device
             ?: bluetoothAdapter.getRemoteDevice(address)
 
         val servicesReady = CompletableDeferred<BluetoothGatt>()
@@ -733,22 +768,6 @@ class AndroidBleTransport(
     private fun cancelPendingWrite(address: String, reason: String) {
         pendingWrites.remove(address)?.completeExceptionally(BleTransportException(reason))
     }
-
-    // =========================================================================
-    // Address ↔ ByteArray utilities
-    // =========================================================================
-
-    private fun addressToBytes(address: String): ByteArray =
-        address.split(":").map { it.toInt(16).toByte() }.toByteArray()
-
-    private fun bytesToAddress(bytes: ByteArray): String =
-        bytes.joinToString(":") { "%02X".format(it) }
-
-    private fun bytesToHex(bytes: ByteArray): String =
-        bytes.joinToString("") { "%02x".format(it) }
-
-    private fun hexToBytes(hex: String): ByteArray =
-        hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 }
 
 /** Thrown when a BLE transport operation fails. */

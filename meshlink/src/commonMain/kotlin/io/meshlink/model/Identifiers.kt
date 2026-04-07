@@ -1,7 +1,7 @@
 package io.meshlink.model
 
 import io.meshlink.crypto.secureRandomBytes
-import io.meshlink.util.hexToBytes
+import io.meshlink.util.toBytes
 import io.meshlink.util.toHex
 import kotlin.jvm.JvmInline
 
@@ -12,7 +12,7 @@ import kotlin.jvm.JvmInline
  */
 @JvmInline
 value class PeerId(val hex: String) {
-    val bytes: ByteArray get() = hexToBytes(hex)
+    val bytes: ByteArray get() = hex.toBytes()
     override fun toString(): String = hex
 
     companion object {
@@ -28,7 +28,7 @@ value class PeerId(val hex: String) {
  */
 @JvmInline
 value class MessageId(val hex: String) {
-    val bytes: ByteArray get() = hexToBytes(hex)
+    val bytes: ByteArray get() = hex.toBytes()
     override fun toString(): String = hex
 
     companion object {

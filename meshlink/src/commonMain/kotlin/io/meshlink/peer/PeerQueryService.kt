@@ -4,7 +4,7 @@ import io.meshlink.crypto.SecurityEngine
 import io.meshlink.model.PeerDetail
 import io.meshlink.routing.RoutingEngine
 import io.meshlink.util.ByteArrayKey
-import io.meshlink.util.hexToBytes
+import io.meshlink.util.toBytes
 import io.meshlink.util.toHex
 
 /**
@@ -16,10 +16,10 @@ internal class PeerQueryService(
 ) {
 
     fun peerPublicKey(peerIdHex: String): ByteArray? =
-        securityEngine?.peerPublicKey(ByteArrayKey(hexToBytes(peerIdHex)))
+        securityEngine?.peerPublicKey(ByteArrayKey(peerIdHex.toBytes()))
 
     fun peerDetail(peerIdHex: String): PeerDetail? {
-        val peerId = ByteArrayKey(hexToBytes(peerIdHex))
+        val peerId = ByteArrayKey(peerIdHex.toBytes())
         val state = routingEngine.presenceState(peerId) ?: return null
         val route = routingEngine.bestRoute(peerId)
         val connectedIds = routingEngine.connectedPeerIds()

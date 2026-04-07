@@ -2,6 +2,9 @@
 
 package io.meshlink.transport
 
+import io.meshlink.util.ByteArrayKey
+import io.meshlink.util.toHex
+import io.meshlink.util.toKey
 import kotlinx.cinterop.ObjCSignatureOverride
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
@@ -70,14 +73,11 @@ private fun ByteArray.toNSData(): NSData {
     }
 }
 
-private fun ByteArray.toHexString(): String =
-    joinToString("") { it.toInt().and(0xFF).toString(16).padStart(2, '0') }
-
 // -- Peer tracking for timeout detection --
 
 private data class TrackedPeer(
-    val peerId: ByteArray,
     val peripheral: CBPeripheral,
+    val peripheralUUID: String,
     var lastSeenMillis: Long,
 )
 
@@ -147,12 +147,11 @@ class IosBleTransport(
 
     // -- Peer tracking --
 
-    private val knownPeers = mutableMapOf<String, TrackedPeer>() // keyed by peripheral identifier
+    /** peerId → tracked peer state */
+    private val knownPeers = mutableMapOf<ByteArrayKey, TrackedPeer>()
     private var peerSweepJob: Job? = null
 
     // -- Connection state for writing to peers --
-
-    private val connectedPeripherals = mutableMapOf<String, CBPeripheral>() // peerId hex -> peripheral
     private val discoveredWriteCharacteristics = mutableMapOf<String, CBCharacteristic>() // peripheral UUID -> char
 
     // -- Peripheral manager state --
@@ -215,7 +214,6 @@ class IosBleTransport(
         }
 
         knownPeers.clear()
-        connectedPeripherals.clear()
         discoveredWriteCharacteristics.clear()
         peripheralDelegates.clear()
         peripheralManagerReady = false
@@ -225,14 +223,12 @@ class IosBleTransport(
     }
 
     override suspend fun sendToPeer(peerId: ByteArray, data: ByteArray) {
-        val peerIdHex = peerId.toHexString()
-
-        val peripheral = connectedPeripherals[peerIdHex]
-            ?: findPeripheralForPeer(peerId)
-        if (peripheral == null) {
-            logD("sendToPeer: no peripheral found for $peerIdHex")
+        val peer = knownPeers[peerId.toKey()]
+        if (peer == null) {
+            logD("sendToPeer: no peer found for ${peerId.toHex()}")
             return
         }
+        val peripheral = peer.peripheral
 
         // Connect and discover if not already connected
         if (peripheral.state != CBPeripheralStateConnected) {
@@ -246,7 +242,7 @@ class IosBleTransport(
             return
         }
 
-        logD("sendToPeer: writing ${data.size}B to $peerIdHex")
+        logD("sendToPeer: writing ${data.size}B to ${peerId.toHex()}")
         peripheral.writeValue(
             data.toNSData(),
             forCharacteristic = writeChar,
@@ -272,7 +268,7 @@ class IosBleTransport(
             uuid.getUUIDBytes(pinned.addressOf(0))
         }
         val peerIdBytes = uuidUBytes.toByteArray().copyOf(8)
-        val hexString = peerIdBytes.toHexString()
+        val hexString = peerIdBytes.toHex()
         defaults.setObject(hexString, forKey = USER_DEFAULTS_PEER_ID_KEY)
         defaults.synchronize()
 
@@ -290,10 +286,11 @@ class IosBleTransport(
      * the lost peer without waiting for the sweep timer.
      */
     private fun emitPeerLost(peripheralId: String) {
-        val peer = knownPeers.remove(peripheralId) ?: return
-        logD("\uD83D\uDD34 Peer lost (GATT disconnect): ${peer.peerId.toHexString()}")
-        connectedPeripherals.values.removeAll { it.identifier.UUIDString == peripheralId }
-        _peerLostEvents.tryEmit(PeerLostEvent(peer.peerId))
+        val entry = knownPeers.entries
+            .firstOrNull { it.value.peripheralUUID == peripheralId } ?: return
+        knownPeers.remove(entry.key)
+        logD("\uD83D\uDD34 Peer lost (GATT disconnect): ${entry.key}")
+        _peerLostEvents.tryEmit(PeerLostEvent(entry.key.bytes))
     }
 
     private fun startPeerSweep() {
@@ -313,12 +310,11 @@ class IosBleTransport(
         val timedOut = snapshot.filter { (_, peer) ->
             now - peer.lastSeenMillis > PEER_TIMEOUT_MS
         }
-        for ((key, peer) in timedOut) {
+        for ((peerKey, peer) in timedOut) {
             val elapsed = now - peer.lastSeenMillis
-            logD("🔴 Peer timed out: ${peer.peerId.toHexString()} (last seen ${elapsed}ms ago)")
-            knownPeers.remove(key)
-            connectedPeripherals.values.removeAll { it.identifier.UUIDString == key }
-            _peerLostEvents.tryEmit(PeerLostEvent(peer.peerId))
+            logD("🔴 Peer timed out: $peerKey (last seen ${elapsed}ms ago)")
+            knownPeers.remove(peerKey)
+            _peerLostEvents.tryEmit(PeerLostEvent(peerKey.bytes))
         }
         if (debugLogging && knownPeers.isNotEmpty()) {
             logD("Peer sweep: ${knownPeers.size} active peers tracked")
@@ -328,13 +324,6 @@ class IosBleTransport(
     // ========================
     // Peripheral lookup for sendToPeer
     // ========================
-
-    private fun findPeripheralForPeer(peerId: ByteArray): CBPeripheral? {
-        val peerIdHex = peerId.toHexString()
-        return knownPeers.toMap().values.firstOrNull {
-            it.peerId.toHexString() == peerIdHex
-        }?.peripheral
-    }
 
     private suspend fun connectAndDiscover(peripheral: CBPeripheral) {
         val cm = centralManager ?: return
@@ -471,22 +460,28 @@ class IosBleTransport(
             val now = io.meshlink.util.currentTimeMillis()
 
             val advertisementPayload = extractAdvertisementPayload(advertisementData)
-            val peerId = derivePeerIdFromPeripheral(didDiscoverPeripheral)
+
+            // The real peer ID is the 12-byte key hash at bytes 4-15 of the advertisement payload.
+            // Ignore peers without a valid advertisement payload.
+            if (advertisementPayload.size < 16) return
+            val peerId = advertisementPayload.copyOfRange(4, 16)
 
             // Track this peer
-            val existing = knownPeers[peripheralUUID]
+            val peerKey = peerId.toKey()
+            val existing = knownPeers[peerKey]
             if (existing != null) {
                 existing.lastSeenMillis = now
-                // Suppress repeated "Peer seen" logs — they fire on every scan cycle
             } else {
-                logD("📡 NEW peer found: $peripheralUUID, RSSI=$RSSI, payload=${advertisementPayload.size}B")
+                logD(
+                    "📡 NEW peer found: ${peerId.toHex()} ($peripheralUUID), " +
+                        "RSSI=$RSSI, payload=${advertisementPayload.size}B"
+                )
                 logD("connectToDevice: $peripheralUUID")
-                knownPeers[peripheralUUID] = TrackedPeer(
-                    peerId = peerId,
+                knownPeers[peerKey] = TrackedPeer(
                     peripheral = didDiscoverPeripheral,
+                    peripheralUUID = peripheralUUID,
                     lastSeenMillis = now,
                 )
-                connectedPeripherals[peerId.toHexString()] = didDiscoverPeripheral
             }
 
             _advertisementEvents.tryEmit(
@@ -576,27 +571,16 @@ class IosBleTransport(
                 val data = attRequest.value?.toByteArray() ?: continue
                 val centralId = attRequest.central.identifier.UUIDString
 
-                val peerId = derivePeerIdFromUUID(attRequest.central.identifier)
-
                 logD("GATT server: write from $centralId, ${data.size}B")
 
-                // Register the central as a known peer if not already tracked.
-                // This handles the case where the GATT server receives data from
-                // a device before the scanner discovers it, which happens when
-                // the remote device connects to us before we scan it.
-                val peerIdHex = peerId.toHexString()
-                if (!knownPeers.containsKey(centralId)) {
-                    logD("Registering unknown central $centralId as peer $peerIdHex")
-                    // We can't create a TrackedPeer without a CBPeripheral, but we
-                    // need the peer in connectedPeripherals for sendToPeer to work.
-                    // The scanner will fill in the TrackedPeer when it discovers this device.
-                }
-
-                // Emit the advertisement event so MeshLink knows about this peer
-                // even if the scanner hasn't seen it yet.
-                _advertisementEvents.tryEmit(
-                    AdvertisementEvent(peerId = peerId, advertisementPayload = ByteArray(0)),
-                )
+                // Look up the real peer ID for this central.
+                // Ignore writes from unknown peers — we only accept peers
+                // whose advertisement payload provided a valid peer ID.
+                val entry = knownPeers.entries
+                    .firstOrNull { it.value.peripheralUUID == centralId }
+                if (entry == null) continue
+                val peerId = entry.key.bytes
+                entry.value.lastSeenMillis = io.meshlink.util.currentTimeMillis()
 
                 _incomingData.tryEmit(
                     IncomingData(peerId = peerId, data = data),
@@ -732,10 +716,13 @@ class IosBleTransport(
             }
 
             val data = didUpdateValueForCharacteristic.value?.toByteArray() ?: return
-            val peerId = derivePeerIdFromPeripheral(peripheral)
+            val peripheralUUID = peripheral.identifier.UUIDString
+            val peerKey = knownPeers.entries
+                .firstOrNull { it.value.peripheralUUID == peripheralUUID }?.key
+                ?: return
 
             _incomingData.tryEmit(
-                IncomingData(peerId = peerId, data = data),
+                IncomingData(peerId = peerKey.bytes, data = data),
             )
         }
     }
@@ -767,16 +754,5 @@ class IosBleTransport(
         }
 
         return ByteArray(0)
-    }
-
-    private fun derivePeerIdFromPeripheral(peripheral: CBPeripheral): ByteArray =
-        derivePeerIdFromUUID(peripheral.identifier)
-
-    private fun derivePeerIdFromUUID(uuid: NSUUID): ByteArray {
-        val uBytes = UByteArray(16)
-        uBytes.usePinned { pinned ->
-            uuid.getUUIDBytes(pinned.addressOf(0))
-        }
-        return uBytes.toByteArray().copyOf(8)
     }
 }

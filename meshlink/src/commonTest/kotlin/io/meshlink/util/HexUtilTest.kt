@@ -12,7 +12,7 @@ class HexUtilTest {
     fun toHexAndHexToBytesRoundTrip() {
         // Empty
         assertEquals("", ByteArray(0).toHex())
-        assertContentEquals(ByteArray(0), hexToBytes(""))
+        assertContentEquals(ByteArray(0), "".toBytes())
 
         // Single byte edge cases
         assertEquals("00", byteArrayOf(0x00).toHex())
@@ -24,14 +24,14 @@ class HexUtilTest {
         val peerId = ByteArray(12) { (0xA0 + it).toByte() }
         val hex = peerId.toHex()
         assertEquals(24, hex.length)
-        assertContentEquals(peerId, hexToBytes(hex))
+        assertContentEquals(peerId, hex.toBytes())
 
         // Round-trip: all-zero
         val zeros = ByteArray(16)
-        assertContentEquals(zeros, hexToBytes(zeros.toHex()))
+        assertContentEquals(zeros, zeros.toHex().toBytes())
 
         // Round-trip: all-FF
         val ffs = ByteArray(12) { 0xFF.toByte() }
-        assertContentEquals(ffs, hexToBytes(ffs.toHex()))
+        assertContentEquals(ffs, ffs.toHex().toBytes())
     }
 }

@@ -15,13 +15,13 @@ internal fun ByteArray.toHex(): String {
     return chars.concatToString()
 }
 
-internal fun hexToBytes(hex: String): ByteArray {
-    val len = hex.length
+internal fun String.toBytes(): ByteArray {
+    val len = length
     val result = ByteArray(len / 2)
     var i = 0
     while (i < len) {
-        val hi = hexCharToInt(hex[i])
-        val lo = hexCharToInt(hex[i + 1])
+        val hi = hexCharToInt(this[i])
+        val lo = hexCharToInt(this[i + 1])
         result[i / 2] = ((hi shl 4) or lo).toByte()
         i += 2
     }

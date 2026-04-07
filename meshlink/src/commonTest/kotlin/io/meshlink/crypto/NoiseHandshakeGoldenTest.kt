@@ -1,6 +1,6 @@
 package io.meshlink.crypto
 
-import io.meshlink.util.hexToBytes
+import io.meshlink.util.toBytes
 import io.meshlink.util.toHex
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -26,21 +26,21 @@ class NoiseHandshakeGoldenTest {
     // ── RFC 7748 Section 6.1 test vectors ──
     // These are the canonical X25519 key pairs used across all tests.
 
-    private val alicePrivate = hexToBytes(
+    private val alicePrivate = (
         "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"
-    )
-    private val alicePublicExpected = hexToBytes(
+).toBytes()
+    private val alicePublicExpected = (
         "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"
-    )
-    private val bobPrivate = hexToBytes(
+).toBytes()
+    private val bobPrivate = (
         "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"
-    )
-    private val bobPublicExpected = hexToBytes(
+).toBytes()
+    private val bobPublicExpected = (
         "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"
-    )
-    private val sharedSecretExpected = hexToBytes(
+).toBytes()
+    private val sharedSecretExpected = (
         "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"
-    )
+).toBytes()
 
     private val basepoint = ByteArray(32).also { it[0] = 9 }
 

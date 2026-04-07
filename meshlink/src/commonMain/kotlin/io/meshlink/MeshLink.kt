@@ -52,6 +52,7 @@ import io.meshlink.util.PlatformLock
 import io.meshlink.util.RateLimitPolicy
 import io.meshlink.util.RateLimitResult
 import io.meshlink.util.currentTimeMillis
+import io.meshlink.util.toBytes
 import io.meshlink.util.toHex
 import io.meshlink.util.toKey
 import io.meshlink.util.withLock
@@ -628,8 +629,8 @@ class MeshLink(
 
     override fun addRoute(destination: String, nextHop: String, cost: Double, sequenceNumber: UInt) {
         routingEngine.addRoute(
-            ByteArrayKey(io.meshlink.util.hexToBytes(destination)),
-            ByteArrayKey(io.meshlink.util.hexToBytes(nextHop)),
+            ByteArrayKey(destination.toBytes()),
+            ByteArrayKey(nextHop.toBytes()),
             cost,
             sequenceNumber,
         )

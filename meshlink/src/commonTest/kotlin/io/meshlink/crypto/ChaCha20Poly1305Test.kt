@@ -1,6 +1,6 @@
 package io.meshlink.crypto
 
-import io.meshlink.util.hexToBytes
+import io.meshlink.util.toBytes
 import io.meshlink.util.toHex
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -27,16 +27,16 @@ class ChaCha20Poly1305Test {
 
     @Test
     fun testChaCha20Block() {
-        val key = hexToBytes(
+        val key = (
             "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
-        )
-        val nonce = hexToBytes("000000090000004a00000000")
-        val expected = hexToBytes(
+).toBytes()
+        val nonce = "000000090000004a00000000".toBytes()
+        val expected = (
             "10f1e7e4d13b5915500fdd1fa32071c4" +
                 "c7d1f4c733c068030422aa9ac3d46c4e" +
                 "d2826446079faa0914c2d705d98b02a2" +
                 "b5129cd1de164eb9cbd083e8a2503c4e"
-        )
+).toBytes()
         val block = ChaCha20Poly1305.chacha20Block(key, 1, nonce)
         assertContentEquals(expected, block)
     }
@@ -45,12 +45,12 @@ class ChaCha20Poly1305Test {
 
     @Test
     fun testPoly1305Mac() {
-        val key = hexToBytes(
+        val key = (
             "85d6be7857556d337f4452fe42d506a8" +
                 "0103808afb0db2fd4abff6af4149f51b"
-        )
+).toBytes()
         val message = "Cryptographic Forum Research Group".encodeToByteArray()
-        val expectedTag = hexToBytes("a8061dc1305136c6c22b8baf0c0127a9")
+        val expectedTag = "a8061dc1305136c6c22b8baf0c0127a9".toBytes()
 
         val tag = ChaCha20Poly1305.poly1305Mac(key, message)
         assertEquals(expectedTag.toHex(), tag.toHex())
@@ -60,16 +60,16 @@ class ChaCha20Poly1305Test {
 
     @Test
     fun testAeadEncrypt() {
-        val key = hexToBytes(
+        val key = (
             "808182838485868788898a8b8c8d8e8f" +
                 "909192939495969798999a9b9c9d9e9f"
-        )
-        val nonce = hexToBytes("070000004041424344454647")
-        val aad = hexToBytes("50515253c0c1c2c3c4c5c6c7")
+).toBytes()
+        val nonce = "070000004041424344454647".toBytes()
+        val aad = "50515253c0c1c2c3c4c5c6c7".toBytes()
         val plaintext =
             "Ladies and Gentlemen of the class of '99: If I could offer you " +
                 "only one tip for the future, sunscreen would be it."
-        val expectedCiphertextWithTag = hexToBytes(
+        val expectedCiphertextWithTag = (
             "d31a8d34648e60db7b86afbc53ef7ec2" +
                 "a4aded51296e08fea9e2b5a736ee62d6" +
                 "3dbea45e8ca9671282fafb69da92728b" +
@@ -79,7 +79,7 @@ class ChaCha20Poly1305Test {
                 "3ff4def08e4b7a9de576d26586cec64b" +
                 "6116" +
                 "1ae10b594f09e26a7e902ecbd0600691"
-        )
+).toBytes()
 
         val result = ChaCha20Poly1305.encrypt(
             key, nonce, plaintext.encodeToByteArray(), aad
@@ -89,13 +89,13 @@ class ChaCha20Poly1305Test {
 
     @Test
     fun testAeadDecrypt() {
-        val key = hexToBytes(
+        val key = (
             "808182838485868788898a8b8c8d8e8f" +
                 "909192939495969798999a9b9c9d9e9f"
-        )
-        val nonce = hexToBytes("070000004041424344454647")
-        val aad = hexToBytes("50515253c0c1c2c3c4c5c6c7")
-        val ciphertextWithTag = hexToBytes(
+).toBytes()
+        val nonce = "070000004041424344454647".toBytes()
+        val aad = "50515253c0c1c2c3c4c5c6c7".toBytes()
+        val ciphertextWithTag = (
             "d31a8d34648e60db7b86afbc53ef7ec2" +
                 "a4aded51296e08fea9e2b5a736ee62d6" +
                 "3dbea45e8ca9671282fafb69da92728b" +
@@ -105,7 +105,7 @@ class ChaCha20Poly1305Test {
                 "3ff4def08e4b7a9de576d26586cec64b" +
                 "6116" +
                 "1ae10b594f09e26a7e902ecbd0600691"
-        )
+).toBytes()
         val expectedPlaintext =
             "Ladies and Gentlemen of the class of '99: If I could offer you " +
                 "only one tip for the future, sunscreen would be it."
@@ -118,14 +118,14 @@ class ChaCha20Poly1305Test {
 
     @Test
     fun testChaCha20EncryptSunscreen() {
-        val key = hexToBytes(
+        val key = (
             "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
-        )
-        val nonce = hexToBytes("000000000000004a00000000")
+).toBytes()
+        val nonce = "000000000000004a00000000".toBytes()
         val plaintext =
             "Ladies and Gentlemen of the class of '99: If I could offer you " +
                 "only one tip for the future, sunscreen would be it."
-        val expectedCiphertext = hexToBytes(
+        val expectedCiphertext = (
             "6e2e359a2568f98041ba0728dd0d6981" +
                 "e97e7aec1d4360c20a27afccfd9fae0b" +
                 "f91b65c5524733ab8f593dabcd62b357" +
@@ -134,7 +134,7 @@ class ChaCha20Poly1305Test {
                 "52bc514d16ccf806818ce91ab7793736" +
                 "5af90bbf74a35be6b40b8eedf2785e42" +
                 "874d"
-        )
+).toBytes()
 
         val result = ChaCha20Poly1305.chacha20Encrypt(
             key, 1, nonce, plaintext.encodeToByteArray()
@@ -146,15 +146,15 @@ class ChaCha20Poly1305Test {
 
     @Test
     fun testPoly1305KeyGeneration() {
-        val key = hexToBytes(
+        val key = (
             "808182838485868788898a8b8c8d8e8f" +
                 "909192939495969798999a9b9c9d9e9f"
-        )
-        val nonce = hexToBytes("000000000001020304050607")
-        val expectedPolyKey = hexToBytes(
+).toBytes()
+        val nonce = "000000000001020304050607".toBytes()
+        val expectedPolyKey = (
             "8ad5a08b905f81cc815040274ab29471" +
                 "a833b637e3fd0da508dbb8e2fdd1a646"
-        )
+).toBytes()
 
         val block0 = ChaCha20Poly1305.chacha20Block(key, 0, nonce)
         val polyKey = block0.copyOf(32)
@@ -165,11 +165,11 @@ class ChaCha20Poly1305Test {
 
     @Test
     fun testPoly1305EdgeCaseVector5() {
-        val key = hexToBytes(
+        val key = (
             "0200000000000000000000000000000000000000000000000000000000000000"
-        )
-        val data = hexToBytes("ffffffffffffffffffffffffffffffff")
-        val expectedTag = hexToBytes("03000000000000000000000000000000")
+).toBytes()
+        val data = "ffffffffffffffffffffffffffffffff".toBytes()
+        val expectedTag = "03000000000000000000000000000000".toBytes()
 
         val tag = ChaCha20Poly1305.poly1305Mac(key, data)
         assertEquals(expectedTag.toHex(), tag.toHex())
@@ -177,11 +177,11 @@ class ChaCha20Poly1305Test {
 
     @Test
     fun testPoly1305EdgeCaseVector6() {
-        val key = hexToBytes(
+        val key = (
             "02000000000000000000000000000000ffffffffffffffffffffffffffffffff"
-        )
-        val data = hexToBytes("02000000000000000000000000000000")
-        val expectedTag = hexToBytes("03000000000000000000000000000000")
+).toBytes()
+        val data = "02000000000000000000000000000000".toBytes()
+        val expectedTag = "03000000000000000000000000000000".toBytes()
 
         val tag = ChaCha20Poly1305.poly1305Mac(key, data)
         assertEquals(expectedTag.toHex(), tag.toHex())
@@ -189,15 +189,15 @@ class ChaCha20Poly1305Test {
 
     @Test
     fun testPoly1305EdgeCaseVector7() {
-        val key = hexToBytes(
+        val key = (
             "0100000000000000000000000000000000000000000000000000000000000000"
-        )
-        val data = hexToBytes(
+).toBytes()
+        val data = (
             "ffffffffffffffffffffffffffffffff" +
                 "f0ffffffffffffffffffffffffffffff" +
                 "11000000000000000000000000000000"
-        )
-        val expectedTag = hexToBytes("05000000000000000000000000000000")
+).toBytes()
+        val expectedTag = "05000000000000000000000000000000".toBytes()
 
         val tag = ChaCha20Poly1305.poly1305Mac(key, data)
         assertEquals(expectedTag.toHex(), tag.toHex())
@@ -205,15 +205,15 @@ class ChaCha20Poly1305Test {
 
     @Test
     fun testPoly1305EdgeCaseVector8() {
-        val key = hexToBytes(
+        val key = (
             "0100000000000000000000000000000000000000000000000000000000000000"
-        )
-        val data = hexToBytes(
+).toBytes()
+        val data = (
             "ffffffffffffffffffffffffffffffff" +
                 "fbfefefefefefefefefefefefefefefe" +
                 "01010101010101010101010101010101"
-        )
-        val expectedTag = hexToBytes("00000000000000000000000000000000")
+).toBytes()
+        val expectedTag = "00000000000000000000000000000000".toBytes()
 
         val tag = ChaCha20Poly1305.poly1305Mac(key, data)
         assertEquals(expectedTag.toHex(), tag.toHex())
@@ -221,11 +221,11 @@ class ChaCha20Poly1305Test {
 
     @Test
     fun testPoly1305EdgeCaseVector9() {
-        val key = hexToBytes(
+        val key = (
             "0200000000000000000000000000000000000000000000000000000000000000"
-        )
-        val data = hexToBytes("fdffffffffffffffffffffffffffffff")
-        val expectedTag = hexToBytes("faffffffffffffffffffffffffffffff")
+).toBytes()
+        val data = "fdffffffffffffffffffffffffffffff".toBytes()
+        val expectedTag = "faffffffffffffffffffffffffffffff".toBytes()
 
         val tag = ChaCha20Poly1305.poly1305Mac(key, data)
         assertEquals(expectedTag.toHex(), tag.toHex())
@@ -233,13 +233,13 @@ class ChaCha20Poly1305Test {
 
     @Test
     fun testPoly1305EdgeCaseVector10() {
-        val key = hexToBytes(
+        val key = (
             "0100000000000000040000000000000000000000000000000000000000000000"
-        )
-        val data = hexToBytes(
+).toBytes()
+        val data = (
             "e33594d7505e43b900000000000000003394d7505e4379cd01000000000000000000000000000000000000000000000001000000000000000000000000000000"
-        )
-        val expectedTag = hexToBytes("14000000000000005500000000000000")
+).toBytes()
+        val expectedTag = "14000000000000005500000000000000".toBytes()
 
         val tag = ChaCha20Poly1305.poly1305Mac(key, data)
         assertEquals(expectedTag.toHex(), tag.toHex())
@@ -247,13 +247,13 @@ class ChaCha20Poly1305Test {
 
     @Test
     fun testPoly1305EdgeCaseVector11() {
-        val key = hexToBytes(
+        val key = (
             "0100000000000000040000000000000000000000000000000000000000000000"
-        )
-        val data = hexToBytes(
+).toBytes()
+        val data = (
             "e33594d7505e43b900000000000000003394d7505e4379cd010000000000000000000000000000000000000000000000"
-        )
-        val expectedTag = hexToBytes("13000000000000000000000000000000")
+).toBytes()
+        val expectedTag = "13000000000000000000000000000000".toBytes()
 
         val tag = ChaCha20Poly1305.poly1305Mac(key, data)
         assertEquals(expectedTag.toHex(), tag.toHex())
@@ -263,26 +263,26 @@ class ChaCha20Poly1305Test {
 
     @Test
     fun testAeadDecryptAppendixA5PolyKey() {
-        val key = hexToBytes(
+        val key = (
             "1c9240a5eb55d38af333888604f6b5f0473917c1402b80099dca5cbc207075c0"
-        )
-        val nonce = hexToBytes("000000000102030405060708")
+).toBytes()
+        val nonce = "000000000102030405060708".toBytes()
         val block0 = ChaCha20Poly1305.chacha20Block(key, 0, nonce)
         val polyKey = block0.copyOf(32)
-        val expectedPolyKey = hexToBytes(
+        val expectedPolyKey = (
             "bdf04aa95ce4de8995b14bb6a18fecaf26478f50c054f563dbc0a21e261572aa"
-        )
+).toBytes()
         assertEquals(expectedPolyKey.toHex(), polyKey.toHex())
     }
 
     @Test
     fun testAeadDecryptAppendixA5() {
-        val key = hexToBytes(
+        val key = (
             "1c9240a5eb55d38af333888604f6b5f0473917c1402b80099dca5cbc207075c0"
-        )
-        val nonce = hexToBytes("000000000102030405060708")
-        val aad = hexToBytes("f33388860000000000004e91")
-        val ciphertextWithTag = hexToBytes(
+).toBytes()
+        val nonce = "000000000102030405060708".toBytes()
+        val aad = "f33388860000000000004e91".toBytes()
+        val ciphertextWithTag = (
             "64a0861575861af460f062c79be643bd" +
                 "5e805cfd345cf389f108670ac76c8cb2" +
                 "4c6cfc18755d43eea09ee94e382d26b0" +
@@ -301,7 +301,7 @@ class ChaCha20Poly1305Test {
                 "305beaba2eda04df997b714d6c6f2c29" +
                 "a6ad5cb4022b02709b" +
                 "eead9d67890cbb22392336fea1851f38"
-        )
+).toBytes()
         val expectedPlaintext =
             "Internet-Drafts are draft documents valid for a maximum of six months" +
                 " and may be updated, replaced, or obsoleted by other documents at any time." +
