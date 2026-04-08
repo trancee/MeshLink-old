@@ -4,6 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 class TransportCipherTest {
 
@@ -66,7 +67,7 @@ class TransportCipherTest {
         cipher.destroy()
 
         // After destroy, keys should be zeroed
-        assert(sendKey.all { it == 0.toByte() }) { "Send key should be zeroized" }
-        assert(receiveKey.all { it == 0.toByte() }) { "Receive key should be zeroized" }
+        assertTrue(sendKey.all { it == 0.toByte() }, "Send key should be zeroized")
+        assertTrue(receiveKey.all { it == 0.toByte() }, "Receive key should be zeroized")
     }
 }
