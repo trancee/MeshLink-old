@@ -3,18 +3,25 @@ package io.meshlink.dispatch
 import io.meshlink.config.MeshLinkConfig
 import io.meshlink.crypto.RotationResult
 import io.meshlink.crypto.SecurityEngine
+import io.meshlink.crypto.UnsealResult
 import io.meshlink.delivery.AckResult
 import io.meshlink.delivery.DeliveryPipeline
 import io.meshlink.diagnostics.DiagnosticCode
 import io.meshlink.diagnostics.DiagnosticSink
 import io.meshlink.diagnostics.Severity
+import io.meshlink.model.KeyChangeEvent
 import io.meshlink.routing.NextHopResult
 import io.meshlink.routing.RoutingEngine
 import io.meshlink.transfer.ChunkAcceptResult
+import io.meshlink.transfer.ChunkData
 import io.meshlink.transfer.TransferEngine
 import io.meshlink.transfer.TransferUpdate
+import io.meshlink.util.AppIdFilter
+import io.meshlink.util.ByteArrayKey
 import io.meshlink.util.DeliveryOutcome
 import io.meshlink.util.PauseManager
+import io.meshlink.util.RateLimitPolicy
+import io.meshlink.util.RateLimitResult
 import io.meshlink.util.toHex
 import io.meshlink.util.toKey
 import io.meshlink.wire.RotationAnnouncement
@@ -24,27 +31,38 @@ import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
 
 /**
- * Dispatches inbound BLE frames to typed handlers. Owns the dispatch table,
- * decode pipeline, and handler implementations. Pre-dispatch validation
- * (signatures, replay, loops, rate limits) is delegated to [InboundValidator].
- * Side-effectful actions (flow emissions, transport sends) are delegated to
- * [DispatchSink].
+ * Dispatches inbound BLE frames to typed handlers.
+ *
+ * Owns the full inbound pipeline: transport decryption, type dispatch,
+ * validation (signatures, replay, loops, rate limits, app-ID filtering),
+ * and handler logic. Side-effectful actions are delegated via function-type
+ * callbacks.
  */
 internal class MessageDispatcher(
     private val securityEngine: SecurityEngine?,
     private val routingEngine: RoutingEngine,
     private val transferEngine: TransferEngine,
     private val deliveryPipeline: DeliveryPipeline,
-    private val validator: InboundValidator,
     private val pauseManager: PauseManager,
     private val diagnosticSink: DiagnosticSink,
     private val localPeerId: ByteArray,
     private val config: MeshLinkConfig,
     private val outboundTracker: OutboundTracker,
-    private val sink: DispatchSink,
+    private val rateLimitPolicy: RateLimitPolicy,
+    private val appIdFilter: AppIdFilter,
+    // Callbacks (replace former DispatchSink interface)
+    private val onMessageReceived: suspend (senderId: ByteArray, payload: ByteArray) -> Unit,
+    private val onTransferProgress: suspend (messageId: ByteArray, chunksAcked: Int, totalChunks: Int) -> Unit,
+    private val onDeliveryConfirmed: suspend (messageId: ByteArray) -> Unit,
+    private val onKeyChanged: (KeyChangeEvent) -> Unit,
+    private val sendFrame: suspend (peerId: ByteArray, frame: ByteArray) -> Unit,
+    private val dispatchChunks: suspend (recipient: ByteArray, chunks: List<ChunkData>, messageId: ByteArray) -> Unit,
+    private val onOutboundComplete: (key: ByteArrayKey, messageId: ByteArray) -> Unit,
     private val unwrapPayload: (ByteArray) -> ByteArray = { it },
     private val cryptoDispatcher: CoroutineContext = Dispatchers.Default,
 ) {
+    /** True when crypto is configured. */
+    private val cryptoRequired: Boolean get() = securityEngine != null
     suspend fun dispatch(fromPeerId: ByteArray, data: ByteArray) {
         if (data.isEmpty()) return
 
@@ -116,7 +134,7 @@ internal class MessageDispatcher(
         val se = securityEngine ?: return
         val response = se.handleHandshakeMessage(fromPeerId, data)
         if (response != null) {
-            sink.sendFrame(fromPeerId, response)
+            sendFrame(fromPeerId, response)
         }
     }
 
@@ -128,7 +146,7 @@ internal class MessageDispatcher(
         )
         // Send routing table updates back to the new neighbor
         for (update in updates) {
-            sink.sendFrame(fromPeerId, update)
+            sendFrame(fromPeerId, update)
         }
     }
 
@@ -155,7 +173,11 @@ internal class MessageDispatcher(
         val totalChunks = chunk.totalChunks?.toInt()
             ?: transferEngine.getInboundTotalChunks(key)
             ?: run {
-                diagnosticSink.emit(DiagnosticCode.MALFORMED_DATA, Severity.WARN, "non-first chunk without prior first chunk")
+                diagnosticSink.emit(
+                    DiagnosticCode.MALFORMED_DATA,
+                    Severity.WARN,
+                    "non-first chunk without prior first chunk",
+                )
                 return
             }
 
@@ -168,7 +190,11 @@ internal class MessageDispatcher(
 
         when (result) {
             is ChunkAcceptResult.Rejected -> {
-                diagnosticSink.emit(DiagnosticCode.BUFFER_PRESSURE, Severity.WARN, "inbound session limit reached")
+                diagnosticSink.emit(
+                    DiagnosticCode.BUFFER_PRESSURE,
+                    Severity.WARN,
+                    "inbound session limit reached",
+                )
                 return
             }
             is ChunkAcceptResult.Ack -> {
@@ -177,7 +203,7 @@ internal class MessageDispatcher(
                     ackSequence = result.ackSeq.toUShort(),
                     sackBitmask = result.sackBitmask,
                 )
-                sink.sendFrame(fromPeerId, ack)
+                sendFrame(fromPeerId, ack)
             }
             is ChunkAcceptResult.MessageComplete -> {
                 val ack = WireCodec.encodeChunkAck(
@@ -185,18 +211,18 @@ internal class MessageDispatcher(
                     ackSequence = result.ackSeq.toUShort(),
                     sackBitmask = result.sackBitmask,
                 )
-                sink.sendFrame(fromPeerId, ack)
+                sendFrame(fromPeerId, ack)
 
                 if (routingEngine.isDuplicate(key)) return
 
                 val decrypted = withContext(cryptoDispatcher) {
-                    validator.unsealPayload(
+                    unsealPayload(
                         result.reassembledPayload,
                         "chunk reassembly",
                         fromPeerId.toKey(),
                     )
                 } ?: return
-                sink.onMessageReceived(fromPeerId, unwrapPayload(decrypted))
+                onMessageReceived(fromPeerId, unwrapPayload(decrypted))
             }
         }
     }
@@ -210,20 +236,20 @@ internal class MessageDispatcher(
             is TransferUpdate.Complete -> {
                 outboundTracker.removeRecipient(key)
                 deliveryPipeline.cancelDeadline(key)
-                sink.onOutboundComplete(key, ack.messageId)
-                sink.onTransferProgress(ack.messageId, update.ackedCount, update.totalChunks)
+                onOutboundComplete(key, ack.messageId)
+                onTransferProgress(ack.messageId, update.ackedCount, update.totalChunks)
                 if (deliveryPipeline.recordFailure(key, DeliveryOutcome.CONFIRMED)) {
-                    sink.onDeliveryConfirmed(ack.messageId)
+                    onDeliveryConfirmed(ack.messageId)
                 }
             }
             is TransferUpdate.Progress -> {
-                sink.onTransferProgress(ack.messageId, update.ackedCount, update.totalChunks)
+                onTransferProgress(ack.messageId, update.ackedCount, update.totalChunks)
                 if (recipient != null) {
-                    sink.dispatchChunks(recipient, update.chunksToSend, ack.messageId)
+                    dispatchChunks(recipient, update.chunksToSend, ack.messageId)
                 }
             }
             is TransferUpdate.Unknown -> {
-                sink.onDeliveryConfirmed(ack.messageId)
+                onDeliveryConfirmed(ack.messageId)
             }
         }
     }
@@ -232,7 +258,7 @@ internal class MessageDispatcher(
         val broadcast = WireCodec.decodeBroadcast(data)
         val key = broadcast.messageId.toKey()
 
-        if (!validator.checkAppId(key, broadcast.appIdHash)) {
+        if (!checkAppId(key, broadcast.appIdHash)) {
             diagnosticSink.emit(
                 DiagnosticCode.APP_ID_REJECTED,
                 Severity.WARN,
@@ -242,7 +268,7 @@ internal class MessageDispatcher(
         }
 
         val signedData = broadcast.messageId + broadcast.origin + broadcast.appIdHash + broadcast.payload
-        if (!validator.validateBroadcastSignature(broadcast.signature, broadcast.signerPublicKey, signedData)) {
+        if (!validateSignature(broadcast.signature, broadcast.signerPublicKey, signedData)) {
             diagnosticSink.emit(
                 DiagnosticCode.MALFORMED_DATA,
                 Severity.WARN,
@@ -253,7 +279,7 @@ internal class MessageDispatcher(
 
         if (routingEngine.isDuplicate(key)) return
 
-        sink.onMessageReceived(broadcast.origin, broadcast.payload)
+        onMessageReceived(broadcast.origin, broadcast.payload)
 
         if (broadcast.remainingHops > 0u && !pauseManager.isPaused) {
             val reflooded = WireCodec.encodeBroadcast(
@@ -269,7 +295,7 @@ internal class MessageDispatcher(
             val senderId = fromPeerId.toKey()
             for (peerId in routingEngine.allPeerIds()) {
                 if (peerId != senderId) {
-                    sink.sendFrame(peerId.bytes, reflooded)
+                    sendFrame(peerId.bytes, reflooded)
                 }
             }
         }
@@ -281,20 +307,20 @@ internal class MessageDispatcher(
         val originId = routed.origin.toKey()
 
         if (routingEngine.isDuplicate(key)) return
-        if (!validator.checkReplay(key, originId, routed.replayCounter)) return
-        if (config.visitedListEnabled && !validator.checkLoop(key, routed.visitedList, originId)) return
+        if (!checkReplay(key, originId, routed.replayCounter)) return
+        if (config.visitedListEnabled && !checkLoop(key, routed.visitedList, originId)) return
 
         if (routed.destination.contentEquals(localPeerId)) {
-            if (!validator.checkInboundRate(originId)) return
+            if (!checkInboundRate(originId)) return
             // E2E decryption: drop messages that fail rather than
             // delivering attacker-controlled raw bytes (H1).
             val deliveredPayload = withContext(cryptoDispatcher) {
-                validator.unsealOrDrop(
+                unsealOrDrop(
                     routed.payload,
                     routed.origin.toKey(),
                 )
             } ?: return
-            sink.onMessageReceived(routed.origin, unwrapPayload(deliveredPayload))
+            onMessageReceived(routed.origin, unwrapPayload(deliveredPayload))
             if (config.deliveryAckEnabled) {
                 val signed = securityEngine?.sign(routed.messageId + localPeerId)
                 val ackFrame = WireCodec.encodeDeliveryAck(
@@ -303,12 +329,12 @@ internal class MessageDispatcher(
                     signature = signed?.signature ?: ByteArray(0),
                     signerPublicKey = signed?.signerPublicKey ?: ByteArray(0),
                 )
-                sink.sendFrame(fromPeerId, ackFrame)
+                sendFrame(fromPeerId, ackFrame)
             }
             return
         }
 
-        if (!validator.checkHopLimit(key, routed.hopLimit, originId)) return
+        if (!checkHopLimit(key, routed.hopLimit, originId)) return
 
         val destId = routed.destination.toKey()
         val nextHop = when (val hop = routingEngine.resolveNextHop(destId)) {
@@ -317,7 +343,7 @@ internal class MessageDispatcher(
             is NextHopResult.Unreachable -> return
         }
         val neighborId = nextHop.toKey()
-        if (!validator.checkRelayRate(originId, neighborId)) return
+        if (!checkRelayRate(originId, neighborId)) return
 
         deliveryPipeline.recordReversePath(key, fromPeerId)
 
@@ -336,7 +362,7 @@ internal class MessageDispatcher(
         if (pauseManager.isPaused) {
             pauseManager.queueRelay(nextHop, relayed, routed.priority)
         } else {
-            sink.sendFrame(nextHop, relayed)
+            sendFrame(nextHop, relayed)
         }
     }
 
@@ -354,18 +380,22 @@ internal class MessageDispatcher(
         val key = ack.messageId.toKey()
 
         val signedData = ack.messageId + ack.recipientId
-        if (!validator.validateDeliveryAckSignature(ack.signature, ack.signerPublicKey, signedData)) return
+        if (!validateSignature(ack.signature, ack.signerPublicKey, signedData)) return
 
         when (val result = deliveryPipeline.processAck(key)) {
             is AckResult.Confirmed -> {
-                sink.onDeliveryConfirmed(ack.messageId)
+                onDeliveryConfirmed(ack.messageId)
             }
             is AckResult.ConfirmedAndRelay -> {
-                sink.onDeliveryConfirmed(ack.messageId)
-                sink.sendFrame(result.relayTo, data)
+                onDeliveryConfirmed(ack.messageId)
+                sendFrame(result.relayTo, data)
             }
             is AckResult.Late -> {
-                diagnosticSink.emit(DiagnosticCode.LATE_DELIVERY_ACK, Severity.INFO, "messageId=$key")
+                diagnosticSink.emit(
+                    DiagnosticCode.LATE_DELIVERY_ACK,
+                    Severity.INFO,
+                    "messageId=$key",
+                )
             }
         }
     }
@@ -375,7 +405,7 @@ internal class MessageDispatcher(
         val msg = RotationAnnouncement.decode(data)
         val peerId = fromPeerId.toKey()
         when (val result = se.handleRotationAnnouncement(peerId, msg)) {
-            is RotationResult.Accepted -> sink.onKeyChanged(result.event)
+            is RotationResult.Accepted -> onKeyChanged(result.event)
             is RotationResult.Rejected -> diagnosticSink.emit(
                 DiagnosticCode.MALFORMED_DATA,
                 Severity.WARN,
@@ -410,5 +440,119 @@ internal class MessageDispatcher(
             "transport decryption failed, peer=${fromPeerId.toKey()}",
         )
         return null
+    }
+
+    // ── Inbound validation (absorbed from InboundValidator) ─────
+
+    private fun validateSignature(
+        signature: ByteArray,
+        signerPublicKey: ByteArray,
+        signedData: ByteArray,
+    ): Boolean {
+        val se = securityEngine ?: return true
+        if (signature.isEmpty()) return false
+        return se.verify(signerPublicKey, signedData, signature)
+    }
+
+    private fun checkAppId(key: ByteArrayKey, appIdHash: ByteArray): Boolean {
+        if (appIdFilter.accepts(appIdHash)) return true
+        diagnosticSink.emit(
+            DiagnosticCode.APP_ID_REJECTED,
+            Severity.INFO,
+            "messageId=$key",
+        )
+        return false
+    }
+
+    private fun checkReplay(key: ByteArrayKey, originId: ByteArrayKey, replayCounter: ULong): Boolean {
+        if (replayCounter == 0uL) return !(config.requireEncryption && cryptoRequired)
+        if (deliveryPipeline.checkReplay(originId, replayCounter)) return true
+        diagnosticSink.emit(
+            DiagnosticCode.REPLAY_REJECTED,
+            Severity.WARN,
+            "messageId=$key, origin=$originId, counter=$replayCounter",
+        )
+        return false
+    }
+
+    private fun checkLoop(key: ByteArrayKey, visitedList: List<ByteArray>, originId: ByteArrayKey): Boolean {
+        if (visitedList.none { it.contentEquals(localPeerId) }) return true
+        diagnosticSink.emit(
+            DiagnosticCode.LOOP_DETECTED,
+            Severity.WARN,
+            "messageId=$key, origin=$originId",
+        )
+        return false
+    }
+
+    private fun checkHopLimit(key: ByteArrayKey, hopLimit: UByte, originId: ByteArrayKey): Boolean {
+        if (hopLimit > 0u) return true
+        diagnosticSink.emit(
+            DiagnosticCode.HOP_LIMIT_EXCEEDED,
+            Severity.INFO,
+            "messageId=$key, origin=$originId",
+        )
+        return false
+    }
+
+    private fun checkInboundRate(originId: ByteArrayKey): Boolean {
+        if (config.inboundRateLimitPerSenderPerMin <= 0) return true
+        if (deliveryPipeline.checkInboundRate(originId, config.inboundRateLimitPerSenderPerMin)) return true
+        diagnosticSink.emit(
+            DiagnosticCode.RATE_LIMIT_HIT,
+            Severity.WARN,
+            "inbound, origin=$originId",
+        )
+        return false
+    }
+
+    private fun checkRelayRate(originId: ByteArrayKey, neighborId: ByteArrayKey): Boolean {
+        if (rateLimitPolicy.checkSenderNeighborRelay(originId, neighborId) is RateLimitResult.Allowed) return true
+        diagnosticSink.emit(
+            DiagnosticCode.RATE_LIMIT_HIT,
+            Severity.WARN,
+            "sender-neighbor relay limit exceeded, origin=$originId, neighbor=$neighborId",
+        )
+        return false
+    }
+
+    private fun unsealPayload(
+        ciphertext: ByteArray,
+        context: String,
+        senderPeerId: ByteArrayKey? = null,
+    ): ByteArray? = when (val ur = securityEngine?.unseal(ciphertext, senderPeerId)) {
+        is UnsealResult.Decrypted -> ur.plaintext
+        is UnsealResult.Failed -> {
+            diagnosticSink.emit(DiagnosticCode.DECRYPTION_FAILED, Severity.WARN, context)
+            null
+        }
+        is UnsealResult.TooShort -> {
+            diagnosticSink.emit(
+                DiagnosticCode.DECRYPTION_FAILED,
+                Severity.WARN,
+                "$context (too short)",
+            )
+            null
+        }
+        null -> ciphertext
+    }
+
+    private fun unsealOrDrop(
+        ciphertext: ByteArray,
+        senderPeerId: ByteArrayKey? = null,
+    ): ByteArray? {
+        val se = securityEngine ?: return ciphertext
+        return when (val ur = se.unseal(ciphertext, senderPeerId)) {
+            is UnsealResult.Decrypted -> ur.plaintext
+            is UnsealResult.Failed,
+            is UnsealResult.TooShort -> {
+                diagnosticSink.emit(
+                    DiagnosticCode.DECRYPTION_FAILED,
+                    Severity.WARN,
+                    "routed message decryption failed, dropping (sender=$senderPeerId)",
+                )
+                null
+            }
+        }
     }
 }

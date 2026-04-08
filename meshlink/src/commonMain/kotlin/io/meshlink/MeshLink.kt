@@ -18,8 +18,6 @@ import io.meshlink.diagnostics.MeshEngines
 import io.meshlink.diagnostics.MeshHealthSnapshot
 import io.meshlink.diagnostics.MeshStateManager
 import io.meshlink.diagnostics.Severity
-import io.meshlink.dispatch.DispatchSink
-import io.meshlink.dispatch.InboundValidator
 import io.meshlink.dispatch.MessageDispatcher
 import io.meshlink.dispatch.OutboundTracker
 import io.meshlink.model.KeyChangeEvent
@@ -386,40 +384,22 @@ class MeshLink(
         connectionLimiter = connectionLimiter,
     )
 
-    private val inboundValidator = InboundValidator(
-        securityEngine = securityEngine,
-        deliveryPipeline = deliveryPipeline,
-        rateLimitPolicy = rateLimitPolicy,
-        appIdFilter = appIdFilter,
-        diagnosticSink = diagnosticSink,
-        localPeerId = transport.localPeerId,
-        config = config,
-    )
-
     private val messageDispatcher = MessageDispatcher(
         securityEngine = securityEngine,
         routingEngine = routingEngine,
         transferEngine = transferEngine,
         deliveryPipeline = deliveryPipeline,
-        validator = inboundValidator,
         pauseManager = pauseManager,
         diagnosticSink = diagnosticSink,
         localPeerId = transport.localPeerId,
         config = config,
         outboundTracker = outboundTracker,
-        sink = MeshLinkDispatchSink(),
-        unwrapPayload = payloadEnvelope::unwrap,
-        cryptoDispatcher = effectiveCryptoDispatcher,
-    )
-
-    // ── Named DispatchSink (was anonymous object) ───────────────
-
-    private inner class MeshLinkDispatchSink : DispatchSink {
-        override suspend fun onMessageReceived(senderId: ByteArray, payload: ByteArray) {
+        rateLimitPolicy = rateLimitPolicy,
+        appIdFilter = appIdFilter,
+        onMessageReceived = { senderId, payload ->
             safeEmit(_messages, Message(senderId = senderId, payload = payload), "messages")
-        }
-
-        override suspend fun onTransferProgress(messageId: ByteArray, chunksAcked: Int, totalChunks: Int) {
+        },
+        onTransferProgress = { messageId, chunksAcked, totalChunks ->
             safeEmit(
                 _transferProgress,
                 TransferProgress(
@@ -427,42 +407,30 @@ class MeshLink(
                     chunksAcked = chunksAcked,
                     totalChunks = totalChunks,
                 ),
-                "transferProgress"
+                "transferProgress",
             )
-        }
-
-        override suspend fun onDeliveryConfirmed(messageId: ByteArray) {
+        },
+        onDeliveryConfirmed = { messageId ->
             val key = messageId.toKey()
             outboundTracker.removeNextHop(key)?.let { nextHop ->
                 routingEngine.recordNextHopSuccess(nextHop)
             }
             safeEmit(_deliveryConfirmations, MessageId.fromBytes(messageId), "deliveryConfirmations")
-        }
-
-        override fun onKeyChanged(event: KeyChangeEvent) {
-            _keyChanges.tryEmit(event)
-        }
-
-        override suspend fun sendFrame(peerId: ByteArray, frame: ByteArray) {
-            safeSend(peerId, frame)
-        }
-
-        override suspend fun dispatchChunks(recipient: ByteArray, chunks: List<ChunkData>, messageId: ByteArray) {
+        },
+        onKeyChanged = { event -> _keyChanges.tryEmit(event) },
+        sendFrame = { peerId, frame -> safeSend(peerId, frame) },
+        dispatchChunks = { recipient, chunks, messageId ->
             this@MeshLink.dispatchChunks(scope!!, recipient, chunks, messageId)
-        }
-
-        override fun onRouteDiscovered(destination: ByteArrayKey) {
-            drainPendingMessages(destination)
-        }
-
-        override fun onOutboundComplete(key: ByteArrayKey, messageId: ByteArray) {
-            // Request low-priority BLE parameters when transfer completes
+        },
+        onOutboundComplete = { key, _ ->
             outboundTracker.recipient(key)?.let { recipient ->
                 scope?.launch { transport.requestConnectionPriority(recipient, highPriority = false) }
             }
             stateManager.emitHealthUpdate()
-        }
-    }
+        },
+        unwrapPayload = payloadEnvelope::unwrap,
+        cryptoDispatcher = effectiveCryptoDispatcher,
+    )
 
     // ── Public API ──────────────────────────────────────────────
 
@@ -1071,14 +1039,6 @@ class MeshLink(
                     }
                 }
             }
-        }
-    }
-
-    private fun drainPendingMessages(destination: ByteArrayKey) {
-        val pending = pendingMessages.remove(destination) ?: return
-        val s = scope ?: return
-        for (msg in pending) {
-            s.launch { doSend(s, msg.recipient, msg.payload) }
         }
     }
 }
