@@ -118,6 +118,37 @@ diagnostics.
 - **New config field:** add test in `MeshLinkConfigTest`
 - **New end-to-end flow:** add scenario to `MeshIntegrationTest.kt`
 
+## Code Health
+
+**File size guideline:** Keep production files under **500 lines**. Test files
+may be longer (golden vector suites, integration scenarios). If a file exceeds
+500 lines, propose a logical split before adding more code. Current exceptions:
+`MeshLink.kt` (~1,080 lines — tracked in #54 for decomposition),
+platform BLE transports (~800 lines each — inherently monolithic due to
+platform callback structure), and pure-Kotlin crypto primitives (~550 lines
+each — algorithmic, not decomposable).
+
+**Zero dead code:** Remove unused imports, variables, functions, and
+commented-out blocks immediately. Detekt catches unused imports; manually
+watch for unused functions and stale `TODO` comments.
+
+**No placeholder code:** Never produce `// ... logic here` or `// TODO:
+implement` stubs. Provide the full implementation or file a GitHub issue
+for deferred work.
+
+**Incremental refactoring:** When modifying a file, look for opportunities
+to simplify or extract helpers — especially if the change pushes the file
+past 500 lines. Don't refactor unrelated code in the same commit.
+
+**Atomic functions:** Functions should do one thing. If a function needs
+more than 5 parameters, consider a data class or builder. Kotlin named
+parameters and defaults reduce the need for parameter objects.
+
+**Self-documenting code:** Prefer clear names over comments. Use comments
+only to explain *why* a non-obvious decision was made, not *what* the code
+does. KDoc is required on public API surfaces (`MeshLinkApi`, config fields,
+extension points).
+
 ## Code Style
 
 Follow the [Kotlin coding conventions](https://kotlinlang.org/docs/coding-conventions.html)
