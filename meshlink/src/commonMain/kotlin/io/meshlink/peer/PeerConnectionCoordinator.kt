@@ -1,7 +1,6 @@
 package io.meshlink.peer
 
 import io.meshlink.crypto.SecurityEngine
-import io.meshlink.crypto.TrustStore
 import io.meshlink.crypto.VerifyResult
 import io.meshlink.model.KeyChangeEvent
 import io.meshlink.protocol.ProtocolVersion
@@ -56,7 +55,7 @@ class PeerConnectionCoordinator(
     private val routingEngine: RoutingEngine,
     private val securityEngine: SecurityEngine?,
     private val rateLimitPolicy: (ByteArrayKey) -> RateLimitResult,
-    private val trustStore: TrustStore?,
+    private val verifyTrust: ((String, ByteArray) -> VerifyResult)?,
     private val localPeerId: ByteArray,
     private val protocolVersion: ProtocolVersion,
     private val isPaused: () -> Boolean,
@@ -109,9 +108,9 @@ class PeerConnectionCoordinator(
                 // Always initiate if no handshake is complete or in progress.
                 // Simultaneous initiation from both sides is resolved by the
                 // deterministic tie-breaker in PeerHandshakeManager.handleIncoming().
-                val isPinned = trustStore?.let { ts ->
+                val isPinned = verifyTrust?.let { verify ->
                     val key = securityEngine.peerPublicKey(peerKey)
-                    key != null && ts.verify(peerKey.toString(), key) is VerifyResult.Trusted
+                    key != null && verify(peerKey.toString(), key) is VerifyResult.Trusted
                 } ?: false
 
                 if (!isPinned && rateLimitPolicy(peerKey) is RateLimitResult.Limited) {

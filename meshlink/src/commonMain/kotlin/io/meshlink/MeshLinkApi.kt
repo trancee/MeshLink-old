@@ -60,4 +60,16 @@ interface MeshLinkApi {
     fun peerFingerprint(peerIdHex: String): String?
 
     fun rotateIdentity(): Result<Unit>
+
+    /**
+     * Re-pin a peer's public key in strict trust mode.
+     *
+     * When [MeshLinkConfig.trustMode] is [TrustMode.STRICT] and a peer's
+     * key changes, the library rejects messages from that peer until the
+     * consuming app explicitly calls this method to accept the new key.
+     *
+     * @param peerIdHex hex-encoded 12-byte peer ID
+     * @return success, or failure if crypto is disabled or the peer is unknown
+     */
+    fun repinKey(peerIdHex: String): Result<Unit>
 }

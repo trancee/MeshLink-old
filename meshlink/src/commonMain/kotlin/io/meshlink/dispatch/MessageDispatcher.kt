@@ -48,24 +48,28 @@ internal class MessageDispatcher(
     suspend fun dispatch(fromPeerId: ByteArray, data: ByteArray) {
         if (data.isEmpty()) return
 
+        // Hop-by-hop Noise XX transport decryption
+        val frame = decryptTransportFrame(fromPeerId, data) ?: return
+        if (frame.isEmpty()) return
+
         // Security gate (FIND-02): reject direct transfer messages from
         // peers that haven't completed Noise XX authentication.
         // Routed messages, broadcasts, and routing control are allowed
         // because they may arrive from relay peers.
-        val preAuthAllowed = data[0] == WireCodec.TYPE_HANDSHAKE ||
-            data[0] == WireCodec.TYPE_KEEPALIVE ||
-            data[0] == WireCodec.TYPE_ROUTED_MESSAGE ||
-            data[0] == WireCodec.TYPE_BROADCAST ||
-            data[0] == WireCodec.TYPE_HELLO ||
-            data[0] == WireCodec.TYPE_UPDATE ||
-            data[0] == WireCodec.TYPE_ROTATION
+        val preAuthAllowed = frame[0] == WireCodec.TYPE_HANDSHAKE ||
+            frame[0] == WireCodec.TYPE_KEEPALIVE ||
+            frame[0] == WireCodec.TYPE_ROUTED_MESSAGE ||
+            frame[0] == WireCodec.TYPE_BROADCAST ||
+            frame[0] == WireCodec.TYPE_HELLO ||
+            frame[0] == WireCodec.TYPE_UPDATE ||
+            frame[0] == WireCodec.TYPE_ROTATION
         if (securityEngine != null && !preAuthAllowed) {
             if (!securityEngine.isHandshakeComplete(fromPeerId)) {
                 diagnosticSink.emit(
                     DiagnosticCode.MALFORMED_DATA,
                     Severity.WARN,
                     "pre-handshake message rejected:" +
-                        " type=0x${data[0].toUByte().toString(16)}," +
+                        " type=0x${frame[0].toUByte().toString(16)}," +
                         " peer=${fromPeerId.toKey()}",
                 )
                 return
@@ -73,24 +77,24 @@ internal class MessageDispatcher(
         }
 
         try {
-            when (data[0]) {
-                WireCodec.TYPE_HANDSHAKE -> handleHandshake(fromPeerId, data)
-                WireCodec.TYPE_CHUNK -> handleChunk(fromPeerId, data)
-                WireCodec.TYPE_CHUNK_ACK -> handleChunkAck(data)
-                WireCodec.TYPE_BROADCAST -> handleBroadcast(fromPeerId, data)
-                WireCodec.TYPE_HELLO -> handleHello(fromPeerId, data)
-                WireCodec.TYPE_UPDATE -> handleUpdate(fromPeerId, data)
-                WireCodec.TYPE_ROUTED_MESSAGE -> handleRoutedMessage(fromPeerId, data)
-                WireCodec.TYPE_DELIVERY_ACK -> handleDeliveryAck(data)
-                WireCodec.TYPE_RESUME_REQUEST -> handleResumeRequest(data)
-                WireCodec.TYPE_KEEPALIVE -> handleKeepalive(fromPeerId, data)
+            when (frame[0]) {
+                WireCodec.TYPE_HANDSHAKE -> handleHandshake(fromPeerId, frame)
+                WireCodec.TYPE_CHUNK -> handleChunk(fromPeerId, frame)
+                WireCodec.TYPE_CHUNK_ACK -> handleChunkAck(frame)
+                WireCodec.TYPE_BROADCAST -> handleBroadcast(fromPeerId, frame)
+                WireCodec.TYPE_HELLO -> handleHello(fromPeerId, frame)
+                WireCodec.TYPE_UPDATE -> handleUpdate(fromPeerId, frame)
+                WireCodec.TYPE_ROUTED_MESSAGE -> handleRoutedMessage(fromPeerId, frame)
+                WireCodec.TYPE_DELIVERY_ACK -> handleDeliveryAck(frame)
+                WireCodec.TYPE_RESUME_REQUEST -> handleResumeRequest(frame)
+                WireCodec.TYPE_KEEPALIVE -> handleKeepalive(fromPeerId, frame)
                 WireCodec.TYPE_NACK -> { /* NACK received — no-op for now */ }
-                WireCodec.TYPE_ROTATION -> handleRotationAnnouncement(fromPeerId, data)
+                WireCodec.TYPE_ROTATION -> handleRotationAnnouncement(fromPeerId, frame)
                 else -> {
                     diagnosticSink.emit(
                         DiagnosticCode.UNKNOWN_MESSAGE_TYPE,
                         Severity.WARN,
-                        "type=0x${data[0].toUByte().toString(16).padStart(2, '0')}, size=${data.size}",
+                        "type=0x${frame[0].toUByte().toString(16).padStart(2, '0')}, size=${frame.size}",
                     )
                 }
             }
@@ -98,7 +102,7 @@ internal class MessageDispatcher(
             diagnosticSink.emit(
                 DiagnosticCode.MALFORMED_DATA,
                 Severity.WARN,
-                "type=0x${data[0].toUByte().toString(16)}, size=${data.size}, error=${e.message}",
+                "type=0x${frame[0].toUByte().toString(16)}, size=${frame.size}, error=${e.message}",
             )
         }
     }
@@ -386,5 +390,27 @@ internal class MessageDispatcher(
             )
             is RotationResult.UnknownPeer -> {}
         }
+    }
+
+    /**
+     * Attempt hop-by-hop Noise XX transport decryption.
+     * Returns the decrypted frame, the raw data (if no cipher installed),
+     * or null if decryption failed and the message should be dropped.
+     */
+    private fun decryptTransportFrame(fromPeerId: ByteArray, data: ByteArray): ByteArray? {
+        if (securityEngine == null || !securityEngine.hasTransportCipher(fromPeerId)) {
+            return data
+        }
+        val decrypted = securityEngine.transportDecrypt(fromPeerId, data)
+        if (decrypted != null) return decrypted
+        // Decryption failed — could be a nonce desync or tampered frame.
+        // Allow handshake messages through (sent before cipher installed on sender side).
+        if (data.isNotEmpty() && data[0] == WireCodec.TYPE_HANDSHAKE) return data
+        diagnosticSink.emit(
+            DiagnosticCode.DECRYPTION_FAILED,
+            Severity.WARN,
+            "transport decryption failed, peer=${fromPeerId.toKey()}",
+        )
+        return null
     }
 }

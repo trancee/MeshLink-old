@@ -3,9 +3,13 @@ package io.meshlink
 import io.meshlink.config.MeshLinkConfig
 import io.meshlink.crypto.CryptoProvider
 import io.meshlink.crypto.HandshakePayload
+import io.meshlink.crypto.PersistedReplayGuard
+import io.meshlink.crypto.PersistedTrustStore
+import io.meshlink.crypto.ReplayGuard
 import io.meshlink.crypto.SealResult
 import io.meshlink.crypto.SecurityEngine
 import io.meshlink.crypto.TrustStore
+import io.meshlink.crypto.VerifyResult
 import io.meshlink.delivery.DeliveryPipeline
 import io.meshlink.diagnostics.DiagnosticCode
 import io.meshlink.diagnostics.DiagnosticEvent
@@ -39,6 +43,7 @@ import io.meshlink.send.BroadcastDecision
 import io.meshlink.send.BroadcastPolicyChain
 import io.meshlink.send.SendDecision
 import io.meshlink.send.SendPolicyChain
+import io.meshlink.storage.SecureStorage
 import io.meshlink.transfer.ChunkData
 import io.meshlink.transfer.TransferEngine
 import io.meshlink.transfer.TransferUpdate
@@ -56,8 +61,10 @@ import io.meshlink.util.toBytes
 import io.meshlink.util.toHex
 import io.meshlink.util.toKey
 import io.meshlink.util.withLock
+import io.meshlink.util.zeroize
 import io.meshlink.wire.AdvertisementCodec
 import io.meshlink.wire.NackReason
+import io.meshlink.wire.RotationAnnouncement
 import io.meshlink.wire.WireCodec
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -82,6 +89,7 @@ class MeshLink(
     private val crypto: CryptoProvider? = null,
     private val trustStore: TrustStore? = null,
     cryptoDispatcher: CoroutineContext? = null,
+    private val secureStorage: SecureStorage? = null,
 ) : MeshLinkApi {
 
     private val clock = clock
@@ -182,7 +190,19 @@ class MeshLink(
         maxConcurrentInboundSessions = config.maxConcurrentInboundSessions,
     )
 
-    private val outboundTracker = OutboundTracker()
+    private val persistedReplayGuard: PersistedReplayGuard? =
+        if (secureStorage != null && crypto != null) {
+            PersistedReplayGuard(transport.localPeerId.toHex(), secureStorage)
+        } else {
+            null
+        }
+
+    private val inMemoryReplayGuard = ReplayGuard()
+
+    private val outboundTracker = OutboundTracker(
+        replayAdvance = persistedReplayGuard?.let { prg -> { prg.advance() } }
+            ?: { inMemoryReplayGuard.advance() },
+    )
 
     private val pauseManager = PauseManager(
         sendQueueCapacity = config.pendingMessageCapacity,
@@ -306,11 +326,25 @@ class MeshLink(
         val payload: ByteArray,
     )
 
+    private val effectiveTrustStore: Any? = when {
+        trustStore != null -> trustStore
+        crypto != null && secureStorage != null -> PersistedTrustStore(config.trustMode, secureStorage)
+        crypto != null -> TrustStore(config.trustMode)
+        else -> null
+    }
+
+    /** Verify a peer's trust pin via the effective trust store (in-memory or persisted). */
+    private fun verifyTrust(peerId: String, publicKey: ByteArray): VerifyResult = when (val ts = effectiveTrustStore) {
+        is PersistedTrustStore -> ts.verify(peerId, publicKey)
+        is TrustStore -> ts.verify(peerId, publicKey)
+        else -> VerifyResult.FirstSeen
+    }
+
     private val peerConnectionCoordinator = PeerConnectionCoordinator(
         routingEngine = routingEngine,
         securityEngine = securityEngine,
         rateLimitPolicy = { rateLimitPolicy.checkHandshake(it) },
-        trustStore = trustStore ?: (if (crypto != null) TrustStore(config.trustMode) else null),
+        verifyTrust = if (crypto != null) ::verifyTrust else null,
         localPeerId = transport.localPeerId,
         protocolVersion = config.protocolVersion,
         isPaused = { pauseManager.isPaused },
@@ -580,7 +614,54 @@ class MeshLink(
 
     override fun rotateIdentity(): Result<Unit> {
         val se = securityEngine ?: return Result.failure(IllegalStateException("Crypto not enabled"))
-        se.rotateIdentity()
+        val c = crypto ?: return Result.failure(IllegalStateException("Crypto not enabled"))
+
+        val rotation = se.rotateIdentity()
+
+        // Build and broadcast the rotation announcement (signed with OLD Ed25519 key)
+        val timestampMillis = clock().toULong()
+        val signable = RotationAnnouncement.buildSignablePayload(
+            oldX25519Key = rotation.oldX25519PublicKey,
+            newX25519Key = rotation.newX25519PublicKey,
+            oldEd25519Key = rotation.oldEd25519PublicKey,
+            newEd25519Key = rotation.newEd25519PublicKey,
+            timestampMillis = timestampMillis,
+        )
+        val signature = c.sign(rotation.oldEd25519PrivateKey, signable)
+
+        // Security: zeroize old Ed25519 private key after signing
+        zeroize(rotation.oldEd25519PrivateKey)
+
+        val announcement = RotationAnnouncement.encode(
+            oldX25519Key = rotation.oldX25519PublicKey,
+            newX25519Key = rotation.newX25519PublicKey,
+            oldEd25519Key = rotation.oldEd25519PublicKey,
+            newEd25519Key = rotation.newEd25519PublicKey,
+            timestampMillis = timestampMillis,
+            signature = signature,
+        )
+
+        // Broadcast to all connected peers
+        val s = scope
+        if (s != null) {
+            for (peerId in routingEngine.allPeerIds()) {
+                s.launch { safeSend(peerId.bytes, announcement) }
+            }
+        }
+
+        return Result.success(Unit)
+    }
+
+    override fun repinKey(peerIdHex: String): Result<Unit> {
+        val ts = effectiveTrustStore
+            ?: return Result.failure(IllegalStateException("Crypto not enabled — no trust store"))
+        val publicKey = peerPublicKey(peerIdHex)
+            ?: return Result.failure(IllegalStateException("Unknown peer: $peerIdHex"))
+        when (ts) {
+            is PersistedTrustStore -> ts.repin(peerIdHex, publicKey)
+            is TrustStore -> ts.repin(peerIdHex, publicKey)
+            else -> return Result.failure(IllegalStateException("No trust store"))
+        }
         return Result.success(Unit)
     }
 
@@ -824,8 +905,18 @@ class MeshLink(
             )
             return
         }
+        // Hop-by-hop Noise XX transport encryption: encrypt the frame
+        // if a transport cipher is installed for this peer.
+        // Handshake messages (type 0x00) are NOT encrypted — they are
+        // part of the Noise XX handshake itself.
+        val isHandshake = data.isNotEmpty() && data[0] == WireCodec.TYPE_HANDSHAKE
+        val frame = if (!isHandshake) {
+            securityEngine?.transportEncrypt(peerId, data) ?: data
+        } else {
+            data
+        }
         try {
-            transport.sendToPeer(peerId, data)
+            transport.sendToPeer(peerId, frame)
         } catch (e: Exception) {
             rateLimitPolicy.recordTransportFailure()
             diagnosticSink.emit(

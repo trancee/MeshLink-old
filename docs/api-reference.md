@@ -97,6 +97,7 @@ scope before calling `start()`.
 | `fun allPeerDetails(): List<PeerDetail>` | Returns detail snapshots for all known peers. Useful for visualizers and diagnostics UIs. |
 | `fun peerFingerprint(peerIdHex: String): String?` | Returns a 12-digit symmetric safety number for out-of-band peer verification. Both sides compute the same number. `null` if either key is unavailable. |
 | `fun rotateIdentity(): Result<Unit>` | Generates a new Ed25519 identity key pair and announces the rotation to the mesh via a `ROTATION` wire message. |
+| `fun repinKey(peerIdHex: String): Result<Unit>` | Re-pins a peer's public key in the trust store. Required in `STRICT` trust mode after a peer's key changes — without calling this, the peer's messages are rejected. Fails if crypto is disabled or the peer is unknown. |
 
 ---
 
@@ -128,6 +129,7 @@ class MeshLink(
 | `crypto`           | `CryptoProvider?`   | `null`                 | Encryption provider. **Required by default** — `start()` fails if null unless `requireEncryption = false`. Use `CryptoProvider()`. |
 | `trustStore`       | `TrustStore?`       | `null`                 | Enables key pinning when non-null. When `null` and `crypto` is provided, a `TrustStore` is created using `config.trustMode`. |
 | `cryptoDispatcher` | `CoroutineContext?` | `null` (= `coroutineContext`) | Dispatcher for CPU-intensive crypto operations (Noise K seal/unseal). Defaults to the `coroutineContext` parameter. In production, pass `Dispatchers.Default` to offload crypto to a background thread pool and prevent blocking the main mesh scope. |
+| `secureStorage`    | `SecureStorage?`    | `null`                 | Platform-specific secure storage for persisting identity keys, trust pins, and replay counters across app restarts. When non-null and `crypto` is provided, enables `PersistedTrustStore` (TOFU pins survive restarts) and `PersistedReplayGuard` (outbound counter persisted on every advance). When `null`, all security state is in-memory only and lost on restart. |
 
 ### Lifecycle States
 

@@ -29,6 +29,7 @@ class SecurityEngine(
 
     private val peerPublicKeys = mutableMapOf<ByteArrayKey, ByteArray>()
     private val sessionSecrets = mutableMapOf<ByteArrayKey, ByteArray>()
+    private val transportCiphers = mutableMapOf<ByteArrayKey, TransportCipher>()
     private val lastRotationTimestampMillis = mutableMapOf<ByteArrayKey, ULong>()
 
     private val handshakeManager = PeerHandshakeManager(
@@ -107,7 +108,38 @@ class SecurityEngine(
         val result = handshakeManager.getSessionKeys(peerId) ?: return
         peerPublicKeys[key] = result.remoteStaticKey
         sessionSecrets[key] = result.sessionSecret
+        // Install transport cipher for hop-by-hop encryption
+        transportCiphers[key]?.destroy()
+        transportCiphers[key] = TransportCipher(crypto, result.sendKey, result.receiveKey)
     }
+
+    // --- Hop-by-hop transport encryption ---
+
+    /**
+     * Encrypt a frame for hop-by-hop transport to [peerId].
+     * Returns null if no transport cipher is installed (handshake not complete).
+     */
+    fun transportEncrypt(peerId: ByteArray, frame: ByteArray): ByteArray? {
+        val cipher = transportCiphers[peerId.toKey()] ?: return null
+        return cipher.encrypt(frame)
+    }
+
+    /**
+     * Decrypt a frame received from [peerId].
+     * Returns null if no transport cipher is installed or decryption fails.
+     */
+    fun transportDecrypt(peerId: ByteArray, frame: ByteArray): ByteArray? {
+        val cipher = transportCiphers[peerId.toKey()] ?: return null
+        return try {
+            cipher.decrypt(frame)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Whether a transport cipher is installed for this peer. */
+    fun hasTransportCipher(peerId: ByteArray): Boolean =
+        peerId.toKey() in transportCiphers
 
     fun isHandshakeComplete(peerId: ByteArray): Boolean =
         handshakeManager.isComplete(peerId)
@@ -183,7 +215,23 @@ class SecurityEngine(
 
     // --- Identity rotation ---
 
-    fun rotateIdentity() {
+    /**
+     * Result of an identity rotation containing old and new key material
+     * needed to build the rotation announcement wire message.
+     */
+    data class IdentityRotation(
+        val oldX25519PublicKey: ByteArray,
+        val newX25519PublicKey: ByteArray,
+        val oldEd25519PublicKey: ByteArray,
+        val newEd25519PublicKey: ByteArray,
+        val oldEd25519PrivateKey: ByteArray,
+    )
+
+    fun rotateIdentity(): IdentityRotation {
+        val oldX25519Pub = localKeyPair.publicKey.copyOf()
+        val oldEd25519Pub = broadcastKeyPair.publicKey.copyOf()
+        val oldEd25519Priv = broadcastKeyPair.privateKey.copyOf()
+
         // Security: zeroize old key material before replacing.
         // Reduces the window for memory-dump attacks.
         zeroize(localKeyPair.privateKey)
@@ -193,6 +241,14 @@ class SecurityEngine(
         broadcastKeyPair = crypto.generateEd25519KeyPair()
         // Clear stale session state from old identity
         clear()
+
+        return IdentityRotation(
+            oldX25519PublicKey = oldX25519Pub,
+            newX25519PublicKey = localKeyPair.publicKey.copyOf(),
+            oldEd25519PublicKey = oldEd25519Pub,
+            newEd25519PublicKey = broadcastKeyPair.publicKey.copyOf(),
+            oldEd25519PrivateKey = oldEd25519Priv,
+        )
     }
 
     // --- State management ---
@@ -203,6 +259,7 @@ class SecurityEngine(
         val key = peerId.toKey()
         sessionSecrets.remove(key)?.let { zeroize(it) }
         peerPublicKeys.remove(key)?.let { zeroize(it) }
+        transportCiphers.remove(key)?.destroy()
         lastRotationTimestampMillis.remove(key)
     }
 
@@ -212,10 +269,12 @@ class SecurityEngine(
         handshakeManager.clear()
         sessionSecrets.values.forEach { zeroize(it) }
         peerPublicKeys.values.forEach { zeroize(it) }
+        transportCiphers.values.forEach { it.destroy() }
         zeroize(localKeyPair.privateKey)
         zeroize(broadcastKeyPair.privateKey)
         peerPublicKeys.clear()
         sessionSecrets.clear()
+        transportCiphers.clear()
     }
 }
 

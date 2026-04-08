@@ -46,7 +46,7 @@ class PeerConnectionCoordinatorTest {
         routingEngine = routingEngine,
         securityEngine = null, // No crypto for most unit tests
         rateLimitPolicy = rateLimitPolicy,
-        trustStore = null,
+        verifyTrust = null,
         localPeerId = localPeerId,
         protocolVersion = protocolVersion,
         isPaused = isPaused,
