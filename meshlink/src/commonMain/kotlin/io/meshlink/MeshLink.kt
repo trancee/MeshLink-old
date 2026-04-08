@@ -14,10 +14,10 @@ import io.meshlink.delivery.DeliveryPipeline
 import io.meshlink.diagnostics.DiagnosticCode
 import io.meshlink.diagnostics.DiagnosticEvent
 import io.meshlink.diagnostics.DiagnosticSink
-import io.meshlink.diagnostics.MeshHealthReporter
+import io.meshlink.diagnostics.MeshEngines
 import io.meshlink.diagnostics.MeshHealthSnapshot
+import io.meshlink.diagnostics.MeshStateManager
 import io.meshlink.diagnostics.Severity
-import io.meshlink.diagnostics.SweepOperations
 import io.meshlink.dispatch.DispatchSink
 import io.meshlink.dispatch.InboundValidator
 import io.meshlink.dispatch.MessageDispatcher
@@ -295,29 +295,23 @@ class MeshLink(
         securityEngine = securityEngine,
     )
 
-    private val healthReporter = MeshHealthReporter(
-        transferEngine = transferEngine,
-        routingEngine = routingEngine,
-        powerCoordinator = powerCoordinator,
-        pauseManager = pauseManager,
+    private val stateManager = MeshStateManager(
+        engines = MeshEngines(
+            routingEngine = routingEngine,
+            transferEngine = transferEngine,
+            outboundTracker = outboundTracker,
+            deliveryPipeline = deliveryPipeline,
+            powerCoordinator = powerCoordinator,
+            pauseManager = pauseManager,
+            securityEngine = securityEngine,
+        ),
         config = config,
         diagnosticSink = diagnosticSink,
         clock = clock,
-    )
-
-    override val meshHealthFlow: StateFlow<MeshHealthSnapshot> = healthReporter.meshHealthFlow
-
-    private val sweepOps = SweepOperations(
-        routingEngine = routingEngine,
-        transferEngine = transferEngine,
-        outboundTracker = outboundTracker,
-        deliveryPipeline = deliveryPipeline,
-        diagnosticSink = diagnosticSink,
-        powerCoordinator = powerCoordinator,
-        pauseManager = pauseManager,
-        config = config,
         transferFailures = _transferFailures,
     )
+
+    override val meshHealthFlow: StateFlow<MeshHealthSnapshot> = stateManager.meshHealthFlow
 
     // ── Policy chains ───────────────────────────────────────────
 
@@ -466,7 +460,7 @@ class MeshLink(
             outboundTracker.recipient(key)?.let { recipient ->
                 scope?.launch { transport.requestConnectionPriority(recipient, highPriority = false) }
             }
-            healthReporter.emitHealthUpdate()
+            stateManager.emitHealthUpdate()
         }
     }
 
@@ -600,7 +594,7 @@ class MeshLink(
                 action.keyChangeEvent?.let { _keyChanges.tryEmit(it) }
                 if (action.isNewPeer) {
                     safeEmit(_peers, PeerEvent.Found(action.peerId), "peers")
-                    healthReporter.emitHealthUpdate()
+                    stateManager.emitHealthUpdate()
                     val peerKey = action.peerId.toKey()
                     securityEngine?.peerPublicKey(peerKey)?.let { pubKey ->
                         routingEngine.registerPublicKey(peerKey, pubKey)
@@ -631,7 +625,7 @@ class MeshLink(
         securityEngine?.clearPeer(peerId)
         l2capManager.closeChannel(peerId)
         safeEmit(_peers, PeerEvent.Lost(action.peerId), "peers")
-        healthReporter.emitHealthUpdate()
+        stateManager.emitHealthUpdate()
         val lostKey = peerId.toKey()
         val retraction = routingEngine.buildRetraction(lostKey)
         for (connectedId in routingEngine.connectedPeerIds()) {
@@ -723,13 +717,7 @@ class MeshLink(
     }
 
     private fun clearState() {
-        transferEngine.clearAll()
-        outboundTracker.clear()
-        routingEngine.clear()
-        pauseManager.clear()
-        deliveryPipeline.clear()
-        securityEngine?.clear()
-        healthReporter.resetThrottle()
+        stateManager.clearAll()
         peerKeyCache.clear()
     }
 
@@ -764,7 +752,7 @@ class MeshLink(
 
     // ── Delegated diagnostics / sweep / health ──────────────────
 
-    override fun meshHealth(): MeshHealthSnapshot = healthReporter.snapshot()
+    override fun meshHealth(): MeshHealthSnapshot = stateManager.snapshot()
     override fun drainDiagnostics(): List<DiagnosticEvent> {
         val events = mutableListOf<DiagnosticEvent>()
         @Suppress("DEPRECATION")
@@ -772,7 +760,7 @@ class MeshLink(
         return events
     }
     override val diagnosticEvents: Flow<DiagnosticEvent> = diagnosticSink.events
-    override fun sweep(seenPeers: Set<String>): Set<String> = sweepOps.sweep(seenPeers)
+    override fun sweep(seenPeers: Set<String>): Set<String> = stateManager.sweep(seenPeers)
 
     override fun addRoute(destination: String, nextHop: String, cost: Double, sequenceNumber: UInt) {
         routingEngine.addRoute(
@@ -783,15 +771,15 @@ class MeshLink(
         )
     }
 
-    override fun sweepStaleTransfers(maxAgeMillis: Long): Int = sweepOps.sweepStaleTransfers(maxAgeMillis)
-    override fun sweepStaleReassemblies(maxAgeMillis: Long): Int = sweepOps.sweepStaleReassemblies(maxAgeMillis)
-    override fun sweepExpiredPendingMessages(): Int = sweepOps.sweepExpiredPendingMessages()
+    override fun sweepStaleTransfers(maxAgeMillis: Long): Int = stateManager.sweepStaleTransfers(maxAgeMillis)
+    override fun sweepStaleReassemblies(maxAgeMillis: Long): Int = stateManager.sweepStaleReassemblies(maxAgeMillis)
+    override fun sweepExpiredPendingMessages(): Int = stateManager.sweepExpiredPendingMessages()
 
     override fun updateBattery(batteryPercent: Int, isCharging: Boolean) {
         when (val result = powerCoordinator.updateBattery(batteryPercent, isCharging)) {
             is ModeChangeResult.Changed -> {
                 updateScanDutyCycle(result.newMode)
-                healthReporter.emitHealthUpdate()
+                stateManager.emitHealthUpdate()
             }
             is ModeChangeResult.Unchanged -> {}
         }
@@ -801,7 +789,7 @@ class MeshLink(
         when (val result = powerCoordinator.setCustomPowerMode(mode)) {
             is ModeChangeResult.Changed -> {
                 updateScanDutyCycle(result.newMode)
-                healthReporter.emitHealthUpdate()
+                stateManager.emitHealthUpdate()
             }
             is ModeChangeResult.Unchanged -> {}
         }
@@ -829,7 +817,7 @@ class MeshLink(
         }
     }
 
-    override fun shedMemoryPressure(): List<String> = sweepOps.shedMemoryPressure()
+    override fun shedMemoryPressure(): List<String> = stateManager.shedMemoryPressure()
 
     // ── Broadcast / Send ────────────────────────────────────────
 
@@ -942,7 +930,7 @@ class MeshLink(
         }
         outboundTracker.registerRecipient(key, recipient)
 
-        healthReporter.checkBufferPressure()
+        stateManager.checkBufferPressure()
         dispatchChunks(s, recipient, handle.chunks, messageId)
 
         return Result.success(SendResult.Sent(MessageId.fromBytes(messageId)))
