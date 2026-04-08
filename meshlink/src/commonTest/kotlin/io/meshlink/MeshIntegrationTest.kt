@@ -1747,4 +1747,42 @@ class MeshIntegrationTest {
         alice.stop()
         testScheduler.advanceTimeBy(10L)
     }
+
+    // ── L2CAP integration ───────────────────────────────────────
+
+    @Test
+    fun l2capFallsBackToGattWhenChannelUnavailable() = runTest {
+        // When L2CAP channels can't be opened (VirtualMeshTransport doesn't
+        // support L2CAP), MeshLink falls back to GATT seamlessly.
+        val tAlice = VirtualMeshTransport(peerIdAlice)
+        val tBob = VirtualMeshTransport(peerIdBob)
+        tAlice.linkTo(tBob)
+
+        val config = testMeshLinkConfig {
+            requireEncryption = false
+            l2capEnabled = true
+        }
+        val alice = MeshLink(tAlice, config, coroutineContext)
+        val bob = MeshLink(tBob, config, coroutineContext)
+        alice.start(); bob.start()
+        advanceUntilIdle()
+
+        tAlice.simulateDiscovery(peerIdBob)
+        tBob.simulateDiscovery(peerIdAlice)
+        advanceUntilIdle()
+
+        // Message should still be delivered via GATT fallback
+        val received = mutableListOf<Message>()
+        val job = launch { bob.messages.collect { received.add(it) } }
+
+        val result = alice.send(peerIdBob, "via-gatt-fallback".encodeToByteArray())
+        assertTrue(result.isSuccess, "send should succeed via GATT fallback")
+        advanceUntilIdle()
+
+        assertEquals(1, received.size, "Bob should receive the message")
+        assertEquals("via-gatt-fallback", received[0].payload.decodeToString())
+
+        job.cancel()
+        alice.stop(); bob.stop()
+    }
 }

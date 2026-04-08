@@ -50,6 +50,7 @@ import io.meshlink.transfer.ChunkData
 import io.meshlink.transfer.TransferEngine
 import io.meshlink.transfer.TransferUpdate
 import io.meshlink.transport.BleTransport
+import io.meshlink.transport.L2capManager
 import io.meshlink.transport.ScanDutyCycleController
 import io.meshlink.util.AppIdFilter
 import io.meshlink.util.ByteArrayKey
@@ -248,6 +249,10 @@ class MeshLink(
     )
 
     private val appIdFilter = AppIdFilter(config.appId)
+
+    private val l2capManager = L2capManager(
+        maxRetries = config.l2capRetryAttempts,
+    )
 
     private val scanDutyCycleController = ScanDutyCycleController(
         startScan = { transport.startAdvertisingAndScanning() },
@@ -593,6 +598,10 @@ class MeshLink(
                     securityEngine?.peerPublicKey(peerKey)?.let { pubKey ->
                         routingEngine.registerPublicKey(peerKey, pubKey)
                     }
+                    // Try L2CAP upgrade after handshake if both sides support it
+                    if (config.l2capEnabled) {
+                        tryL2capUpgrade(action.peerId, s)
+                    }
                     val preExistingTransferKeys = outboundTracker.allRecipientKeys()
                     flushPendingMessages(action.peerId.toKey(), s)
                     resumeTransfers(action.peerId, s, preExistingTransferKeys)
@@ -613,6 +622,7 @@ class MeshLink(
     private suspend fun handlePeerLost(s: CoroutineScope, peerId: ByteArray) {
         val action = peerConnectionCoordinator.onPeerLost(peerId)
         securityEngine?.clearPeer(peerId)
+        l2capManager.closeChannel(peerId)
         safeEmit(_peers, PeerEvent.Lost(action.peerId), "peers")
         healthReporter.emitHealthUpdate()
         val lostKey = peerId.toKey()
@@ -996,7 +1006,13 @@ class MeshLink(
             data
         }
         try {
-            transport.sendToPeer(peerId, frame)
+            // Prefer L2CAP channel when available (higher throughput)
+            val l2cap = if (config.l2capEnabled) l2capManager.getChannel(peerId) else null
+            if (l2cap != null && l2cap.isOpen) {
+                l2cap.write(frame)
+            } else {
+                transport.sendToPeer(peerId, frame)
+            }
         } catch (e: Exception) {
             rateLimitPolicy.recordTransportFailure()
             diagnosticSink.emit(
@@ -1023,6 +1039,37 @@ class MeshLink(
         }
         val frame = WireCodec.encodeNack(messageId, reason)
         scope?.launch { safeSend(peerId, frame) }
+    }
+
+    /**
+     * Attempt L2CAP channel upgrade after handshake completes.
+     *
+     * Checks the peer's HandshakePayload for L2CAP capability and PSM.
+     * If both sides support L2CAP, opens a channel via [L2capManager].
+     */
+    private fun tryL2capUpgrade(peerId: ByteArray, s: CoroutineScope) {
+        val se = securityEngine ?: return
+        val peerPayload = se.peerHandshakePayload(peerId) ?: return
+
+        val peerSupportsL2cap = (peerPayload.capabilityFlags and HandshakePayload.CAP_L2CAP) != 0u.toUByte()
+        if (!peerSupportsL2cap || peerPayload.l2capPsm == 0u.toUShort()) return
+
+        s.launch {
+            val channel = l2capManager.openChannel(peerId)
+            if (channel != null) {
+                diagnosticSink.emit(
+                    DiagnosticCode.TRANSPORT_MODE_CHANGED,
+                    Severity.INFO,
+                    "L2CAP channel opened to peer=${peerId.toHex()}, psm=${channel.psm}",
+                )
+                // Collect incoming L2CAP data and feed to the message dispatcher
+                launch {
+                    channel.incoming.collect { data ->
+                        messageDispatcher.dispatch(peerId, data)
+                    }
+                }
+            }
+        }
     }
 
     private fun drainPendingMessages(destination: ByteArrayKey) {

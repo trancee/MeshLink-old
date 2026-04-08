@@ -164,6 +164,19 @@ class SecurityEngine(
     fun isHandshakeInProgress(peerId: ByteArray): Boolean =
         handshakeManager.isInProgress(peerId)
 
+    /**
+     * Returns the decoded [HandshakePayload] received from the peer during
+     * Noise XX handshake, or null if the handshake is not complete.
+     */
+    fun peerHandshakePayload(peerId: ByteArray): HandshakePayload? {
+        val raw = handshakeManager.getPeerPayload(peerId) ?: return null
+        return if (raw.size >= HandshakePayload.SIZE) {
+            HandshakePayload.decode(raw)
+        } else {
+            null
+        }
+    }
+
     // --- Replay protection ---
     // Note: Replay guards are independent of crypto (pure counter-based) and remain
     // in MeshLink. SecurityEngine does not own replay protection.

@@ -39,7 +39,7 @@ object L2capFrameCodec {
     /** Close / shutdown frame. */
     const val TYPE_CLOSE: Byte = 0x02
 
-    private const val HEADER_SIZE = 4
+    internal const val HEADER_SIZE = 4
     private const val MAX_PAYLOAD_SIZE = 0xFF_FF_FF // 16 777 215
 
     /**
