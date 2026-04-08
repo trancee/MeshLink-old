@@ -42,6 +42,7 @@ class DeliveryPipeline(
     private val clock: () -> Long = { currentTimeMillis() },
     private val tombstoneWindowMillis: Long = 120_000L,
     private val diagnosticSink: DiagnosticSink,
+    private val replayGuardMaxEntries: Int = 1_000,
 ) {
     companion object {
         /** Sliding window for inbound rate limiting. */
@@ -62,6 +63,7 @@ class DeliveryPipeline(
     // -- Other state --
     private val routedMsgSources = mutableMapOf<ByteArrayKey, ByteArray>()
     private val inboundReplayGuards = mutableMapOf<ByteArrayKey, ReplayGuard>()
+    private val replayGuardLastAccess = mutableMapOf<ByteArrayKey, Long>()
     private val inboundRateCounts = mutableMapOf<ByteArrayKey, List<Long>>()
     private val pendingMessages = mutableMapOf<ByteArrayKey, MutableList<PendingMessage>>()
 
@@ -126,7 +128,18 @@ class DeliveryPipeline(
 
     fun checkReplay(originId: ByteArrayKey, counter: ULong): Boolean {
         if (counter == 0uL) return true
-        val guard = inboundReplayGuards.getOrPut(originId) { ReplayGuard() }
+        val guard = inboundReplayGuards.getOrPut(originId) {
+            // Evict oldest entry if at capacity
+            if (inboundReplayGuards.size >= replayGuardMaxEntries) {
+                val oldest = replayGuardLastAccess.minByOrNull { it.value }?.key
+                if (oldest != null) {
+                    inboundReplayGuards.remove(oldest)
+                    replayGuardLastAccess.remove(oldest)
+                }
+            }
+            ReplayGuard()
+        }
+        replayGuardLastAccess[originId] = clock()
         return guard.check(counter)
     }
 
@@ -192,6 +205,7 @@ class DeliveryPipeline(
     fun clear() {
         routedMsgSources.clear()
         inboundReplayGuards.clear()
+        replayGuardLastAccess.clear()
         inboundRateCounts.clear()
         pendingMessages.clear()
         tombstoneEntries.clear()
