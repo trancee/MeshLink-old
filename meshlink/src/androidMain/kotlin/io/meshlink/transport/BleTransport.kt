@@ -678,7 +678,10 @@ class AndroidBleTransport(
                     cancelPendingWrite(address, "GATT error (status=$status)")
                     if (!servicesReady.isCompleted) {
                         servicesReady.completeExceptionally(
-                            BleTransportException("GATT error connecting to $address (status=$status)"),
+                            BleTransportException(
+                                "GATT error connecting to $address (status=$status)",
+                                errorCategory = BleError.CONNECTION_FAILED,
+                            ),
                         )
                     }
                     return
@@ -730,7 +733,10 @@ class AndroidBleTransport(
                     deferred.complete(Unit)
                 } else {
                     deferred.completeExceptionally(
-                        BleTransportException("Write failed to $address (status=$status)"),
+                        BleTransportException(
+                            "Write failed to $address (status=$status)",
+                            errorCategory = BleError.WRITE_FAILED,
+                        ),
                     )
                 }
             }
@@ -750,7 +756,7 @@ class AndroidBleTransport(
         data: ByteArray,
     ) {
         val service = gatt.getService(serviceUuid)
-            ?: throw BleTransportException("MeshLink service not found on $address")
+            ?: throw BleTransportException("MeshLink service not found on $address", errorCategory = BleError.SERVICE_NOT_FOUND)
         val characteristic = service.getCharacteristic(dataWriteUuid)
             ?: throw BleTransportException("Data write characteristic not found on $address")
 
@@ -764,7 +770,7 @@ class AndroidBleTransport(
 
         if (!gatt.writeCharacteristic(characteristic)) {
             pendingWrites.remove(address)
-            throw BleTransportException("Write initiation failed for $address")
+            throw BleTransportException("Write initiation failed for $address", errorCategory = BleError.WRITE_FAILED)
         }
 
         withTimeout(BleConstants.GATT_WRITE_TIMEOUT_MS) {
@@ -795,4 +801,5 @@ class AndroidBleTransport(
 class BleTransportException(
     message: String,
     cause: Throwable? = null,
+    val errorCategory: BleError? = null,
 ) : Exception(message, cause)
