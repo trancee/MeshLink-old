@@ -100,6 +100,13 @@ class MeshLink(
     private val effectiveCryptoDispatcher: CoroutineContext = cryptoDispatcher ?: coroutineContext
     private val sendLock = PlatformLock()
 
+    /**
+     * Cache of [ByteArrayKey] instances for known peer IDs.
+     * Avoids repeated heap allocation of [ByteArrayKey] wrappers in hot
+     * paths like [safeSend] (called on every outbound frame).
+     */
+    private val peerKeyCache = HashMap<Int, ByteArrayKey>(16)
+
     private val rateLimitPolicy = RateLimitPolicy(config, clock)
 
     companion object {
@@ -603,7 +610,7 @@ class MeshLink(
                         tryL2capUpgrade(action.peerId, s)
                     }
                     val preExistingTransferKeys = outboundTracker.allRecipientKeys()
-                    flushPendingMessages(action.peerId.toKey(), s)
+                    flushPendingMessages(peerKey, s)
                     resumeTransfers(action.peerId, s, preExistingTransferKeys)
                 }
                 if (action.handshakeRateLimited) {
@@ -723,6 +730,7 @@ class MeshLink(
         deliveryPipeline.clear()
         securityEngine?.clear()
         healthReporter.resetThrottle()
+        peerKeyCache.clear()
     }
 
     override fun pause() {
@@ -986,8 +994,14 @@ class MeshLink(
         }
     }
 
+    /** Return a cached [ByteArrayKey] for [peerId], avoiding allocation on hot paths. */
+    private fun cachedKey(peerId: ByteArray): ByteArrayKey {
+        val hash = peerId.contentHashCode()
+        return peerKeyCache.getOrPut(hash) { peerId.toKey() }
+    }
+
     private suspend fun safeSend(peerId: ByteArray, data: ByteArray) {
-        if (rateLimitPolicy.checkNeighborAggregate(peerId.toKey()) is RateLimitResult.Limited) {
+        if (rateLimitPolicy.checkNeighborAggregate(cachedKey(peerId)) is RateLimitResult.Limited) {
             diagnosticSink.emit(
                 DiagnosticCode.RATE_LIMIT_HIT,
                 Severity.WARN,

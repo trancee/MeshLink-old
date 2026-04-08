@@ -61,6 +61,20 @@ class DiagnosticSink(
     fun emit(code: DiagnosticCode, severity: Severity, payload: String? = null) {
         if (!enabled) return
         val payloadMap: Map<String, Any> = if (payload != null) mapOf("message" to payload) else emptyMap()
+        emitEvent(code, severity, payloadMap)
+    }
+
+    /**
+     * Lazy-payload overload: [payloadProvider] is only called when diagnostics
+     * are enabled, avoiding string allocation on hot paths.
+     */
+    inline fun emit(code: DiagnosticCode, severity: Severity, payloadProvider: () -> String) {
+        if (!enabled) return
+        emitEvent(code, severity, mapOf("message" to payloadProvider()))
+    }
+
+    @PublishedApi
+    internal fun emitEvent(code: DiagnosticCode, severity: Severity, payloadMap: Map<String, Any>) {
         val event = DiagnosticEvent(
             code = code,
             severity = severity,

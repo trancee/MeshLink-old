@@ -16,9 +16,17 @@ class DedupSet(
 ) {
 
     private val seen = LinkedHashMap<ByteArrayKey, Long>()
+    private var lastSweepTime = 0L
+
+    /** Minimum interval between sweeps (avoid scanning on every insert). */
+    private val sweepIntervalMillis = (ttlMillis / 10).coerceAtLeast(1_000L)
 
     fun tryInsert(id: ByteArrayKey): Boolean {
-        sweepExpired()
+        val now = clock()
+        if (now - lastSweepTime >= sweepIntervalMillis) {
+            sweepExpired(now)
+            lastSweepTime = now
+        }
         val existingTs = seen[id]
         if (existingTs != null) {
             // Move to end (most recently used)
@@ -35,10 +43,12 @@ class DedupSet(
 
     fun size(): Int = seen.size
 
-    fun clear() = seen.clear()
+    fun clear() {
+        seen.clear()
+        lastSweepTime = 0L
+    }
 
-    private fun sweepExpired() {
-        val now = clock()
+    private fun sweepExpired(now: Long) {
         val iter = seen.iterator()
         while (iter.hasNext()) {
             val entry = iter.next()

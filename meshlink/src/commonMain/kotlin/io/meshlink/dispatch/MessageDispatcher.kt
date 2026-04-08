@@ -286,10 +286,8 @@ internal class MessageDispatcher(
 
         if (routed.destination.contentEquals(localPeerId)) {
             if (!validator.checkInboundRate(originId)) return
-            // Try E2E decryption.  When the sender had our public key
-            // (e.g. via key distribution), the payload is Noise-K sealed.
-            // Try E2E decryption. Drop messages that fail decryption
-            // rather than delivering attacker-controlled raw bytes.
+            // E2E decryption: drop messages that fail rather than
+            // delivering attacker-controlled raw bytes (H1).
             val deliveredPayload = withContext(cryptoDispatcher) {
                 validator.unsealOrDrop(
                     routed.payload,

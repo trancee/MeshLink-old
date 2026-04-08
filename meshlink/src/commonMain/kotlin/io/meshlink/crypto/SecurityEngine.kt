@@ -109,21 +109,10 @@ class SecurityEngine(
         if (peerPublicKeys.containsKey(key)) return
         val result = handshakeManager.getSessionKeys(peerId) ?: return
 
-        // Duplicate identity detection: check if the same public key
-        // is already registered for a different peer ID.
-        val newKey = result.remoteStaticKey
-        for ((existingPeer, existingKey) in peerPublicKeys) {
-            if (existingPeer != key && existingKey.contentEquals(newKey)) {
-                diagnosticSink?.emit(
-                    DiagnosticCode.DUPLICATE_IDENTITY,
-                    Severity.WARN,
-                    "same public key from peer=$key and peer=$existingPeer",
-                )
-                break
-            }
-        }
+        // Duplicate identity detection
+        checkDuplicateKey(key, result.remoteStaticKey)
 
-        peerPublicKeys[key] = newKey
+        peerPublicKeys[key] = result.remoteStaticKey
         sessionSecrets[key] = result.sessionSecret
         // Install transport cipher for hop-by-hop encryption
         transportCiphers[key]?.destroy()
@@ -190,16 +179,7 @@ class SecurityEngine(
         }
 
         // Duplicate identity detection
-        for ((existingPeer, existingKey) in peerPublicKeys) {
-            if (existingPeer != peerId && existingKey.contentEquals(publicKey)) {
-                diagnosticSink?.emit(
-                    DiagnosticCode.DUPLICATE_IDENTITY,
-                    Severity.WARN,
-                    "same public key from peer=$peerId and peer=$existingPeer",
-                )
-                break
-            }
-        }
+        checkDuplicateKey(peerId, publicKey)
 
         peerPublicKeys[peerId] = publicKey
         return if (previousKey != null) {
@@ -292,6 +272,20 @@ class SecurityEngine(
             newEd25519PublicKey = broadcastKeyPair.publicKey.copyOf(),
             oldEd25519PrivateKey = oldEd25519Priv,
         )
+    }
+
+    /** Emit [DiagnosticCode.DUPLICATE_IDENTITY] if [publicKey] is already registered for a different peer. */
+    private fun checkDuplicateKey(peerId: ByteArrayKey, publicKey: ByteArray) {
+        for ((existingPeer, existingKey) in peerPublicKeys) {
+            if (existingPeer != peerId && existingKey.contentEquals(publicKey)) {
+                diagnosticSink?.emit(
+                    DiagnosticCode.DUPLICATE_IDENTITY,
+                    Severity.WARN,
+                    "same public key from peer=$peerId and peer=$existingPeer",
+                )
+                return
+            }
+        }
     }
 
     // --- State management ---
