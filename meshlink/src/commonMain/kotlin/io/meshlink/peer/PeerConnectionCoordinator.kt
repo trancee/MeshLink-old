@@ -3,6 +3,8 @@ package io.meshlink.peer
 import io.meshlink.crypto.SecurityEngine
 import io.meshlink.crypto.VerifyResult
 import io.meshlink.model.KeyChangeEvent
+import io.meshlink.power.ConnectionLimiter
+import io.meshlink.power.PowerMode
 import io.meshlink.protocol.ProtocolVersion
 import io.meshlink.routing.PresenceState
 import io.meshlink.routing.RoutingEngine
@@ -62,6 +64,7 @@ class PeerConnectionCoordinator(
     private val localPowerMode: () -> Int = { 0 },
     private val localKeyHash: () -> ByteArray = { ByteArray(0) },
     private val localMeshHash: UShort = 0u,
+    private val connectionLimiter: ConnectionLimiter? = null,
 ) {
     /**
      * Process a BLE advertisement event.
@@ -96,6 +99,14 @@ class PeerConnectionCoordinator(
 
         val peerKey = peerId.toKey()
         val isNewPeer = routingEngine.presenceState(peerKey) != PresenceState.CONNECTED
+
+        // Connection limit check: reject new peers when at capacity
+        if (isNewPeer && connectionLimiter != null) {
+            if (!connectionLimiter.tryAdd(peerKey.toString())) {
+                return PeerConnectionAction.Skipped
+            }
+        }
+
         routingEngine.peerSeen(peerKey)
 
         // Handshake initiation (power-mode-aware tie-breaking)
@@ -132,9 +143,17 @@ class PeerConnectionCoordinator(
 
     /** Process a peer-lost event. Updates routing engine. */
     fun onPeerLost(peerId: ByteArray): PeerConnectionAction.Lost {
+        connectionLimiter?.remove(peerId.toKey().toString())
         routingEngine.markDisconnected(peerId.toKey())
         return PeerConnectionAction.Lost(peerId)
     }
+
+    /**
+     * Notify that the power mode changed. Returns peer IDs that were
+     * evicted due to the new connection limit.
+     */
+    fun onPowerModeChanged(mode: PowerMode): List<String> =
+        connectionLimiter?.setMode(mode) ?: emptyList()
 
     /**
      * Power-mode-aware tie-breaking per design § Connection Role Tie-Breaking.

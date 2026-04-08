@@ -1712,4 +1712,39 @@ class MeshIntegrationTest {
         alice.stop()
         testScheduler.advanceTimeBy(100L)
     }
+
+    // ── Connection limiter ──────────────────────────────────────
+
+    @Test
+    fun connectionLimiterActiveWithKeepalive() = runTest {
+        // Verify ConnectionLimiter is wired: with keepalive enabled and
+        // PowerSaver mode (max 2 connections), excess peers are rejected.
+        val config = meshLinkConfig {
+            requireEncryption = false
+            keepaliveIntervalMillis = 30_000L
+            deliveryTimeoutMillis = 0L
+            compressionEnabled = false
+            customPowerMode = PowerMode.POWER_SAVER
+        }
+        val tAlice = VirtualMeshTransport(peerIdAlice)
+        val alice = MeshLink(tAlice, config, coroutineContext)
+        alice.start()
+
+        // Discover 4 peers — only 2 should be accepted (PowerSaver limit)
+        for (i in 1..4) {
+            tAlice.simulateDiscovery(peerId(i + 10))
+        }
+        // Don't use advanceUntilIdle (infinite duty cycle loop);
+        // just advance enough to process the discoveries.
+        testScheduler.advanceTimeBy(10L)
+
+        val health = alice.meshHealth()
+        assertTrue(
+            health.connectedPeers <= 2,
+            "PowerSaver should limit to 2 connections, got ${health.connectedPeers}",
+        )
+
+        alice.stop()
+        testScheduler.advanceTimeBy(10L)
+    }
 }

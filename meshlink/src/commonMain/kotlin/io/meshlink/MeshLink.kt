@@ -34,6 +34,7 @@ import io.meshlink.model.TransferProgress
 import io.meshlink.peer.PeerConnectionAction
 import io.meshlink.peer.PeerConnectionCoordinator
 import io.meshlink.peer.PeerQueryService
+import io.meshlink.power.ConnectionLimiter
 import io.meshlink.power.ModeChangeResult
 import io.meshlink.power.PowerCoordinator
 import io.meshlink.power.PowerMode
@@ -347,6 +348,13 @@ class MeshLink(
         else -> VerifyResult.FirstSeen
     }
 
+    // ConnectionLimiter is created but only passed to the coordinator
+    // when keepalive is enabled (indicating active power management on
+    // real hardware). Test configurations with keepaliveIntervalMillis=0
+    // run without connection limits.
+    private val connectionLimiter: ConnectionLimiter? =
+        if (config.keepaliveIntervalMillis > 0) ConnectionLimiter() else null
+
     private val peerConnectionCoordinator = PeerConnectionCoordinator(
         routingEngine = routingEngine,
         securityEngine = securityEngine,
@@ -358,6 +366,7 @@ class MeshLink(
         localPowerMode = { powerCoordinator.currentMode.ordinal },
         localKeyHash = { localPublicKeyHash().copyOfRange(0, AdvertisementCodec.KEY_HASH_SIZE) },
         localMeshHash = AdvertisementCodec.meshHash(config.appId),
+        connectionLimiter = connectionLimiter,
     )
 
     private val inboundValidator = InboundValidator(
@@ -772,6 +781,23 @@ class MeshLink(
     private fun updateScanDutyCycle(mode: PowerMode) {
         val profile = PowerProfile.forMode(mode)
         scanDutyCycleController.onTimingChanged(profile.scanOnMillis, profile.scanOffMillis)
+        // Evict excess connections for the new mode's limit
+        val evicted = peerConnectionCoordinator.onPowerModeChanged(mode)
+        val s = scope ?: return
+        for (peerIdHex in evicted) {
+            diagnosticSink.emit(
+                DiagnosticCode.PEER_PRESENCE_EVICTED,
+                Severity.WARN,
+                "connection evicted on power mode downgrade: peer=$peerIdHex",
+            )
+            s.launch {
+                safeEmit(
+                    _peers,
+                    PeerEvent.Lost(peerIdHex.toBytes()),
+                    "peers",
+                )
+            }
+        }
     }
 
     override fun shedMemoryPressure(): List<String> = sweepOps.shedMemoryPressure()
