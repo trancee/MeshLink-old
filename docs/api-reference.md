@@ -117,6 +117,8 @@ class MeshLink(
     clock: () -> Long = { currentTimeMillis() },
     crypto: CryptoProvider? = null,
     trustStore: TrustStore? = null,
+    cryptoDispatcher: CoroutineContext? = null,
+    secureStorage: SecureStorage? = null,
 ) : MeshLinkApi
 ```
 
@@ -597,7 +599,7 @@ enum class Severity { INFO, WARN, ERROR, FATAL }
 
 ### DiagnosticCode
 
-All 21 diagnostic codes:
+All 22 diagnostic codes:
 
 | Code | Typical Severity | Description |
 |------|-----------------|-------------|

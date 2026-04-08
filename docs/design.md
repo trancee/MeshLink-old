@@ -557,7 +557,7 @@ Based on BLE physical characteristics (3-5ms per GATT write, ~50-200ms connectio
 | 100KB routed (2 hops, GATT) | 8-20s | Cut-through helps; bottleneck is slowest link |
 | 1KB routed (2 hops, PowerSaver) | 5-15s | Route available via Babel Updates; Hello-triggered discovery ~3s + handshake (8s) |
 
-These are estimates to be validated with real-device measurements during Phase 1. PowerSaver mode adds latency due to longer scan/advertising intervals.
+These are estimates based on BLE physical characteristics. Actual latency varies with RF conditions, device hardware, and mesh topology. PowerSaver mode adds latency due to longer scan/advertising intervals.
 
 **PowerSaver mode warning:** When all peers are in PowerSaver mode, latency increases due to low scan duty cycles. For time-sensitive messaging, consider `customPowerMode` override or an app-level push notification fallback.
 
@@ -1162,7 +1162,7 @@ meshLink.rotateIdentity()  // generates new Ed25519 keypair, broadcasts rotation
 ```kotlin
 fun rotateIdentity(): Result<Unit>
 ```
-Behavior: (1) Generate new Ed25519 keypair, (2) store new private key in secure storage alongside old key, (3) sign rotation announcement with **old** key: `{oldPubKey, newPubKey, signature}`, (4) broadcast announcement to all connected neighbors, (5) return `Result.success(Unit)` once rotation completes. Old-key sessions get a 75-second grace period (see key rotation teardown). Failure: `Result.Failure(keyStorageFailed)` on secure storage write failure; `IllegalStateException` if not in `running` state.
+See the rotation sequence above for the full behavior. Returns `Result.success(Unit)` once the announcement is broadcast. Failure: `IllegalStateException` if crypto is not enabled or not in `running` state.
 
 **Rotation announcement wire format:** See [wire-format-spec.md § Rotation Announcement](wire-format-spec.md#0x02--rotation-announcement) for the 201-byte byte layout. The 136-byte signable payload includes old/new keys (4 × 32 bytes) and a timestamp (8 bytes), signed with an Ed25519 signature by the old key.
 
@@ -1308,14 +1308,9 @@ privacy-sensitive deployments should set `paddingBlockSize = 64` or
 
 The crypto provider **MUST** prefer platform-native implementations
 (JCA on JVM/Android 33+, CryptoKit on Apple) over the pure Kotlin fallback.
-Native implementations use hardware-accelerated constant-time operations
-that resist timing side channels. The pure Kotlin fallback
-(`PureKotlinCryptoProvider`) is used only on platforms without native
-support (Android API 26-32, Apple until CryptoKit interop is added, Linux).
-
-The pure Kotlin `Field25519` arithmetic uses constant-time conditional
-swap/move operations. BLE transport jitter (~5ms) provides additional
-mitigation against sub-microsecond timing measurements.
+See “Timing side-channel analysis” above for the rationale. The pure Kotlin
+fallback (`PureKotlinCryptoProvider`) is used only on platforms without native
+support (Android API 26–32, Linux).
 
 ### Metadata Protection - Partially Addressed
 

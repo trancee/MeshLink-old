@@ -128,10 +128,10 @@ flowchart LR
     Encrypt --> Chunk["Chunk into\nMTU segments"]
     Chunk --> HopEnc["Noise XX\nhop-by-hop"]
     HopEnc --> BLE["BLE\ntransmit"]
-    BLE --> Relay{"Direct\nneighbor?"}
-    Relay -->|Yes| Dest
-    Relay -->|No| Fwd["Relay\nforwards"]
-    Fwd --> Dest["Recipient\ndecrypts"]
+    BLE --> Relay{"Recipient\nin range?"}
+    Relay -->|Yes| Dest["Recipient\ndecrypts"]
+    Relay -->|No| Fwd["Relay peers\nforward hop-by-hop"]
+    Fwd --> Dest
     Dest --> App["messages\nFlow emits"]
     Dest --> ACK["Delivery\nACK"]
     ACK --> Confirm["deliveryConfirmations\nFlow emits"]
