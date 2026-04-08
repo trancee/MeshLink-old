@@ -69,10 +69,9 @@ class LinuxBleTransport(
         private const val ADV_INTERVAL_MIN: UShort = 0x00A0u
         private const val ADV_INTERVAL_MAX: UShort = 0x00A0u
 
-        // TODO: Replace with ATT service discovery (Read By Group Type + Read By Type)
-        //  to dynamically resolve the MeshLink GATT characteristic handle at connection time.
-        //  Currently assumes the MeshLink write characteristic is at handle 0x0004,
-        //  which only works when the peer's GATT table has this exact layout.
+        // Hardcoded GATT handle — see #72 for ATT service discovery.
+        // Assumes the MeshLink write characteristic is at handle 0x0004,
+        // which only works when the peer's GATT table has this exact layout.
         private const val GATT_DATA_WRITE_HANDLE: UShort = 0x0004u
     }
 

@@ -257,11 +257,9 @@ class IosBleTransport(
     }
 
     override suspend fun requestConnectionPriority(peerId: ByteArray, highPriority: Boolean) {
-        // iOS note: CBPeripheralManager.setDesiredConnectionLatency() adjusts
-        // the connection interval when acting as peripheral. This requires a
-        // CBCentral reference from a connected central. Full implementation
-        // deferred to L2CAP integration (#60) where the central reference is
-        // tracked per peer. For now, this is a no-op on iOS.
+        // No-op on iOS. CBPeripheralManager.setDesiredConnectionLatency()
+        // requires a CBCentral reference per connected central, which is
+        // not currently tracked in the peer model.
     }
 
     // ========================
