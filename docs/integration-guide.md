@@ -111,7 +111,7 @@ payload profile.
 
 ```kotlin
 val violations = meshLinkConfig { mtu = 10 }.validate()
-violations.forEach { println("⚠️ $it") }  // "mtu must be > 17 (chunk header size)"
+violations.forEach { println("⚠️ $it") }  // "mtu must be > 21 (chunk header size)"
 ```
 
 ---

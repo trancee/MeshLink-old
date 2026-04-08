@@ -69,7 +69,7 @@ rejected locally before reaching CI.
 ./gradlew :meshlink:macosArm64Test
 ./gradlew :meshlink:linuxX64Test
 
-# Integration tests only (41 end-to-end scenarios via VirtualMeshTransport)
+# Integration tests only (50+ end-to-end scenarios via VirtualMeshTransport)
 ./gradlew :meshlink:jvmTest --tests "io.meshlink.MeshIntegrationTest" --parallel
 
 # Single test class
@@ -87,15 +87,14 @@ open meshlink/build/reports/tests/jvmTest/index.html
 
 ### Test Structure
 
-89 test files across 20 packages in `meshlink/src/commonTest/`: crypto (17),
-transport (9), transfer (8), util (7), power (7), wire (8), model (6),
-routing (5), dispatch (3), diagnostics (3), send (2), config (1), delivery (1),
-route (1), peer (1), protocol (1), storage (1), plus integration and stress
-suites.
+90+ test files across 20+ packages in `meshlink/src/commonTest/`: crypto,
+transport, transfer, util, power, wire, model, routing, dispatch,
+diagnostics, send, config, delivery, route, peer, protocol, storage,
+plus integration and stress suites.
 
 #### Integration Test Suite (`MeshIntegrationTest.kt`)
 
-41 end-to-end scenarios exercising full MeshLink flows through the
+50+ end-to-end scenarios exercising full MeshLink flows through the
 `VirtualMeshTransport`. Covers discovery, handshake, direct/broadcast/routed
 messaging, delivery confirmation, chunking, pause/resume, lifecycle, and
 diagnostics.
