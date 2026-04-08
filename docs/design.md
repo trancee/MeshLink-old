@@ -1187,7 +1187,7 @@ When a device first discovers a peer's public key in the mesh, it **pins that ke
 
 **Tradeoff:** `softRepin` prioritizes usability — a peer reinstalling their app doesn't break communication with the entire mesh. `strict` mode is available for apps in adversarial environments.
 
-**Duplicate identity detection (planned):** If a peer observes the same Ed25519 public key from two different BLE MAC addresses simultaneously, a diagnostic event will be emitted. The library will not resolve the conflict — the app/user decides.
+**Duplicate identity detection:** When a peer's public key is registered (via handshake completion or key propagation), the library checks if the same key is already registered for a different peer ID. If a duplicate is found, a `DUPLICATE_IDENTITY` diagnostic event (severity WARN) is emitted with both peer IDs. The library does not auto-resolve the conflict — the consuming app decides (e.g., revoke and `rotateIdentity()`).
 
 **Key storage requirement:** Ed25519 private keys MUST be stored in platform secure storage (Android Keystore via EncryptedSharedPreferences, iOS Keychain). This is a security requirement, not a suggestion — storing keys in plaintext files or shared preferences would allow trivial key extraction and identity cloning. Post-v1: hardware key attestation could bind keys to specific devices, preventing cloning entirely.
 

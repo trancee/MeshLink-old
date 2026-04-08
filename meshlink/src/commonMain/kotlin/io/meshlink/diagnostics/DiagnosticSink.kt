@@ -30,6 +30,7 @@ enum class DiagnosticCode {
     UNKNOWN_MESSAGE_TYPE,
     DELIVERY_TIMEOUT,
     HANDSHAKE_EVENT,
+    DUPLICATE_IDENTITY,
 }
 
 data class DiagnosticEvent(

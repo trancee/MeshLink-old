@@ -1,6 +1,8 @@
 package io.meshlink.crypto
 
+import io.meshlink.diagnostics.DiagnosticCode
 import io.meshlink.diagnostics.DiagnosticSink
+import io.meshlink.diagnostics.Severity
 import io.meshlink.model.KeyChangeEvent
 import io.meshlink.util.ByteArrayKey
 import io.meshlink.util.toKey
@@ -20,7 +22,7 @@ class SecurityEngine(
     private val handshakePayload: ByteArray = byteArrayOf(),
     private val clock: () -> Long = { 0L },
     private val rotationFreshnessWindowMillis: Long = 30_000L,
-    diagnosticSink: DiagnosticSink? = null,
+    private val diagnosticSink: DiagnosticSink? = null,
     redactPeerIds: Boolean = false,
 ) {
     private var localKeyPair: CryptoKeyPair = crypto.generateX25519KeyPair()
@@ -106,7 +108,22 @@ class SecurityEngine(
         val key = peerId.toKey()
         if (peerPublicKeys.containsKey(key)) return
         val result = handshakeManager.getSessionKeys(peerId) ?: return
-        peerPublicKeys[key] = result.remoteStaticKey
+
+        // Duplicate identity detection: check if the same public key
+        // is already registered for a different peer ID.
+        val newKey = result.remoteStaticKey
+        for ((existingPeer, existingKey) in peerPublicKeys) {
+            if (existingPeer != key && existingKey.contentEquals(newKey)) {
+                diagnosticSink?.emit(
+                    DiagnosticCode.DUPLICATE_IDENTITY,
+                    Severity.WARN,
+                    "same public key from peer=$key and peer=$existingPeer",
+                )
+                break
+            }
+        }
+
+        peerPublicKeys[key] = newKey
         sessionSecrets[key] = result.sessionSecret
         // Install transport cipher for hop-by-hop encryption
         transportCiphers[key]?.destroy()
@@ -158,6 +175,19 @@ class SecurityEngine(
         if (previousKey != null && previousKey.contentEquals(publicKey)) {
             return KeyRegistrationResult.Unchanged
         }
+
+        // Duplicate identity detection
+        for ((existingPeer, existingKey) in peerPublicKeys) {
+            if (existingPeer != peerId && existingKey.contentEquals(publicKey)) {
+                diagnosticSink?.emit(
+                    DiagnosticCode.DUPLICATE_IDENTITY,
+                    Severity.WARN,
+                    "same public key from peer=$peerId and peer=$existingPeer",
+                )
+                break
+            }
+        }
+
         peerPublicKeys[peerId] = publicKey
         return if (previousKey != null) {
             KeyRegistrationResult.Changed(previousKey)

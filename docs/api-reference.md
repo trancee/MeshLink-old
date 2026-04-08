@@ -622,6 +622,7 @@ All 21 diagnostic codes:
 | `UNKNOWN_MESSAGE_TYPE` | WARN | A wire message with an unrecognized type byte was received. |
 | `DELIVERY_TIMEOUT` | WARN | End-to-end delivery ACK was not received within the configured deadline. |
 | `HANDSHAKE_EVENT` | INFO | Noise XX handshake lifecycle event (initiation, message received, completion). |
+| `DUPLICATE_IDENTITY` | WARN | The same Ed25519 public key was observed from two different peer IDs (potential key theft or cloning). |
 
 ### MeshHealthSnapshot
 

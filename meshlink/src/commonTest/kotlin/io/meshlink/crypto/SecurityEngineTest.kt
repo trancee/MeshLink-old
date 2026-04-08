@@ -320,4 +320,31 @@ class SecurityEngineTest {
         // After clear, no peer keys or session secrets remain
         assertNull(engine.peerPublicKey(key("peer01")))
     }
+
+    // --- Duplicate identity detection ---
+
+    @Test
+    fun duplicatePublicKeyEmitsDiagnostic() {
+        val crypto = PureKotlinCryptoProvider()
+        val sink = io.meshlink.diagnostics.DiagnosticSink(enabled = true)
+        val engine = SecurityEngine(crypto, diagnosticSink = sink)
+
+        // Register two different peer IDs with the SAME public key
+        val sharedKey = crypto.generateX25519KeyPair().publicKey
+        engine.registerPeerKey(key("peer-aaa"), sharedKey)
+        engine.registerPeerKey(key("peer-bbb"), sharedKey)
+
+        // Collect diagnostic events emitted
+        val events = mutableListOf<io.meshlink.diagnostics.DiagnosticEvent>()
+        @Suppress("DEPRECATION")
+        sink.drainTo(events)
+
+        val duplicateEvents = events.filter {
+            it.code == io.meshlink.diagnostics.DiagnosticCode.DUPLICATE_IDENTITY
+        }
+        assertTrue(
+            duplicateEvents.isNotEmpty(),
+            "Should emit DUPLICATE_IDENTITY diagnostic when same key registered for two peers",
+        )
+    }
 }
