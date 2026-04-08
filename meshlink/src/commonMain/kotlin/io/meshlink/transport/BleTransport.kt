@@ -34,6 +34,19 @@ interface BleTransport {
     /** Send raw bytes to a connected peer. */
     suspend fun sendToPeer(peerId: ByteArray, data: ByteArray)
 
+    /**
+     * Request BLE connection parameter adjustment for a peer.
+     *
+     * When [highPriority] is true, requests low-latency parameters suitable
+     * for active data transfer (e.g., 15ms interval, 0 slave latency).
+     * When false, requests power-efficient parameters for idle connections
+     * (e.g., 100ms interval, 4 slave latency).
+     *
+     * The OS makes the final decision — the requested parameters may not
+     * be honored. Default implementation is a no-op.
+     */
+    suspend fun requestConnectionPriority(peerId: ByteArray, highPriority: Boolean) {}
+
     /** Flow of raw bytes received from connected peers. */
     val incomingData: Flow<IncomingData>
 }

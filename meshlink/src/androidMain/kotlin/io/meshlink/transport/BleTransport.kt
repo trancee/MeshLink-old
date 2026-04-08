@@ -649,6 +649,18 @@ class AndroidBleTransport(
         }
     }
 
+    @SuppressLint("MissingPermission")
+    override suspend fun requestConnectionPriority(peerId: ByteArray, highPriority: Boolean) {
+        val peer = knownPeers[peerId.toKey()] ?: return
+        val gatt = activeConnections[peer.address] ?: return
+        val priority = if (highPriority) {
+            BluetoothGatt.CONNECTION_PRIORITY_HIGH
+        } else {
+            BluetoothGatt.CONNECTION_PRIORITY_LOW_POWER
+        }
+        gatt.requestConnectionPriority(priority)
+    }
+
     private suspend fun connectToDevice(address: String): BluetoothGatt {
         logD { "connectToDevice: $address" }
         val device = knownPeers.values.firstOrNull { it.address == address }?.device

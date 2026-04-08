@@ -687,6 +687,7 @@ interface BleTransport {
 | `advertisementEvents` | Flow of advertisement payloads from discovered peers. |
 | `peerLostEvents` | Flow of events when a peer stops advertising or times out. |
 | `sendToPeer(peerId, data)` | Send raw bytes to a connected peer. |
+| `requestConnectionPriority(peerId, highPriority)` | Request BLE connection parameter adjustment. `true` = low-latency (active transfer), `false` = power-efficient (idle). Default no-op. |
 | `incomingData` | Flow of raw bytes received from peers. |
 
 **Associated data classes:**

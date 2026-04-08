@@ -430,6 +430,10 @@ class MeshLink(
         }
 
         override fun onOutboundComplete(key: ByteArrayKey, messageId: ByteArray) {
+            // Request low-priority BLE parameters when transfer completes
+            outboundTracker.recipient(key)?.let { recipient ->
+                scope?.launch { transport.requestConnectionPriority(recipient, highPriority = false) }
+            }
             healthReporter.emitHealthUpdate()
         }
     }
@@ -919,6 +923,8 @@ class MeshLink(
     internal fun unwrapPayloadEnvelope(envelope: ByteArray): ByteArray = payloadEnvelope.unwrap(envelope)
 
     private fun dispatchChunks(s: CoroutineScope, recipient: ByteArray, chunks: List<ChunkData>, messageId: ByteArray) {
+        // Request high-priority BLE connection parameters for active transfer
+        s.launch { transport.requestConnectionPriority(recipient, highPriority = true) }
         for (chunk in chunks) {
             val encoded = WireCodec.encodeChunk(
                 messageId = messageId,
