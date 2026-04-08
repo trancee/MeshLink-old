@@ -675,6 +675,7 @@ interface BleTransport {
     val advertisementEvents: Flow<AdvertisementEvent>
     val peerLostEvents: Flow<PeerLostEvent>
     suspend fun sendToPeer(peerId: ByteArray, data: ByteArray)
+    suspend fun requestConnectionPriority(peerId: ByteArray, highPriority: Boolean) {}
     val incomingData: Flow<IncomingData>
 }
 ```
