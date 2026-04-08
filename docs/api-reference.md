@@ -772,8 +772,10 @@ interface SecureStorage {
 | `size()` | Return the number of stored entries. |
 
 **Implementations:**
-- **Android:** `EncryptedSharedPreferences` (backed by Android Keystore)
-- **iOS:** Keychain with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`
+- **Android:** `AndroidSecureStorage` (backed by EncryptedSharedPreferences)
+- **iOS/macOS:** `IosSecureStorage` (backed by Keychain)
+- **JVM/Desktop:** `JvmFileSecureStorage` (file-based, AES-256-GCM encrypted)
+- **Linux:** `LinuxFileSecureStorage` (file-based, ChaCha20-Poly1305 encrypted)
 - **Tests:** `InMemorySecureStorage`
 
 ---
