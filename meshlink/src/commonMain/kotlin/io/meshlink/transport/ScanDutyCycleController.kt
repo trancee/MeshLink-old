@@ -13,10 +13,17 @@ import kotlinx.coroutines.launch
  * externally (via `PowerProfile.forMode()`), keeping the transport layer
  * free of power-management imports.
  *
+ * Uses [startScan] and [stopScan] callbacks so the caller can control
+ * what "start" and "stop" mean (e.g., only pause scanning without
+ * tearing down GATT connections).
+ *
  * Thread-safety: all mutable state is confined to the coroutine that runs
  * the duty-cycle loop, so no external synchronisation is needed.
  */
-class ScanDutyCycleController {
+class ScanDutyCycleController(
+    private val startScan: suspend () -> Unit = {},
+    private val stopScan: suspend () -> Unit = {},
+) {
     /** Duty-cycle timing. */
     data class CycleTiming(
         val scanOnMillis: Long,
@@ -44,9 +51,32 @@ class ScanDutyCycleController {
     /**
      * Starts the scan duty-cycle loop.
      *
-     * Each iteration calls [transport]`.startAdvertisingAndScanning()` for the
-     * scan-on window, then [transport]`.stopAll()` for the scan-off window.
+     * Each iteration calls [startScan] for the scan-on window, then
+     * [stopScan] for the scan-off window.
      */
+    fun start(scope: CoroutineScope) {
+        stop()
+        running = true
+        cycleJob = scope.launch {
+            while (isActive && running) {
+                val t = currentTiming
+                startScan()
+                delay(t.scanOnMillis)
+                if (!isActive || !running) break
+                stopScan()
+                delay(t.scanOffMillis)
+            }
+        }
+    }
+
+    /**
+     * Starts the scan duty-cycle loop using a [BleTransport] directly.
+     *
+     * Convenience overload that calls [BleTransport.startAdvertisingAndScanning]
+     * and [BleTransport.stopAll]. Prefer the no-arg [start] with constructor-injected
+     * callbacks for production use (avoids tearing down GATT connections).
+     */
+    @Deprecated("Use constructor-injected callbacks", ReplaceWith("start(scope)"))
     fun start(scope: CoroutineScope, transport: BleTransport) {
         stop()
         running = true

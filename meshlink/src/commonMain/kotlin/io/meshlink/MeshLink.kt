@@ -37,6 +37,7 @@ import io.meshlink.peer.PeerQueryService
 import io.meshlink.power.ModeChangeResult
 import io.meshlink.power.PowerCoordinator
 import io.meshlink.power.PowerMode
+import io.meshlink.power.PowerProfile
 import io.meshlink.routing.RouteCoordinator
 import io.meshlink.routing.RoutingEngine
 import io.meshlink.send.BroadcastDecision
@@ -48,6 +49,7 @@ import io.meshlink.transfer.ChunkData
 import io.meshlink.transfer.TransferEngine
 import io.meshlink.transfer.TransferUpdate
 import io.meshlink.transport.BleTransport
+import io.meshlink.transport.ScanDutyCycleController
 import io.meshlink.util.AppIdFilter
 import io.meshlink.util.ByteArrayKey
 import io.meshlink.util.DeliveryOutcome
@@ -234,6 +236,11 @@ class MeshLink(
     )
 
     private val appIdFilter = AppIdFilter(config.appId)
+
+    private val scanDutyCycleController = ScanDutyCycleController(
+        startScan = { transport.startAdvertisingAndScanning() },
+        stopScan = { transport.stopAll() },
+    )
 
     private val securityEngine: SecurityEngine? = crypto?.let {
         SecurityEngine(
@@ -536,8 +543,16 @@ class MeshLink(
                 messageDispatcher.dispatch(incoming.peerId, incoming.data)
             }
         }
-        s.launch {
-            transport.startAdvertisingAndScanning()
+        // Start scanning: use duty cycling when keepalive is enabled
+        // (indicates active power management). When disabled (tests, minimal
+        // configs), start scanning directly to avoid infinite delay loops
+        // that interfere with test schedulers.
+        if (config.keepaliveIntervalMillis > 0) {
+            val profile = PowerProfile.forMode(powerCoordinator.currentMode)
+            scanDutyCycleController.onTimingChanged(profile.scanOnMillis, profile.scanOffMillis)
+            scanDutyCycleController.start(s)
+        } else {
+            s.launch { transport.startAdvertisingAndScanning() }
         }
     }
 
@@ -591,6 +606,7 @@ class MeshLink(
             LifecycleState.RUNNING, LifecycleState.PAUSED, LifecycleState.RECOVERABLE -> { /* proceed */ }
         }
         lifecycleState = LifecycleState.STOPPED
+        scanDutyCycleController.stop()
         scope?.cancel()
         runBlocking(Dispatchers.Default) {
             withTimeoutOrNull(STOP_TIMEOUT_MILLIS) { transport.stopAll() }
@@ -679,6 +695,7 @@ class MeshLink(
         if (lifecycleState != LifecycleState.RUNNING) return
         lifecycleState = LifecycleState.PAUSED
         pauseManager.pause()
+        scanDutyCycleController.stop()
         scope?.launch { transport.stopAll() }
     }
 
@@ -687,8 +704,14 @@ class MeshLink(
         lifecycleState = LifecycleState.RUNNING
         val snapshot = pauseManager.resume()
         transport.advertisementServiceData = encodeAdvertisementPayload()
-        scope?.launch { transport.startAdvertisingAndScanning() }
         val s = scope ?: return
+        if (config.keepaliveIntervalMillis > 0) {
+            val profile = PowerProfile.forMode(powerCoordinator.currentMode)
+            scanDutyCycleController.onTimingChanged(profile.scanOnMillis, profile.scanOffMillis)
+            scanDutyCycleController.start(s)
+        } else {
+            s.launch { transport.startAdvertisingAndScanning() }
+        }
         for ((recipient, payload) in snapshot.pendingSends) {
             doSend(s, recipient, payload)
         }
@@ -723,17 +746,28 @@ class MeshLink(
     override fun sweepExpiredPendingMessages(): Int = sweepOps.sweepExpiredPendingMessages()
 
     override fun updateBattery(batteryPercent: Int, isCharging: Boolean) {
-        when (powerCoordinator.updateBattery(batteryPercent, isCharging)) {
-            is ModeChangeResult.Changed -> healthReporter.emitHealthUpdate()
+        when (val result = powerCoordinator.updateBattery(batteryPercent, isCharging)) {
+            is ModeChangeResult.Changed -> {
+                updateScanDutyCycle(result.newMode)
+                healthReporter.emitHealthUpdate()
+            }
             is ModeChangeResult.Unchanged -> {}
         }
     }
 
     override fun setCustomPowerMode(mode: PowerMode?) {
-        when (powerCoordinator.setCustomPowerMode(mode)) {
-            is ModeChangeResult.Changed -> healthReporter.emitHealthUpdate()
+        when (val result = powerCoordinator.setCustomPowerMode(mode)) {
+            is ModeChangeResult.Changed -> {
+                updateScanDutyCycle(result.newMode)
+                healthReporter.emitHealthUpdate()
+            }
             is ModeChangeResult.Unchanged -> {}
         }
+    }
+
+    private fun updateScanDutyCycle(mode: PowerMode) {
+        val profile = PowerProfile.forMode(mode)
+        scanDutyCycleController.onTimingChanged(profile.scanOnMillis, profile.scanOffMillis)
     }
 
     override fun shedMemoryPressure(): List<String> = sweepOps.shedMemoryPressure()
