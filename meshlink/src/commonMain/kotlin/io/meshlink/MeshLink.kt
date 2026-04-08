@@ -191,6 +191,17 @@ class MeshLink(
     private val transferEngine = TransferEngine(
         clock = clock,
         maxConcurrentInboundSessions = config.maxConcurrentInboundSessions,
+        maxConcurrentOutbound = if (config.keepaliveIntervalMillis > 0) {
+            {
+                when (powerCoordinator.currentMode) {
+                    PowerMode.PERFORMANCE -> 8
+                    PowerMode.BALANCED -> 4
+                    PowerMode.POWER_SAVER -> 1
+                }
+            }
+        } else {
+            { Int.MAX_VALUE }
+        },
     )
 
     private val persistedReplayGuard: PersistedReplayGuard? =
@@ -908,6 +919,9 @@ class MeshLink(
 
         val chunkSize = config.mtu - WireCodec.CHUNK_HEADER_SIZE_FIRST
         val handle = transferEngine.beginSend(key, messageId, wirePayload, chunkSize)
+        if (handle == null) {
+            return Result.failure(IllegalStateException("Concurrent transfer limit exceeded"))
+        }
         outboundTracker.registerRecipient(key, recipient)
 
         healthReporter.checkBufferPressure()

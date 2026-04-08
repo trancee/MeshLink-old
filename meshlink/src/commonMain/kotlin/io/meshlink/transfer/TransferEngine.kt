@@ -14,6 +14,7 @@ import io.meshlink.util.ByteArrayKey
 class TransferEngine(
     private val clock: () -> Long = { 0L },
     private val maxConcurrentInboundSessions: Int = 100,
+    private val maxConcurrentOutbound: () -> Int = { Int.MAX_VALUE },
 ) {
     // Outbound state: messageId → transfer
     private val outbound = mutableMapOf<ByteArrayKey, OutboundState>()
@@ -28,7 +29,10 @@ class TransferEngine(
         rawMessageId: ByteArray,
         payload: ByteArray,
         chunkSize: Int,
-    ): OutboundHandle {
+    ): OutboundHandle? {
+        // Check per-power-mode concurrent outbound transfer limit
+        if (outbound.size >= maxConcurrentOutbound()) return null
+
         val chunks = if (payload.isEmpty()) {
             listOf(ByteArray(0))
         } else {

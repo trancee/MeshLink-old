@@ -21,7 +21,7 @@ class TransferEngineTest {
         val msgId = ByteArray(16) { it.toByte() }
         val msgHex = msgId.joinToString("") { it.toUByte().toString(16).padStart(2, '0') }
 
-        val handle = engine.beginSend(key(msgHex), msgId, payload, chunkSize = 100)
+        val handle = engine.beginSend(key(msgHex), msgId, payload, chunkSize = 100)!!
         assertEquals(1, handle.totalChunks) // fits in one chunk
         assertEquals(1, handle.chunks.size)
 
@@ -39,7 +39,7 @@ class TransferEngineTest {
         val msgId = ByteArray(16) { 1 }
         val msgHex = msgId.joinToString("") { it.toUByte().toString(16).padStart(2, '0') }
 
-        val handle = engine.beginSend(key(msgHex), msgId, payload, chunkSize = 10)
+        val handle = engine.beginSend(key(msgHex), msgId, payload, chunkSize = 10)!!
         assertEquals(3, handle.totalChunks) // 30/10 = 3 chunks
         assertEquals(3, handle.chunks.size)
 
@@ -108,7 +108,7 @@ class TransferEngineTest {
         val msgId = ByteArray(16)
         val msgHex = msgId.joinToString("") { "00" }
 
-        val handle = engine.beginSend(key(msgHex), msgId, ByteArray(0), chunkSize = 100)
+        val handle = engine.beginSend(key(msgHex), msgId, ByteArray(0), chunkSize = 100)!!
         assertEquals(1, handle.totalChunks)
         assertEquals(0, handle.chunks[0].payload.size)
     }
@@ -131,7 +131,7 @@ class TransferEngineTest {
 
         val msgId = ByteArray(16)
         val msgHex = "stale01"
-        engine.beginSend(key(msgHex), msgId, "data".encodeToByteArray(), chunkSize = 100)
+        engine.beginSend(key(msgHex), msgId, "data".encodeToByteArray(), chunkSize = 100)!!
         assertEquals(1, engine.outboundCount)
 
         now = 6000L // 5 seconds later
@@ -163,7 +163,7 @@ class TransferEngineTest {
     fun bufferBytesTracksUsage() {
         val engine = createEngine()
         val msgId = ByteArray(16)
-        engine.beginSend(key("out01"), msgId, "hello".encodeToByteArray(), chunkSize = 100)
+        engine.beginSend(key("out01"), msgId, "hello".encodeToByteArray(), chunkSize = 100)!!
         assertTrue(engine.outboundBufferBytes() > 0)
 
         engine.onChunkReceived(key("in01"), seqNum = 0, totalChunks = 2, "world".encodeToByteArray())
@@ -176,7 +176,7 @@ class TransferEngineTest {
     fun clearAllResetsState() {
         val engine = createEngine()
         val msgId = ByteArray(16)
-        engine.beginSend(key("out01"), msgId, "data".encodeToByteArray(), chunkSize = 100)
+        engine.beginSend(key("out01"), msgId, "data".encodeToByteArray(), chunkSize = 100)!!
         engine.onChunkReceived(key("in01"), seqNum = 0, totalChunks = 2, "data".encodeToByteArray())
 
         engine.clearAll()
