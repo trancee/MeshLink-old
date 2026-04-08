@@ -529,7 +529,18 @@ class AndroidBleTransport(
         )
 
     private fun stopGattServer() {
-        gattServer?.close()
+        // Explicitly cancel each connected device to flush stale GATT
+        // write buffers. Without this, buffered data from a previous
+        // encrypted session may be delivered after restart, causing
+        // AEAD decryption failures on the receiver (#55).
+        val server = gattServer
+        if (server != null) {
+            val connected = bluetoothManager.getConnectedDevices(BluetoothProfile.GATT_SERVER)
+            for (device in connected) {
+                server.cancelConnection(device)
+            }
+            server.close()
+        }
         gattServer = null
     }
 
