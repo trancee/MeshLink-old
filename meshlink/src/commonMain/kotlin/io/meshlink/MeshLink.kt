@@ -6,7 +6,6 @@ import io.meshlink.crypto.HandshakePayload
 import io.meshlink.crypto.PersistedReplayGuard
 import io.meshlink.crypto.PersistedTrustStore
 import io.meshlink.crypto.ReplayGuard
-import io.meshlink.crypto.SealResult
 import io.meshlink.crypto.SecurityEngine
 import io.meshlink.crypto.TrustStore
 import io.meshlink.crypto.VerifyResult
@@ -25,7 +24,6 @@ import io.meshlink.model.Message
 import io.meshlink.model.MessageId
 import io.meshlink.model.PeerDetail
 import io.meshlink.model.PeerEvent
-import io.meshlink.model.QueueReason
 import io.meshlink.model.SendResult
 import io.meshlink.model.TransferFailure
 import io.meshlink.model.TransferProgress
@@ -39,12 +37,10 @@ import io.meshlink.power.PowerMode
 import io.meshlink.power.PowerProfile
 import io.meshlink.routing.RouteCoordinator
 import io.meshlink.routing.RoutingEngine
-import io.meshlink.send.BroadcastDecision
 import io.meshlink.send.BroadcastPolicyChain
-import io.meshlink.send.SendDecision
+import io.meshlink.send.SendCoordinator
 import io.meshlink.send.SendPolicyChain
 import io.meshlink.storage.SecureStorage
-import io.meshlink.transfer.ChunkData
 import io.meshlink.transfer.TransferEngine
 import io.meshlink.transfer.TransferUpdate
 import io.meshlink.transport.BleTransport
@@ -143,8 +139,9 @@ class MeshLink(
     private fun flushPendingMessages(peerId: ByteArrayKey, s: CoroutineScope) {
         val flushed = deliveryPipeline.flushPending(peerId, config.pendingMessageTtlMillis)
         for (msg in flushed) {
-            doSend(s, msg.recipient, msg.payload)
+            sendCoordinator.send(s, msg.recipient, msg.payload)
         }
+        sendCoordinator.flushPendingFor(peerId, s)
     }
 
     private fun resumeTransfers(peerId: ByteArray, s: CoroutineScope, eligibleKeys: Set<ByteArrayKey>) {
@@ -155,7 +152,12 @@ class MeshLink(
             if (recipientKey == peerKey && !info.isComplete && !info.isFailed) {
                 val update = transferEngine.onAck(key, -1, 0uL)
                 if (update is TransferUpdate.Progress) {
-                    dispatchChunks(s, outboundTracker.recipient(key)!!, update.chunksToSend, info.messageId)
+                    sendCoordinator.dispatchChunks(
+                        s,
+                        outboundTracker.recipient(key)!!,
+                        update.chunksToSend,
+                        info.messageId,
+                    )
                 }
             }
         }
@@ -341,12 +343,25 @@ class MeshLink(
         clock = clock,
     )
 
-    private val pendingMessages = mutableMapOf<ByteArrayKey, MutableList<PendingSend>>()
-
-    /** Message queued while waiting for route discovery. */
-    private data class PendingSend(
-        val recipient: ByteArray,
-        val payload: ByteArray,
+    private val sendCoordinator = SendCoordinator(
+        sendPolicyChain = sendPolicyChain,
+        broadcastPolicyChain = broadcastPolicyChain,
+        transferEngine = transferEngine,
+        outboundTracker = outboundTracker,
+        deliveryPipeline = deliveryPipeline,
+        routingEngine = routingEngine,
+        routeCoordinator = routeCoordinator,
+        pauseManager = pauseManager,
+        payloadEnvelope = payloadEnvelope,
+        securityEngine = securityEngine,
+        diagnosticSink = diagnosticSink,
+        config = config,
+        localPeerId = transport.localPeerId,
+        transportSend = { peerId, frame -> safeSend(peerId, frame) },
+        emitFailure = { _transferFailures.tryEmit(it) },
+        emitMessage = { safeEmit(_messages, it, "messages") },
+        onBufferPressure = { stateManager.checkBufferPressure() },
+        requestHighPriority = { transport.requestConnectionPriority(it, highPriority = true) },
     )
 
     private val effectiveTrustStore: Any? = when {
@@ -420,7 +435,7 @@ class MeshLink(
         onKeyChanged = { event -> _keyChanges.tryEmit(event) },
         sendFrame = { peerId, frame -> safeSend(peerId, frame) },
         dispatchChunks = { recipient, chunks, messageId ->
-            this@MeshLink.dispatchChunks(scope!!, recipient, chunks, messageId)
+            sendCoordinator.dispatchChunks(scope!!, recipient, chunks, messageId)
         },
         onOutboundComplete = { key, _ ->
             outboundTracker.recipient(key)?.let { recipient ->
@@ -458,6 +473,10 @@ class MeshLink(
         }
         return sb.toString()
     }
+
+    /** Compute the SHA-256 hash of the local public key (for advertisement and peer ID). */
+    private fun localPublicKeyHash(): ByteArray =
+        securityEngine?.let { se -> crypto?.sha256(se.localPublicKey) } ?: ByteArray(AdvertisementCodec.KEY_HASH_SIZE)
 
     private fun encodeAdvertisementPayload(): ByteArray {
         val keyHash = localPublicKeyHash()
@@ -686,6 +705,7 @@ class MeshLink(
 
     private fun clearState() {
         stateManager.clearAll()
+        sendCoordinator.clearPending()
         peerKeyCache.clear()
     }
 
@@ -711,7 +731,7 @@ class MeshLink(
             s.launch { transport.startAdvertisingAndScanning() }
         }
         for ((recipient, payload) in snapshot.pendingSends) {
-            doSend(s, recipient, payload)
+            sendCoordinator.send(s, recipient, payload)
         }
         for (relay in snapshot.pendingRelays) {
             s.launch { safeSend(relay.nextHop, relay.frame) }
@@ -791,166 +811,20 @@ class MeshLink(
 
     override fun broadcast(payload: ByteArray, maxHops: UByte, priority: Byte): Result<MessageId> {
         checkRunningOrPaused()
-        val s = requireScope()
-        val effectiveHops = minOf(maxHops, config.broadcastTtl)
-        return when (val decision = broadcastPolicyChain.evaluate(payload, effectiveHops, priority)) {
-            is BroadcastDecision.BufferFull ->
-                Result.failure(IllegalArgumentException("bufferFull"))
-            is BroadcastDecision.RateLimited -> {
-                diagnosticSink.emit(DiagnosticCode.RATE_LIMIT_HIT, Severity.WARN, "broadcast rate limit exceeded")
-                Result.failure(IllegalStateException("Broadcast rate limit exceeded"))
-            }
-            is BroadcastDecision.Proceed -> {
-                for (peerId in routingEngine.allPeerIds()) {
-                    s.launch { safeSend(peerId.bytes, decision.encodedFrame) }
-                }
-                Result.success(MessageId.fromBytes(decision.messageId))
-            }
-        }
+        return sendCoordinator.broadcast(requireScope(), payload, maxHops, priority)
     }
 
     override fun send(recipient: ByteArray, payload: ByteArray, priority: Byte): Result<SendResult> {
         checkRunningOrPaused()
-        return sendLock.withLock { sendInternal(recipient, payload, priority) }
-    }
-
-    private fun sendInternal(recipient: ByteArray, payload: ByteArray, priority: Byte = 0): Result<SendResult> {
-        val s = requireScope()
-        return when (val decision = sendPolicyChain.evaluate(recipient, payload.size)) {
-            is SendDecision.BufferFull -> {
-                val failureId = MessageId.random()
-                s.launch {
-                    _transferFailures.emit(TransferFailure(failureId, DeliveryOutcome.FAILED_BUFFER_FULL))
-                }
-                Result.failure(IllegalArgumentException("bufferFull"))
-            }
-            is SendDecision.Loopback -> {
-                val messageId = MessageId.random()
-                s.launch { safeEmit(_messages, Message(senderId = recipient, payload = payload), "messages") }
-                Result.success(SendResult.Sent(messageId))
-            }
-            is SendDecision.Paused -> {
-                pauseManager.queueSend(recipient, payload)
-                Result.success(SendResult.Queued(MessageId.random(), QueueReason.PAUSED))
-            }
-            is SendDecision.RateLimited -> {
-                diagnosticSink.emit(DiagnosticCode.RATE_LIMIT_HIT, Severity.WARN, "recipient=${decision.key}")
-                Result.failure(IllegalStateException("Rate limit exceeded"))
-            }
-            is SendDecision.CircuitBreakerOpen ->
-                Result.failure(IllegalStateException("Circuit breaker open — transport circuit tripped"))
-            is SendDecision.Routed ->
-                doRoutedSend(s, recipient, payload, decision.nextHopId, priority)
-            is SendDecision.Unreachable -> {
-                val destKey = recipient.toKey()
-                val pending = pendingMessages.getOrPut(destKey) { mutableListOf() }
-                pending.add(PendingSend(recipient, payload))
-                s.launch { routeCoordinator.broadcastKeepalive() }
-                Result.success(SendResult.Queued(MessageId.random(), QueueReason.ROUTE_PENDING))
-            }
-            is SendDecision.MissingPublicKey ->
-                Result.failure(IllegalStateException("Recipient public key unknown"))
-            is SendDecision.Direct ->
-                doSend(s, recipient, payload, priority)
-        }
-    }
-
-    /** Wrap payload in compression envelope and E2E encrypt if crypto is available. */
-    private fun wrapAndSeal(recipientId: ByteArrayKey, payload: ByteArray): ByteArray {
-        val envelopedPayload = payloadEnvelope.wrap(payload)
-        return when (val sr = securityEngine?.seal(recipientId, envelopedPayload)) {
-            is SealResult.Sealed -> sr.ciphertext
-            else -> envelopedPayload
-        }
-    }
-
-    /** Compute the SHA-256 hash of the local public key (for advertisement and peer ID). */
-    private fun localPublicKeyHash(): ByteArray =
-        securityEngine?.let { se -> crypto?.sha256(se.localPublicKey) } ?: ByteArray(AdvertisementCodec.KEY_HASH_SIZE)
-
-    @Suppress("UNUSED_PARAMETER")
-    private fun doSend(
-        s: CoroutineScope,
-        recipient: ByteArray,
-        payload: ByteArray,
-        priority: Byte = 0,
-    ): Result<SendResult> {
-        val messageId = MessageId.random().bytes
-        val key = messageId.toKey()
-        deliveryPipeline.registerOutbound(s, key, config.deliveryTimeoutMillis) { expiredKey ->
-            _transferFailures.tryEmit(
-                TransferFailure(MessageId.fromBytes(expiredKey.bytes), DeliveryOutcome.FAILED_DELIVERY_TIMEOUT)
-            )
-            transferEngine.removeOutbound(expiredKey)
-            outboundTracker.removeRecipient(expiredKey)
-            outboundTracker.removeNextHop(expiredKey)?.let { nextHop ->
-                routingEngine.recordNextHopFailure(nextHop)
-            }
-        }
-
-        val recipientId = recipient.toKey()
-        val wirePayload = wrapAndSeal(recipientId, payload)
-
-        val chunkSize = config.mtu - WireCodec.CHUNK_HEADER_SIZE_FIRST
-        val handle = transferEngine.beginSend(key, messageId, wirePayload, chunkSize)
-        if (handle == null) {
-            return Result.failure(IllegalStateException("Concurrent transfer limit exceeded"))
-        }
-        outboundTracker.registerRecipient(key, recipient)
-
-        stateManager.checkBufferPressure()
-        dispatchChunks(s, recipient, handle.chunks, messageId)
-
-        return Result.success(SendResult.Sent(MessageId.fromBytes(messageId)))
-    }
-
-    private fun doRoutedSend(
-        s: CoroutineScope,
-        destination: ByteArray,
-        payload: ByteArray,
-        nextHopId: ByteArrayKey,
-        priority: Byte = 0,
-    ): Result<SendResult> {
-        val messageId = MessageId.random()
-        val key = messageId.bytes.toKey()
-        outboundTracker.registerNextHop(key, nextHopId)
-
-        val recipientId = destination.toKey()
-        val wirePayload = wrapAndSeal(recipientId, payload)
-
-        val encoded = WireCodec.encodeRoutedMessage(
-            messageId = messageId.bytes,
-            origin = transport.localPeerId,
-            destination = destination,
-            hopLimit = config.maxHops,
-            visitedList = if (config.visitedListEnabled) listOf(transport.localPeerId) else emptyList(),
-            payload = wirePayload,
-            replayCounter = outboundTracker.advanceReplayCounter(),
-            priority = priority,
-        )
-        s.launch { safeSend(nextHopId.bytes, encoded) }
-        return Result.success(SendResult.Sent(messageId))
+        return sendLock.withLock { sendCoordinator.send(requireScope(), recipient, payload, priority) }
     }
 
     // Keep internal visibility for CompressionIntegrationTest
     internal fun wrapPayloadEnvelope(payload: ByteArray): ByteArray = payloadEnvelope.wrap(payload)
     internal fun unwrapPayloadEnvelope(envelope: ByteArray): ByteArray = payloadEnvelope.unwrap(envelope)
 
-    private fun dispatchChunks(s: CoroutineScope, recipient: ByteArray, chunks: List<ChunkData>, messageId: ByteArray) {
-        // Request high-priority BLE connection parameters for active transfer
-        s.launch { transport.requestConnectionPriority(recipient, highPriority = true) }
-        for (chunk in chunks) {
-            val encoded = WireCodec.encodeChunk(
-                messageId = messageId,
-                sequenceNumber = chunk.seqNum.toUShort(),
-                totalChunks = chunk.totalChunks.toUShort(),
-                payload = chunk.payload,
-            )
-            s.launch { safeSend(recipient, encoded) }
-        }
-    }
+    // ── Shared transport ────────────────────────────────────────
 
-    /** Return a cached [ByteArrayKey] for [peerId], avoiding allocation on hot paths. */
     private fun cachedKey(peerId: ByteArray): ByteArrayKey {
         val hash = peerId.contentHashCode()
         return peerKeyCache.getOrPut(hash) { peerId.toKey() }
