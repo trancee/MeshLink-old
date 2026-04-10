@@ -47,21 +47,27 @@ class ScanDutyCycleControllerTest {
 
     @Test
     fun startSetsRunningFlag() = runTest {
-        val controller = ScanDutyCycleController()
         val transport = RecordingTransport()
+        val controller = ScanDutyCycleController(
+            startScan = { transport.startAdvertisingAndScanning() },
+            stopScan = { transport.stopAll() }
+        )
 
         assertFalse(controller.isRunning)
-        controller.start(this, transport)
+        controller.start(this)
         assertTrue(controller.isRunning)
         controller.stop()
     }
 
     @Test
     fun stopClearsRunningFlag() = runTest {
-        val controller = ScanDutyCycleController()
         val transport = RecordingTransport()
+        val controller = ScanDutyCycleController(
+            startScan = { transport.startAdvertisingAndScanning() },
+            stopScan = { transport.stopAll() }
+        )
 
-        controller.start(this, transport)
+        controller.start(this)
         controller.stop()
         assertFalse(controller.isRunning)
     }
@@ -71,9 +77,12 @@ class ScanDutyCycleControllerTest {
     @Test
     fun performanceCycleCallsStartThenStop() = runTest {
         val transport = RecordingTransport()
-        val controller = ScanDutyCycleController()
+        val controller = ScanDutyCycleController(
+            startScan = { transport.startAdvertisingAndScanning() },
+            stopScan = { transport.stopAll() }
+        )
 
-        controller.start(this, transport)
+        controller.start(this)
 
         // Scan-on phase: transport should be started immediately
         advanceTimeBy(100)
@@ -89,11 +98,14 @@ class ScanDutyCycleControllerTest {
     @Test
     fun multipleCyclesAlternateStartAndStop() = runTest {
         val transport = RecordingTransport()
-        val controller = ScanDutyCycleController()
+        val controller = ScanDutyCycleController(
+            startScan = { transport.startAdvertisingAndScanning() },
+            stopScan = { transport.stopAll() }
+        )
         val balanced = PowerProfile.BALANCED
         controller.onTimingChanged(balanced.scanOnMillis, balanced.scanOffMillis) // 3s on, 3s off
 
-        controller.start(this, transport)
+        controller.start(this)
 
         // First cycle: scan on
         advanceTimeBy(100)
@@ -130,9 +142,12 @@ class ScanDutyCycleControllerTest {
     @Test
     fun powerModeChangeAppliesOnNextCycle() = runTest {
         val transport = RecordingTransport()
-        val controller = ScanDutyCycleController()
+        val controller = ScanDutyCycleController(
+            startScan = { transport.startAdvertisingAndScanning() },
+            stopScan = { transport.stopAll() }
+        )
 
-        controller.start(this, transport)
+        controller.start(this)
         advanceTimeBy(100) // first start called
 
         // Switch to PowerSaver mid-cycle (1s on, 5s off)
@@ -169,14 +184,17 @@ class ScanDutyCycleControllerTest {
     @Test
     fun doubleStartStopsPreviousCycle() = runTest {
         val transport = RecordingTransport()
-        val controller = ScanDutyCycleController()
+        val controller = ScanDutyCycleController(
+            startScan = { transport.startAdvertisingAndScanning() },
+            stopScan = { transport.stopAll() }
+        )
 
-        controller.start(this, transport)
+        controller.start(this)
         advanceTimeBy(100)
         val firstStartCount = transport.startCount
 
         // Starting again should cancel the previous cycle
-        controller.start(this, transport)
+        controller.start(this)
         advanceTimeBy(100)
 
         // Should not have double-accumulated starts beyond what's expected
