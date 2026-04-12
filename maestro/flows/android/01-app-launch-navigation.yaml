@@ -7,11 +7,8 @@ tags:
 - launchApp
 
 # Chat tab is shown by default
-- assertVisible: "MeshLink Sample"
-- assertVisible: "Mesh Health"
-- assertVisible: "Start"
-- assertVisible: "Recipient"
-- assertVisible: "Event Log"
+- assertVisible: "MeshLink"
+- assertVisible: "Stopped"
 
 # Navigate to Mesh tab
 - tapOn:
@@ -33,10 +30,9 @@ tags:
 - waitForAnimationToEnd
 - assertVisible: "Mesh Status"
 - assertVisible: "Config Preset"
-- assertVisible: "MTU"
 
 # Navigate back to Chat
 - tapOn:
     text: "^Chat$"
 - waitForAnimationToEnd
-- assertVisible: "MeshLink Sample"
+- assertVisible: "MeshLink"

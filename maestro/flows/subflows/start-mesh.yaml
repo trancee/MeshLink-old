@@ -3,12 +3,15 @@ name: Start Mesh
 tags:
   - subflow
 ---
-- tapOn: "Start"
+# Start/Stop is now an icon button in the app bar.
+# Play icon = start, Stop icon = stop.
+- tapOn:
+    id: "Start"
 # If permissions are already granted (CI pre-grants via adb/simctl),
-# "Stop" appears immediately. If not (local dev first launch),
+# the status bar shows "Running" immediately. If not (local dev),
 # a permission dialog blocks — tap through it then verify.
 - runFlow:
     when:
-      notVisible: "Stop"
+      notVisible: "Running"
     file: grant-permissions.yaml
-- assertVisible: "Stop"
+- assertVisible: "Running"

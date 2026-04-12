@@ -4,20 +4,17 @@ tags:
   - lifecycle
 ---
 - launchApp
-
-# Start mesh
 - runFlow: ../subflows/start-mesh.yaml
 
-# Verify Pause button is visible
-- assertVisible: "Pause"
+# Status should show Running
+- assertVisible: "Running"
 
-# Pause the mesh
-- tapOn: "Pause"
-- assertVisible: "Resume"
+# Tap pause emoji in app bar
+- tapOn: "⏸️"
+- assertVisible: "Paused"
 
-# Resume the mesh
-- tapOn: "Resume"
-- assertVisible: "Pause"
+# Tap resume emoji
+- tapOn: "▶️"
+- assertVisible: "Running"
 
-# Stop mesh
 - runFlow: ../subflows/stop-mesh.yaml

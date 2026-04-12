@@ -7,16 +7,18 @@ import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,34 +30,38 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.BottomAppBar
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -67,13 +73,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 
 class MainActivity : ComponentActivity() {
 
@@ -159,7 +167,7 @@ fun MeshLinkApp(viewModel: MeshLinkViewModel = viewModel()) {
                     )
                 }
             }
-        }
+        },
     ) { innerPadding ->
         Box(modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding())) {
             when (Screen.entries[selectedTab]) {
@@ -177,7 +185,6 @@ fun MeshLinkApp(viewModel: MeshLinkViewModel = viewModel()) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(viewModel: MeshLinkViewModel) {
-    val keyboardController = LocalSoftwareKeyboardController.current
     val health by viewModel.health.collectAsStateWithLifecycle()
     val logs by viewModel.logs.collectAsStateWithLifecycle()
     val isRunning by viewModel.isRunning.collectAsStateWithLifecycle()
@@ -186,140 +193,120 @@ fun ChatScreen(viewModel: MeshLinkViewModel) {
     val transfers by viewModel.activeTransfers.collectAsStateWithLifecycle()
     val attachment by viewModel.pendingAttachment.collectAsStateWithLifecycle()
     val activity = androidx.compose.ui.platform.LocalContext.current as? MainActivity
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     var selectedPeerIndex by rememberSaveable { mutableIntStateOf(0) }
     var message by rememberSaveable { mutableStateOf("") }
-    var priorityIndex by rememberSaveable { mutableIntStateOf(1) } // 0=Low, 1=Normal, 2=High
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { viewModel.attachFile(it) }
     }
 
-    Scaffold(
-        topBar = { TopAppBar(title = { Text("MeshLink Sample") }) }
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            // ── Health status ──
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Text("Mesh Health", style = MaterialTheme.typography.titleMedium)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text("Peers: ${health.connectedPeers}/${health.reachablePeers}")
-                        Text("Mode: ${health.powerMode}")
-                        Text("Buffer: ${health.bufferUtilizationPercent}%")
-                    }
-                }
-            }
+    // Status bar color
+    val statusColor by animateColorAsState(
+        when {
+            !isRunning -> MaterialTheme.colorScheme.surfaceVariant
+            isPaused -> MaterialTheme.colorScheme.tertiaryContainer
+            else -> MaterialTheme.colorScheme.primaryContainer
+        },
+        label = "statusColor",
+    )
 
-            // ── Start / Stop / Pause / Resume ──
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Button(
-                    onClick = {
-                        if (isRunning) viewModel.stopMesh()
-                        else {
-                            activity?.ensurePermissions { if (it) viewModel.startMesh() }
-                                ?: viewModel.startMesh()
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                    colors = if (isRunning) {
-                        ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                    } else {
-                        ButtonDefaults.buttonColors()
-                    },
-                ) {
-                    Text(if (isRunning) "Stop" else "Start")
-                }
-                if (isRunning) {
-                    Button(
-                        onClick = { if (isPaused) viewModel.resumeMesh() else viewModel.pauseMesh() },
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isPaused) {
-                                MaterialTheme.colorScheme.tertiary
-                            } else {
-                                MaterialTheme.colorScheme.secondary
-                            },
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("MeshLink") },
+                actions = {
+                    // Compact status in the app bar
+                    Text(
+                        "${health.connectedPeers} peers · ${health.powerMode}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(end = 8.dp),
+                    )
+                    // Start/Stop toggle
+                    FilledIconButton(
+                        onClick = {
+                            if (isRunning) viewModel.stopMesh()
+                            else {
+                                activity?.ensurePermissions { if (it) viewModel.startMesh() }
+                                    ?: viewModel.startMesh()
+                            }
+                        },
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = if (isRunning) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.primary,
                         ),
                     ) {
-                        Text(if (isPaused) "Resume" else "Pause")
+                        Icon(
+                            if (isRunning) Icons.Default.Stop else Icons.Default.PlayArrow,
+                            contentDescription = if (isRunning) "Stop" else "Start",
+                        )
                     }
-                }
+                    // Pause/Resume (only when running)
+                    if (isRunning) {
+                        IconButton(
+                            onClick = { if (isPaused) viewModel.resumeMesh() else viewModel.pauseMesh() },
+                        ) {
+                            Text(
+                                if (isPaused) "▶️" else "⏸️",
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                        }
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier.fillMaxSize().padding(padding),
+        ) {
+            // ── Status bar ──
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(statusColor)
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    when {
+                        !isRunning -> "Stopped"
+                        isPaused -> "Paused"
+                        else -> "Running · ${health.connectedPeers}/${health.reachablePeers} peers"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                )
+                Text(
+                    "Buffer: ${health.bufferUtilizationPercent}%",
+                    style = MaterialTheme.typography.labelMedium,
+                )
             }
 
             // ── Transfer progress ──
             val activeOnly = transfers.filter { !it.isComplete && !it.isFailed }
-            AnimatedVisibility(visible = activeOnly.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    activeOnly.forEach { transfer ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                transfer.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.width(100.dp),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            LinearProgressIndicator(
-                                progress = { transfer.fraction },
-                                modifier = Modifier.weight(1f).padding(start = 8.dp),
-                            )
-                            Text(
-                                "${(transfer.fraction * 100).toInt()}%",
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(start = 8.dp),
-                            )
-                        }
-                    }
-                }
+            activeOnly.forEach { transfer ->
+                LinearProgressIndicator(
+                    progress = { transfer.fraction },
+                    modifier = Modifier.fillMaxWidth().height(3.dp),
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
             }
 
-            // ── Recipient selector ──
-            val peerOptions = listOf("📡 Broadcast") + peers.map { it.id.take(12) + "…" }
-            var dropdownExpanded by rememberSaveable { mutableStateOf(false) }
-            if (selectedPeerIndex >= peerOptions.size) selectedPeerIndex = 0
-
-            ExposedDropdownMenuBox(
-                expanded = dropdownExpanded,
-                onExpandedChange = { dropdownExpanded = it },
+            // ── Event log (main content) ──
+            val listState = rememberLazyListState()
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                state = listState,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                OutlinedTextField(
-                    value = peerOptions[selectedPeerIndex],
-                    onValueChange = {},
-                    readOnly = true,
-                    label = { Text("Recipient") },
-                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = dropdownExpanded) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
-                    singleLine = true,
-                )
-                ExposedDropdownMenu(
-                    expanded = dropdownExpanded,
-                    onDismissRequest = { dropdownExpanded = false },
-                ) {
-                    peerOptions.forEachIndexed { index, label ->
-                        DropdownMenuItem(
-                            text = { Text(label) },
-                            onClick = { selectedPeerIndex = index; dropdownExpanded = false },
-                        )
-                    }
+                items(logs, key = { it.hashCode() }) { entry ->
+                    LogEntry(entry)
                 }
+            }
+            LaunchedEffect(logs.size) {
+                if (logs.isNotEmpty()) listState.animateScrollToItem(logs.size - 1)
             }
 
             // ── Attachment chip ──
@@ -331,32 +318,75 @@ fun ChatScreen(viewModel: MeshLinkViewModel) {
                     trailingIcon = {
                         Icon(Icons.Default.Clear, contentDescription = "Remove", modifier = Modifier.size(16.dp))
                     },
+                    modifier = Modifier.padding(horizontal = 12.dp),
                 )
             }
 
-            // ── Message input + attach + priority + send ──
+            HorizontalDivider()
+
+            // ── Compose bar (WhatsApp-style) ──
+            val peerOptions = listOf("📡 Broadcast") + peers.map { it.id.take(8) + "…" }
+            var dropdownExpanded by rememberSaveable { mutableStateOf(false) }
+            if (selectedPeerIndex >= peerOptions.size) selectedPeerIndex = 0
+
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                // Attach
                 IconButton(
                     onClick = { filePicker.launch(arrayOf("*/*")) },
                     enabled = isRunning,
+                    modifier = Modifier.size(40.dp),
                 ) {
-                    Icon(Icons.Default.AttachFile, contentDescription = "Attach file")
+                    Icon(Icons.Default.AttachFile, contentDescription = "Attach", modifier = Modifier.size(20.dp))
                 }
+
+                // Recipient chip (compact)
+                ExposedDropdownMenuBox(
+                    expanded = dropdownExpanded,
+                    onExpandedChange = { dropdownExpanded = it },
+                    modifier = Modifier.width(100.dp),
+                ) {
+                    OutlinedTextField(
+                        value = peerOptions[selectedPeerIndex],
+                        onValueChange = {},
+                        readOnly = true,
+                        singleLine = true,
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = dropdownExpanded) },
+                        modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
+                    )
+                    ExposedDropdownMenu(
+                        expanded = dropdownExpanded,
+                        onDismissRequest = { dropdownExpanded = false },
+                    ) {
+                        peerOptions.forEachIndexed { index, label ->
+                            DropdownMenuItem(
+                                text = { Text(label, style = MaterialTheme.typography.bodySmall) },
+                                onClick = { selectedPeerIndex = index; dropdownExpanded = false },
+                            )
+                        }
+                    }
+                }
+
+                // Message input
                 OutlinedTextField(
                     value = message,
                     onValueChange = { message = it },
-                    label = { Text("Message") },
+                    placeholder = { Text("Message", style = MaterialTheme.typography.bodySmall) },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium,
                 )
-                Button(
+
+                // Send button (always icon)
+                FloatingActionButton(
                     onClick = {
                         keyboardController?.hide()
-                        val priority = (priorityIndex - 1).toByte() // -1, 0, 1
+                        val priority: Byte = 0
                         if (attachment != null) {
                             if (selectedPeerIndex == 0) viewModel.broadcastFile(priority)
                             else viewModel.sendFile(peers[selectedPeerIndex - 1].id, priority)
@@ -366,59 +396,50 @@ fun ChatScreen(viewModel: MeshLinkViewModel) {
                         }
                         message = ""
                     },
-                    enabled = isRunning && (message.isNotBlank() || attachment != null),
+                    modifier = Modifier.size(48.dp),
+                    containerColor = MaterialTheme.colorScheme.primary,
                 ) {
-                    Text(
-                        when {
-                            attachment != null && selectedPeerIndex == 0 -> "📡"
-                            attachment != null -> "📎"
-                            selectedPeerIndex == 0 -> "📡"
-                            else -> "Send"
-                        }
+                    Icon(
+                        Icons.AutoMirrored.Filled.Send,
+                        contentDescription = "Send",
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }
-
-            // ── Priority selector ──
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                listOf("Low", "Normal", "High").forEachIndexed { index, label ->
-                    SegmentedButton(
-                        selected = priorityIndex == index,
-                        onClick = { priorityIndex = index },
-                        shape = SegmentedButtonDefaults.itemShape(index, 3),
-                    ) {
-                        Text(label, style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-            }
-
-            HorizontalDivider()
-
-            // ── Event log ──
-            Text("Event Log", style = MaterialTheme.typography.titleMedium)
-
-            if (logs.isNotEmpty()) {
-                Text(
-                    text = logs.last(),
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-
-            val listState = rememberLazyListState()
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                state = listState,
-            ) {
-                items(logs) { entry ->
-                    Text(entry, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 1.dp))
-                }
-            }
-            LaunchedEffect(logs.size) {
-                if (logs.isNotEmpty()) listState.scrollToItem(logs.size - 1)
-            }
         }
     }
+}
+
+// ── Log entry with visual distinction ──
+
+@Composable
+private fun LogEntry(entry: String) {
+    val (color, fontWeight) = when {
+        entry.startsWith("📨") || entry.startsWith("📎 File from") ->
+            MaterialTheme.colorScheme.primary to androidx.compose.ui.text.font.FontWeight.Medium
+        entry.startsWith("📤") || entry.startsWith("📡") ->
+            MaterialTheme.colorScheme.onSurface to androidx.compose.ui.text.font.FontWeight.Normal
+        entry.startsWith("✅") ->
+            MaterialTheme.colorScheme.tertiary to androidx.compose.ui.text.font.FontWeight.Medium
+        entry.startsWith("❌") || entry.startsWith("💥") ->
+            MaterialTheme.colorScheme.error to androidx.compose.ui.text.font.FontWeight.Medium
+        entry.startsWith("⚠️") ->
+            MaterialTheme.colorScheme.onSurfaceVariant to androidx.compose.ui.text.font.FontWeight.Normal
+        entry.startsWith("🟢") || entry.startsWith("🔴") || entry.startsWith("⏸️") || entry.startsWith("▶️") ->
+            MaterialTheme.colorScheme.secondary to androidx.compose.ui.text.font.FontWeight.SemiBold
+        else ->
+            MaterialTheme.colorScheme.onSurfaceVariant to androidx.compose.ui.text.font.FontWeight.Normal
+    }
+
+    Text(
+        text = entry,
+        style = MaterialTheme.typography.bodySmall.copy(
+            fontFamily = FontFamily.Default,
+            fontWeight = fontWeight,
+            color = color,
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 1.dp),
+    )
 }

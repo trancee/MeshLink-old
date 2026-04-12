@@ -5,8 +5,6 @@ tags:
   - messaging
 ---
 - launchApp
-
-# Start mesh first
 - runFlow: ../subflows/start-mesh.yaml
 
 # Default recipient is Broadcast
@@ -18,18 +16,14 @@ tags:
 - inputText: "Hello mesh network!"
 - hideKeyboard
 
-# Tap the send button (shows 📡 emoji for broadcast mode)
+# Tap the FAB send button
 - tapOn:
-    text: "^📡$"
+    id: "Send"
 
-# Verify broadcast appears in event log
-- swipe:
-    direction: UP
-    duration: 500
+# Verify broadcast appears in log
 - extendedWaitUntil:
     visible:
       text: ".*Hello mesh network.*"
     timeout: 10000
 
-# Stop mesh
 - runFlow: ../subflows/stop-mesh.yaml

@@ -6,11 +6,16 @@ tags:
 ---
 - launchApp
 
-# Verify health card is visible on Chat screen with compact layout
-- assertVisible: "Mesh Health"
+# Status bar shows "Stopped" by default
+- assertVisible: "Stopped"
+
+# Start mesh to see running status
+- runFlow: ../subflows/start-mesh.yaml
+
+# Status bar shows peer count and buffer
 - assertVisible:
-    text: "Peers:.*"
+    text: "Running.*peers"
 - assertVisible:
-    text: "Mode:.*"
-- assertVisible:
-    text: "Buffer:.*"
+    text: "Buffer:.*%"
+
+- runFlow: ../subflows/stop-mesh.yaml

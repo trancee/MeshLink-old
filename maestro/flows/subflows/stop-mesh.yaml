@@ -3,5 +3,6 @@ name: Stop Mesh
 tags:
   - subflow
 ---
-- tapOn: "Stop"
-- assertVisible: "Start"
+- tapOn:
+    id: "Stop"
+- assertVisible: "Stopped"
