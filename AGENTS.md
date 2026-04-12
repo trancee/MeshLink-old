@@ -87,9 +87,9 @@ open meshlink/build/reports/tests/jvmTest/index.html
 
 ### Test Structure
 
-90+ test files across 20+ packages in `meshlink/src/commonTest/`: crypto,
+100+ test files across 20+ packages in `meshlink/src/commonTest/`: crypto,
 transport, transfer, util, power, wire, model, routing, dispatch,
-diagnostics, send, config, delivery, route, peer, protocol, storage,
+diagnostics, send, config, delivery, peer, protocol, storage,
 plus integration and stress suites.
 
 #### Integration Test Suite (`MeshIntegrationTest.kt`)
@@ -185,7 +185,7 @@ layout. Key points for agents:
 | `TlvCodec.kt` | TLV extension area encoder/decoder for wire message extensibility |
 | `SecurityEngine.kt` | Noise K (E2E) + Noise XX (hop-by-hop) encryption |
 | `RoutingEngine.kt` | Babel routing: Hello/Update propagation, feasibility condition, route cache |
-| `PowerCoordinator.kt` | Battery-adaptive power modes with hysteresis |
+| `PowerManager.kt` | Battery-adaptive power modes with hysteresis |
 | `Compressor.kt` | Payload compression expect/actual (raw DEFLATE RFC 1951) |
 | `IosBleTransport.kt` | iOS BLE transport — CoreBluetooth central + peripheral |
 | `BleTransport.kt` | Android BLE transport — GATT client/server + scanner/advertiser |
@@ -258,7 +258,7 @@ Key features:
 
 - Public API returns `Result<T>` — never throw for expected failures
 - Internal engines use sealed result types (e.g. `SendDecision`, `UnsealResult`,
-  `RouteRequestResult`, `RouteReplyResult`)
+  `NextHopResult`, `ChunkAcceptResult`)
 - `IllegalStateException` for API misuse only (e.g. calling `send()` before
   `start()`)
 - `catch (_: Exception)` in crypto code is intentional — platform crypto throws

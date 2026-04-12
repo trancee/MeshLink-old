@@ -169,7 +169,7 @@ flowchart TB
         end
 
         subgraph Coordinators["Orchestrators"]
-            PC["PowerCoordinator<br/>Mode transitions, Hysteresis"]
+            PC["PowerManager<br/>Mode transitions, Hysteresis"]
             GC["RouteCoordinator<br/>Keepalive"]
             PCC["PeerConnectionCoordinator<br/>Discovery, Handshake init"]
         end
@@ -394,7 +394,7 @@ flowchart TD
     end
 
     subgraph Orchestrators["Coordinators"]
-        PC["PowerCoordinator<br/>⚡ Mode transitions"]
+        PC["PowerManager<br/>⚡ Mode transitions"]
         GC["RouteCoordinator<br/>📡 Keepalive"]
         PCC["PeerConnectionCoordinator<br/>🤝 Discovery, Handshake"]
     end
@@ -402,7 +402,7 @@ flowchart TD
     subgraph Chains["Policy Chains (pure functions)"]
         SPC["SendPolicyChain<br/>→ SendDecision"]
         BPC["BroadcastPolicyChain<br/>→ BroadcastDecision"]
-        MD["MessageDispatcher<br/>→ DispatchSink effects"]
+        MD["MessageDispatcher<br/>→ InboundValidator + dispatch"]
     end
 
     BLE["BLE Transport"]

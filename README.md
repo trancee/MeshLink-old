@@ -98,7 +98,7 @@ MeshLink/
 │       ├── linuxMain/           # Linux-specific (POSIX time, battery stub)
 │       ├── androidMain/         # Android BLE, storage, services
 │       ├── jvmMain/             # JVM crypto provider
-│       └── commonTest/          # 1,210+ tests
+│       └── commonTest/          # 1,240+ tests
 ├── meshlink-sample/
 │   ├── android/                 # Jetpack Compose reference app
 │   ├── ios/                     # SwiftUI reference app
@@ -129,7 +129,7 @@ MeshLink/
 # Run all JVM tests
 ./gradlew :meshlink:jvmTest
 
-# Run integration tests only (41 end-to-end scenarios)
+# Run integration tests only (50+ end-to-end scenarios)
 ./gradlew :meshlink:jvmTest --tests "io.meshlink.MeshIntegrationTest" --parallel
 
 # Compile Android AAR

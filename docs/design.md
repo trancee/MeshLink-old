@@ -29,7 +29,7 @@ KMP abstracts shared protocol logic (~85% of codebase); platform-specific BLE tr
 
 **KMP/Native FFI boundary:** Platform BLE layers (CoreBluetooth delegates, Android BluetoothGattCallback) communicate with the shared Kotlin code via **function-type dependency injection** through the `BleTransport` interface. Platform implementations post lightweight value-type events (e.g., `BleEvent.PeerDiscovered`, `BleEvent.GattWriteComplete`) through the `BleTransport` abstraction - the only FFI surface. No retain cycles, no cross-FFI exception propagation, no lifecycle coupling.
 
-**Module instantiation:** The `MeshLink` orchestrator creates all modules via **constructor injection**: engines (SecurityEngine, RoutingEngine, TransferEngine, DeliveryPipeline), coordinators (PowerCoordinator, RouteCoordinator, PeerConnectionCoordinator), and policy chains (SendPolicyChain, BroadcastPolicyChain, MessageDispatcher). Each module receives its dependencies as constructor parameters. No DI frameworks - the wiring is explicit code. `BleTransport` is a constructor parameter: production passes `AndroidBleTransport` / `IosBleTransport`, tests pass `VirtualMeshTransport`.
+**Module instantiation:** The `MeshLink` orchestrator creates all modules via **constructor injection**: engines (SecurityEngine, RoutingEngine, TransferEngine, DeliveryPipeline), coordinators (PowerManager, RouteCoordinator, PeerLifecycleManager), and policy chains (SendPolicyChain, BroadcastPolicyChain, MessageDispatcher). Each module receives its dependencies as constructor parameters. No DI frameworks - the wiring is explicit code. `BleTransport` is a constructor parameter: production passes `AndroidBleTransport` / `IosBleTransport`, tests pass `VirtualMeshTransport`.
 
 **Architecture:**
 
@@ -110,8 +110,8 @@ flowchart TD
 
 The core is organized into **stateful engines** (SecurityEngine, RoutingEngine,
 TransferEngine, DeliveryPipeline) that own domain state and return sealed
-result types, **coordinators** (PowerCoordinator, RouteCoordinator,
-PeerConnectionCoordinator) that orchestrate multi-step workflows, and
+result types, **coordinators** (PowerManager, RouteCoordinator,
+PeerLifecycleManager) that orchestrate multi-step workflows, and
 **policy chains** (SendPolicyChain, BroadcastPolicyChain, MessageDispatcher)
 that apply rules and produce decisions. `MeshLink.kt` is the sole wiring
 layer - no module sends messages directly to another. See the source tree
@@ -1663,7 +1663,7 @@ for the module interaction diagram.
 | Category | Modules | Role |
 |----------|---------|------|
 | **Engines** | SecurityEngine, RoutingEngine, TransferEngine, DeliveryPipeline | Own domain state, return sealed result types |
-| **Coordinators** | PowerCoordinator, RouteCoordinator, PeerConnectionCoordinator | Orchestrate multi-step workflows |
+| **Coordinators** | PowerManager, RouteCoordinator, PeerLifecycleManager | Orchestrate multi-step workflows |
 | **Policy Chains** | SendPolicyChain, BroadcastPolicyChain, MessageDispatcher | Apply rules, produce decisions |
 
 All mutable state is confined to a single coroutine scope per engine -
@@ -1676,7 +1676,7 @@ operations can be offloaded via the `cryptoDispatcher` constructor parameter.
 
 | Layer | Tool | Tests | Description |
 |-------|------|-------|-------------|
-| Unit + Protocol | `VirtualMeshTransport` | ~1,100+ | Protocol correctness: chunking, encryption, routing, dedup, wire format golden vectors, fuzz tests |
+| Unit + Protocol | `VirtualMeshTransport` | ~1,240+ | Protocol correctness: chunking, encryption, routing, dedup, wire format golden vectors, fuzz tests |
 | Integration | `VirtualMeshTransport` + `TestCoroutineScheduler` | ~50+ | End-to-end flows: discovery → handshake → messaging → delivery confirmation → stop |
 | Conformance | Golden vector tests | ~40+ | Byte-exact wire format verification for all 12 message types |
 

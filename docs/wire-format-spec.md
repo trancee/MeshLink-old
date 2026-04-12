@@ -111,8 +111,8 @@ All framed messages begin with a 1-byte type code at offset 0.
 | `0x00` | Handshake | `TYPE_HANDSHAKE` | Variable (min 2) | Noise XX handshake step. |
 | `0x01` | Keepalive | `TYPE_KEEPALIVE` | 12+ | Link liveness probe. Has [TLV extensions](#tlv-extension-area). |
 | `0x02` | Rotation Announcement | `TYPE_ROTATION` | 201 | Key rotation broadcast. |
-| `0x03` | Hello | `TYPE_HELLO` / `TYPE_ROUTE_REQUEST` | 15 | Babel Hello. Periodic neighbor liveness announcement with sender peer ID and sequence number. |
-| `0x04` | Update | `TYPE_UPDATE` / `TYPE_ROUTE_REPLY` | 49 | Babel Update. Route propagation with destination, metric, sequence number, and public key. |
+| `0x03` | Hello | `TYPE_HELLO` | 15 | Babel Hello. Periodic neighbor liveness announcement with sender peer ID and sequence number. |
+| `0x04` | Update | `TYPE_UPDATE` | 49 | Babel Update. Route propagation with destination, metric, sequence number, and public key. |
 | `0x05` | Chunk | `TYPE_CHUNK` | Variable (min 19) | Fragment of a chunked transfer. First chunk (seq=0) has 21-byte header; subsequent chunks have 19-byte header. |
 | `0x06` | Chunk ACK | `TYPE_CHUNK_ACK` | 27+ | Selective acknowledgment of chunks. Has [TLV extensions](#tlv-extension-area). |
 | `0x07` | NACK | `TYPE_NACK` | 20+ | Negative acknowledgment with reason code. Has [TLV extensions](#tlv-extension-area). |
