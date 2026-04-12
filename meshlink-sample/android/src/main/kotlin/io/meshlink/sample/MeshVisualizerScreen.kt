@@ -72,6 +72,7 @@ fun MeshVisualizerScreen(viewModel: MeshLinkViewModel) {
     val peers by viewModel.discoveredPeers.collectAsState()
     val health by viewModel.health.collectAsState()
     val selectedPeerId by viewModel.selectedPeerId.collectAsState()
+    val keyChanges by viewModel.keyChangeEvents.collectAsState()
     val textMeasurer = rememberTextMeasurer()
 
     // Peer positions are computed during draw; cache them for hit testing.
@@ -104,14 +105,40 @@ fun MeshVisualizerScreen(viewModel: MeshLinkViewModel) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                AssistChip(
-                    onClick = {},
-                    label = { Text("Peers: ${health.connectedPeers}") }
-                )
-                AssistChip(
-                    onClick = {},
-                    label = { Text("Mode: ${health.powerMode.name}") }
-                )
+                AssistChip(onClick = {}, label = { Text("Peers: ${health.connectedPeers}") })
+                AssistChip(onClick = {}, label = { Text("Mode: ${health.powerMode.name}") })
+            }
+
+            // ── Identity card ──
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text("Identity", style = MaterialTheme.typography.titleSmall)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        "Peer ID: ${viewModel.localPeerId.take(16)}…",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    viewModel.localPublicKey?.let { key ->
+                        Text(
+                            "Public Key: ${key.take(16)}…",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { viewModel.rotateIdentity() }) {
+                            Text("🔑 Rotate Identity")
+                        }
+                        if (keyChanges.isNotEmpty()) {
+                            Text(
+                                "${keyChanges.size} key change(s)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.align(Alignment.CenterVertically),
+                            )
+                        }
+                    }
+                }
             }
 
             // ── Canvas graph ──
@@ -175,7 +202,9 @@ fun MeshVisualizerScreen(viewModel: MeshLinkViewModel) {
                     PeerDetailCard(
                         peer = peer,
                         detail = viewModel.peerDetail(peer.id),
+                        safetyNumber = viewModel.peerFingerprint(peer.id),
                         onDismiss = { viewModel.selectPeer(null) },
+                        onRepinKey = { viewModel.repinKey(peer.id) },
                     )
                 }
             }
@@ -203,7 +232,9 @@ fun MeshVisualizerScreen(viewModel: MeshLinkViewModel) {
 private fun PeerDetailCard(
     peer: PeerInfo,
     detail: io.meshlink.model.PeerDetail?,
+    safetyNumber: String?,
     onDismiss: () -> Unit,
+    onRepinKey: () -> Unit,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -285,10 +316,26 @@ private fun PeerDetailCard(
                 // Key
                 val keyHex = detail.publicKeyHex
                 if (keyHex != null) {
-                    DetailRow(
-                        "Public key",
-                        keyHex.take(16).uppercase() + "…"
+                    DetailRow("Public key", keyHex.take(16).uppercase() + "…")
+                }
+
+                // Safety number
+                if (safetyNumber != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    HorizontalDivider()
+                    Spacer(modifier = Modifier.height(8.dp))
+                    DetailRow("🔐 Safety Number", safetyNumber)
+                    Text(
+                        "Verify this number matches the other device",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.5f),
                     )
+                }
+
+                // Re-pin action
+                Spacer(modifier = Modifier.height(8.dp))
+                TextButton(onClick = onRepinKey) {
+                    Text("📌 Re-pin Key")
                 }
             }
         }

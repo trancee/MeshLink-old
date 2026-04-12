@@ -10,8 +10,10 @@ import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,32 +23,40 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,8 +66,11 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -73,9 +86,7 @@ class MainActivity : ComponentActivity() {
                 Manifest.permission.ACCESS_FINE_LOCATION,
             )
         } else {
-            arrayOf(
-                Manifest.permission.ACCESS_FINE_LOCATION,
-            )
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
         }
 
     private var onPermissionResult: ((Boolean) -> Unit)? = null
@@ -85,72 +96,45 @@ class MainActivity : ComponentActivity() {
     ) { grants ->
         val allGranted = grants.values.all { it }
         if (!allGranted) {
-            val denied = grants.filter { !it.value }.keys.map { it.substringAfterLast('.') }
-            Log.w("MeshLink.BLE", "⚠️ Permissions denied: $denied")
             Toast.makeText(this, "Bluetooth & Location permissions required", Toast.LENGTH_LONG).show()
         }
-        if (allGranted) {
-            // Permissions OK — now check Location Services
-            checkLocationServicesAndProceed()
-        } else {
+        if (allGranted) checkLocationServicesAndProceed()
+        else {
             onPermissionResult?.invoke(false)
             onPermissionResult = null
         }
     }
 
-    /** Request BLE + Location permissions, check Location Services, then invoke [onResult]. */
     fun ensurePermissions(onResult: (granted: Boolean) -> Unit) {
         onPermissionResult = onResult
-
-        // Log current permission status
-        val statuses = requiredPermissions.associate { perm ->
-            perm.substringAfterLast('.') to
-                (ContextCompat.checkSelfPermission(this, perm) == PackageManager.PERMISSION_GRANTED)
-        }
-        Log.d("MeshLink.BLE", "Permission check: $statuses")
-
         val missing = requiredPermissions.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
-        if (missing.isEmpty()) {
-            Log.d("MeshLink.BLE", "✅ All permissions granted")
-            checkLocationServicesAndProceed()
-        } else {
-            Log.d("MeshLink.BLE", "Requesting permissions: ${missing.map { it.substringAfterLast('.') }}")
-            permissionLauncher.launch(missing.toTypedArray())
-        }
+        if (missing.isEmpty()) checkLocationServicesAndProceed()
+        else permissionLauncher.launch(missing.toTypedArray())
     }
 
     private fun checkLocationServicesAndProceed() {
-        val locationManager = getSystemService(LOCATION_SERVICE) as LocationManager
-        val gpsOn = locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)
-        val networkOn = locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
-
-        if (!gpsOn && !networkOn) {
-            Log.w("MeshLink.BLE", "⚠️ Location Services are OFF — BLE scanning requires them")
-            Toast.makeText(this, "Please enable Location Services for BLE scanning", Toast.LENGTH_LONG).show()
+        val lm = getSystemService(LOCATION_SERVICE) as LocationManager
+        if (!lm.isProviderEnabled(LocationManager.GPS_PROVIDER) &&
+            !lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        ) {
+            Toast.makeText(this, "Enable Location Services for BLE scanning", Toast.LENGTH_LONG).show()
             startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-            // Don't call onResult yet — user needs to enable location and tap Start again
             onPermissionResult?.invoke(false)
-            onPermissionResult = null
         } else {
-            Log.d("MeshLink.BLE", "✅ Location Services ON (gps=$gpsOn, network=$networkOn)")
             onPermissionResult?.invoke(true)
-            onPermissionResult = null
         }
+        onPermissionResult = null
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent {
-            MaterialTheme {
-                MeshLinkApp()
-            }
-        }
+        setContent { MaterialTheme { MeshLinkApp() } }
     }
 }
 
-// ── Navigation tabs ──
+// ── Navigation ──
 
 private enum class Screen(val label: String, val icon: ImageVector) {
     Chat("Chat", Icons.Default.Email),
@@ -159,10 +143,6 @@ private enum class Screen(val label: String, val icon: ImageVector) {
     Settings("Settings", Icons.Default.Settings),
 }
 
-/**
- * Root composable with a bottom navigation bar switching between
- * Chat, Mesh Visualizer, and Settings screens.
- */
 @Composable
 fun MeshLinkApp(viewModel: MeshLinkViewModel = viewModel()) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
@@ -175,16 +155,13 @@ fun MeshLinkApp(viewModel: MeshLinkViewModel = viewModel()) {
                         selected = selectedTab == index,
                         onClick = { selectedTab = index },
                         icon = { Icon(screen.icon, contentDescription = screen.label) },
-                        label = { Text(screen.label) }
+                        label = { Text(screen.label) },
                     )
                 }
             }
         }
     ) { innerPadding ->
-        // Apply bottom-bar insets so sub-screen content doesn't hide behind the nav bar.
-        Box(
-            modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding())
-        ) {
+        Box(modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding())) {
             when (Screen.entries[selectedTab]) {
                 Screen.Chat -> ChatScreen(viewModel)
                 Screen.Mesh -> MeshVisualizerScreen(viewModel)
@@ -195,7 +172,7 @@ fun MeshLinkApp(viewModel: MeshLinkViewModel = viewModel()) {
     }
 }
 
-// ── Chat screen (original content) ──
+// ── Chat Screen ──
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -204,11 +181,19 @@ fun ChatScreen(viewModel: MeshLinkViewModel) {
     val health by viewModel.health.collectAsState()
     val logs by viewModel.logs.collectAsState()
     val isRunning by viewModel.isRunning.collectAsState()
+    val isPaused by viewModel.isPaused.collectAsState()
     val peers by viewModel.discoveredPeers.collectAsState()
+    val transfers by viewModel.activeTransfers.collectAsState()
+    val attachment by viewModel.pendingAttachment.collectAsState()
     val activity = androidx.compose.ui.platform.LocalContext.current as? MainActivity
 
     var selectedPeerIndex by rememberSaveable { mutableIntStateOf(0) }
     var message by rememberSaveable { mutableStateOf("") }
+    var priorityIndex by rememberSaveable { mutableIntStateOf(1) } // 0=Low, 1=Normal, 2=High
+
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { viewModel.attachFile(it) }
+    }
 
     Scaffold(
         topBar = { TopAppBar(title = { Text("MeshLink Sample") }) }
@@ -218,46 +203,95 @@ fun ChatScreen(viewModel: MeshLinkViewModel) {
                 .fillMaxSize()
                 .padding(padding)
                 .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             // ── Health status ──
             Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(modifier = Modifier.padding(12.dp)) {
                     Text("Mesh Health", style = MaterialTheme.typography.titleMedium)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text("Connected peers: ${health.connectedPeers}")
-                    Text("Reachable peers: ${health.reachablePeers}")
-                    Text("Power mode: ${health.powerMode}")
-                    Text("Buffer usage: ${health.bufferUtilizationPercent}%")
-                    Text("Active transfers: ${health.activeTransfers}")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("Peers: ${health.connectedPeers}/${health.reachablePeers}")
+                        Text("Mode: ${health.powerMode}")
+                        Text("Buffer: ${health.bufferUtilizationPercent}%")
+                    }
                 }
             }
 
-            // ── Start / Stop toggle ──
-            Button(
-                onClick = {
-                    if (isRunning) {
-                        viewModel.stopMesh()
-                    } else {
-                        activity?.ensurePermissions { granted ->
-                            if (granted) viewModel.startMesh()
-                        } ?: viewModel.startMesh()
-                    }
-                },
+            // ── Start / Stop / Pause / Resume ──
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                colors = if (isRunning) {
-                    ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                } else {
-                    ButtonDefaults.buttonColors()
-                }
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(if (isRunning) "Stop Mesh" else "Start Mesh")
+                Button(
+                    onClick = {
+                        if (isRunning) viewModel.stopMesh()
+                        else {
+                            activity?.ensurePermissions { if (it) viewModel.startMesh() }
+                                ?: viewModel.startMesh()
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                    colors = if (isRunning) {
+                        ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                    } else {
+                        ButtonDefaults.buttonColors()
+                    },
+                ) {
+                    Text(if (isRunning) "Stop" else "Start")
+                }
+                if (isRunning) {
+                    Button(
+                        onClick = { if (isPaused) viewModel.resumeMesh() else viewModel.pauseMesh() },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isPaused) {
+                                MaterialTheme.colorScheme.tertiary
+                            } else {
+                                MaterialTheme.colorScheme.secondary
+                            },
+                        ),
+                    ) {
+                        Text(if (isPaused) "Resume" else "Pause")
+                    }
+                }
+            }
+
+            // ── Transfer progress ──
+            val activeOnly = transfers.filter { !it.isComplete && !it.isFailed }
+            AnimatedVisibility(visible = activeOnly.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    activeOnly.forEach { transfer ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                transfer.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.width(100.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            LinearProgressIndicator(
+                                progress = { transfer.fraction },
+                                modifier = Modifier.weight(1f).padding(start = 8.dp),
+                            )
+                            Text(
+                                "${(transfer.fraction * 100).toInt()}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(start = 8.dp),
+                            )
+                        }
+                    }
+                }
             }
 
             // ── Recipient selector ──
             val peerOptions = listOf("📡 Broadcast") + peers.map { it.id.take(12) + "…" }
             var dropdownExpanded by rememberSaveable { mutableStateOf(false) }
-            // Reset selection if peers list changed and index is out of bounds
             if (selectedPeerIndex >= peerOptions.size) selectedPeerIndex = 0
 
             ExposedDropdownMenuBox(
@@ -270,7 +304,9 @@ fun ChatScreen(viewModel: MeshLinkViewModel) {
                     readOnly = true,
                     label = { Text("Recipient") },
                     trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = dropdownExpanded) },
-                    modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
                     singleLine = true,
                 )
                 ExposedDropdownMenu(
@@ -280,38 +316,79 @@ fun ChatScreen(viewModel: MeshLinkViewModel) {
                     peerOptions.forEachIndexed { index, label ->
                         DropdownMenuItem(
                             text = { Text(label) },
-                            onClick = {
-                                selectedPeerIndex = index
-                                dropdownExpanded = false
-                            },
+                            onClick = { selectedPeerIndex = index; dropdownExpanded = false },
                         )
                     }
                 }
             }
+
+            // ── Attachment chip ──
+            AnimatedVisibility(visible = attachment != null) {
+                val (name, bytes) = attachment ?: Pair("", ByteArray(0))
+                AssistChip(
+                    onClick = { viewModel.clearAttachment() },
+                    label = { Text("📎 $name (${formatBytes(bytes.size)})") },
+                    trailingIcon = {
+                        Icon(Icons.Default.Clear, contentDescription = "Remove", modifier = Modifier.size(16.dp))
+                    },
+                )
+            }
+
+            // ── Message input + attach + priority + send ──
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
+                IconButton(
+                    onClick = { filePicker.launch(arrayOf("*/*")) },
+                    enabled = isRunning,
+                ) {
+                    Icon(Icons.Default.AttachFile, contentDescription = "Attach file")
+                }
                 OutlinedTextField(
                     value = message,
                     onValueChange = { message = it },
                     label = { Text("Message") },
                     modifier = Modifier.weight(1f),
-                    singleLine = true
+                    singleLine = true,
                 )
                 Button(
                     onClick = {
                         keyboardController?.hide()
-                        if (selectedPeerIndex == 0) {
-                            viewModel.broadcastMessage(message)
+                        val priority = (priorityIndex - 1).toByte() // -1, 0, 1
+                        if (attachment != null) {
+                            if (selectedPeerIndex == 0) viewModel.broadcastFile(priority)
+                            else viewModel.sendFile(peers[selectedPeerIndex - 1].id, priority)
                         } else {
-                            viewModel.sendMessage(peers[selectedPeerIndex - 1].id, message)
+                            if (selectedPeerIndex == 0) viewModel.broadcastMessage(message, priority)
+                            else viewModel.sendMessage(peers[selectedPeerIndex - 1].id, message, priority)
                         }
                         message = ""
                     },
-                    enabled = isRunning && message.isNotBlank()
+                    enabled = isRunning && (message.isNotBlank() || attachment != null),
                 ) {
-                    Text(if (selectedPeerIndex == 0) "Broadcast" else "Send")
+                    Text(
+                        when {
+                            attachment != null && selectedPeerIndex == 0 -> "📡"
+                            attachment != null -> "📎"
+                            selectedPeerIndex == 0 -> "📡"
+                            else -> "Send"
+                        }
+                    )
+                }
+            }
+
+            // ── Priority selector ──
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                listOf("Low", "Normal", "High").forEachIndexed { index, label ->
+                    SegmentedButton(
+                        selected = priorityIndex == index,
+                        onClick = { priorityIndex = index },
+                        shape = SegmentedButtonDefaults.itemShape(index, 3),
+                    ) {
+                        Text(label, style = MaterialTheme.typography.labelSmall)
+                    }
                 }
             }
 
@@ -320,41 +397,27 @@ fun ChatScreen(viewModel: MeshLinkViewModel) {
             // ── Event log ──
             Text("Event Log", style = MaterialTheme.typography.titleMedium)
 
-            // Latest log entry — always visible for UI test assertions.
-            // LazyColumn only composes visible items, so Maestro may not
-            // find text that hasn't been scrolled into the viewport yet.
             if (logs.isNotEmpty()) {
                 Text(
                     text = logs.last(),
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 2.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
 
             val listState = rememberLazyListState()
             LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                state = listState
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                state = listState,
             ) {
                 items(logs) { entry ->
-                    Text(
-                        text = entry,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(vertical = 2.dp)
-                    )
+                    Text(entry, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 1.dp))
                 }
             }
-
             LaunchedEffect(logs.size) {
-                if (logs.isNotEmpty()) {
-                    listState.scrollToItem(logs.size - 1)
-                }
+                if (logs.isNotEmpty()) listState.scrollToItem(logs.size - 1)
             }
         }
     }

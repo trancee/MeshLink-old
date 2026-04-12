@@ -19,24 +19,31 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import io.meshlink.power.PowerMode
 import kotlin.math.roundToInt
 
-/**
- * Settings screen — displays current MeshLink configuration and allows
- * changing config presets and MTU.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(viewModel: MeshLinkViewModel) {
@@ -55,7 +62,7 @@ fun SettingsScreen(viewModel: MeshLinkViewModel) {
                 .padding(padding)
                 .padding(horizontal = 16.dp)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // ── Mesh Status ──
             Card(modifier = Modifier.fillMaxWidth()) {
@@ -65,19 +72,20 @@ fun SettingsScreen(viewModel: MeshLinkViewModel) {
                     StatusRow("Status", if (isRunning) "Running" else "Stopped")
                     StatusRow("Connected Peers", "${health.connectedPeers}")
                     StatusRow("Uptime", formatUptime(startTime))
+                    StatusRow("Local Peer ID", viewModel.localPeerId.take(16) + "…")
+                    viewModel.localPublicKey?.let {
+                        StatusRow("Public Key", it.take(16) + "…")
+                    }
                 }
             }
 
-            // ── Config Preset Picker ──
+            // ── Config Preset ──
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(
-                    modifier = Modifier
-                        .padding(16.dp)
-                        .selectableGroup()
+                    modifier = Modifier.padding(16.dp).selectableGroup()
                 ) {
                     Text("Config Preset", style = MaterialTheme.typography.titleMedium)
                     Spacer(modifier = Modifier.height(8.dp))
-
                     ConfigPreset.entries.forEach { preset ->
                         Row(
                             modifier = Modifier
@@ -85,21 +93,18 @@ fun SettingsScreen(viewModel: MeshLinkViewModel) {
                                 .selectable(
                                     selected = currentPreset == preset,
                                     onClick = { viewModel.applyPreset(preset.key) },
-                                    role = Role.RadioButton
+                                    role = Role.RadioButton,
                                 )
                                 .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            RadioButton(
-                                selected = currentPreset == preset,
-                                onClick = null // handled by selectable
-                            )
+                            RadioButton(selected = currentPreset == preset, onClick = null)
                             Column(modifier = Modifier.padding(start = 12.dp)) {
                                 Text(preset.label, style = MaterialTheme.typography.bodyLarge)
                                 Text(
                                     preset.description,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
@@ -110,22 +115,16 @@ fun SettingsScreen(viewModel: MeshLinkViewModel) {
             // ── MTU Slider ──
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text("MTU", style = MaterialTheme.typography.titleMedium)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        "Current: ${config.mtu} bytes",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
+                    Text("MTU: ${config.mtu} bytes", style = MaterialTheme.typography.titleMedium)
                     Slider(
                         value = config.mtu.toFloat(),
                         onValueChange = { viewModel.updateMtu(it.roundToInt()) },
                         valueRange = 23f..512f,
-                        steps = 0,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text("23", style = MaterialTheme.typography.labelSmall)
                         Text("512", style = MaterialTheme.typography.labelSmall)
@@ -133,44 +132,139 @@ fun SettingsScreen(viewModel: MeshLinkViewModel) {
                 }
             }
 
+            // ── Power Management ──
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text("Power Management", style = MaterialTheme.typography.titleMedium)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    StatusRow("Current Mode", health.powerMode.name)
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text("Override Mode", style = MaterialTheme.typography.labelMedium)
+                    var overrideIndex by rememberSaveable { mutableIntStateOf(0) }
+                    val modeOptions = listOf("Auto") + PowerMode.entries.map { it.name }
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        modeOptions.forEachIndexed { index, label ->
+                            SegmentedButton(
+                                selected = overrideIndex == index,
+                                onClick = {
+                                    overrideIndex = index
+                                    viewModel.setCustomPowerMode(
+                                        if (index == 0) null else PowerMode.entries[index - 1]
+                                    )
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(index, modeOptions.size),
+                            ) {
+                                Text(label, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text("Simulate Battery", style = MaterialTheme.typography.labelMedium)
+                    var batteryPercent by rememberSaveable { mutableFloatStateOf(85f) }
+                    var isCharging by rememberSaveable { mutableStateOf(false) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Slider(
+                            value = batteryPercent,
+                            onValueChange = {
+                                batteryPercent = it
+                                viewModel.updateBattery(it.roundToInt(), isCharging)
+                            },
+                            valueRange = 0f..100f,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text("${batteryPercent.roundToInt()}%", modifier = Modifier.padding(start = 8.dp))
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Charging")
+                        Switch(
+                            checked = isCharging,
+                            onCheckedChange = {
+                                isCharging = it
+                                viewModel.updateBattery(batteryPercent.roundToInt(), it)
+                            },
+                        )
+                    }
+                }
+            }
+
+            // ── Memory Management ──
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text("Memory Management", style = MaterialTheme.typography.titleMedium)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    StatusRow("Buffer Usage", "${health.bufferUtilizationPercent}%")
+                    StatusRow("Active Transfers", "${health.activeTransfers}")
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { viewModel.sweepStale() },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Sweep Stale")
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.shedMemoryPressure() },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Shed Memory")
+                        }
+                    }
+                }
+            }
+
             // ── Configuration Details ──
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text("Configuration Details", style = MaterialTheme.typography.titleMedium)
-                    Spacer(modifier = Modifier.height(4.dp))
-
+                    Text("Configuration", style = MaterialTheme.typography.titleMedium)
                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                     ListItem(
-                        headlineContent = { Text("Power Mode") },
-                        supportingContent = { Text("Auto-detected from battery level") },
-                        trailingContent = { Text(health.powerMode.name) }
-                    )
-                    HorizontalDivider()
-                    ListItem(
                         headlineContent = { Text("Max Message Size") },
-                        trailingContent = { Text(formatBytes(config.maxMessageSize)) }
+                        trailingContent = { Text(formatBytes(config.maxMessageSize)) },
                     )
                     HorizontalDivider()
                     ListItem(
                         headlineContent = { Text("Buffer Capacity") },
-                        trailingContent = { Text(formatBytes(config.bufferCapacity)) }
+                        trailingContent = { Text(formatBytes(config.bufferCapacity)) },
                     )
                     HorizontalDivider()
                     ListItem(
-                        headlineContent = { Text("Buffer Usage") },
-                        trailingContent = { Text("${health.bufferUtilizationPercent}%") }
+                        headlineContent = { Text("Max Hops") },
+                        trailingContent = { Text("${config.maxHops}") },
+                    )
+                    HorizontalDivider()
+                    ListItem(
+                        headlineContent = { Text("Broadcast TTL") },
+                        trailingContent = { Text("${config.broadcastTtl}") },
+                    )
+                    HorizontalDivider()
+                    ListItem(
+                        headlineContent = { Text("Encryption Required") },
+                        trailingContent = { Text(if (config.requireEncryption) "Yes" else "No") },
                     )
                 }
             }
 
-            // ── Reset Button ──
+            // ── Reset ──
             Button(
                 onClick = { viewModel.applyPreset(ConfigPreset.CHAT.key) },
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer
-                )
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                ),
             ) {
                 Text("Reset to Defaults")
             }
@@ -183,45 +277,30 @@ fun SettingsScreen(viewModel: MeshLinkViewModel) {
 @Composable
 private fun StatusRow(label: String, value: String) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp),
-        horizontalArrangement = Arrangement.SpaceBetween
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(label, style = MaterialTheme.typography.bodyMedium)
-        Text(
-            value,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.primary
-        )
+        Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
     }
 }
 
-/** Human-readable byte formatting. */
-private fun formatBytes(bytes: Int): String = when {
-    bytes >= 1_048_576 -> "${"%.1f".format(bytes / 1_048_576.0)} MB"
-    bytes >= 1_024 -> "${"%.1f".format(bytes / 1_024.0)} KB"
-    else -> "$bytes B"
-}
-
-/** Human-readable uptime from a start timestamp (0 = not started). */
 private fun formatUptime(startTimeMillis: Long): String {
     if (startTimeMillis == 0L) return "—"
     val elapsed = System.currentTimeMillis() - startTimeMillis
-    val seconds = (elapsed / 1_000) % 60
-    val minutes = (elapsed / 60_000) % 60
-    val hours = elapsed / 3_600_000
+    val s = (elapsed / 1_000) % 60
+    val m = (elapsed / 60_000) % 60
+    val h = elapsed / 3_600_000
     return buildString {
-        if (hours > 0) append("${hours}h ")
-        if (minutes > 0 || hours > 0) append("${minutes}m ")
-        append("${seconds}s")
+        if (h > 0) append("${h}h ")
+        if (m > 0 || h > 0) append("${m}m ")
+        append("${s}s")
     }
 }
 
-/** Available config presets with display metadata. */
 enum class ConfigPreset(val key: String, val label: String, val description: String) {
-    CHAT("smallPayloadLowLatency", "Small Payload / Low Latency", "Low latency, moderate buffer"),
-    FILE_TRANSFER("largePayloadHighThroughput", "Large Payload / High Throughput", "Large messages, big buffer"),
-    POWER("minimalResourceUsage", "Minimal Resource Usage", "Reduced resource usage"),
-    SENSOR("minimalOverhead", "Minimal Overhead", "Tiny messages, long intervals"),
+    CHAT("smallPayloadLowLatency", "Chat", "Text messages, low latency"),
+    FILE_TRANSFER("largePayloadHighThroughput", "File Transfer", "Files up to 100 KB"),
+    POWER("minimalResourceUsage", "Low Power", "IoT, wearables"),
+    SENSOR("minimalOverhead", "Sensor", "Tiny readings, long intervals"),
 }
