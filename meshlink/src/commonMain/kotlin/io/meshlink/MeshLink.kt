@@ -31,9 +31,8 @@ import io.meshlink.peer.PeerLifecycleManager
 import io.meshlink.peer.PeerQueryService
 import io.meshlink.power.ConnectionLimiter
 import io.meshlink.power.ModeChangeResult
-import io.meshlink.power.PowerCoordinator
+import io.meshlink.power.PowerManager
 import io.meshlink.power.PowerMode
-import io.meshlink.power.PowerProfile
 import io.meshlink.routing.RouteCoordinator
 import io.meshlink.routing.RoutingEngine
 import io.meshlink.send.BroadcastPolicyChain
@@ -201,7 +200,7 @@ class MeshLink(
         maxConcurrentInboundSessions = config.maxConcurrentInboundSessions,
         maxConcurrentOutbound = if (config.keepaliveIntervalMillis > 0) {
             {
-                when (powerCoordinator.currentMode) {
+                when (powerManager.currentMode) {
                     PowerMode.PERFORMANCE -> 8
                     PowerMode.BALANCED -> 4
                     PowerMode.POWER_SAVER -> 1
@@ -250,7 +249,7 @@ class MeshLink(
         diagnosticSink = diagnosticSink,
     )
 
-    private val powerCoordinator = PowerCoordinator(
+    private val powerManager = PowerManager(
         clock = clock,
         thresholds = config.powerModeThresholds,
     )
@@ -301,7 +300,7 @@ class MeshLink(
             transferEngine = transferEngine,
             outboundTracker = outboundTracker,
             deliveryPipeline = deliveryPipeline,
-            powerCoordinator = powerCoordinator,
+            powerManager = powerManager,
             pauseManager = pauseManager,
             securityEngine = securityEngine,
         ),
@@ -392,7 +391,7 @@ class MeshLink(
         rateLimitPolicy = { rateLimitPolicy.checkHandshake(it) },
         verifyTrust = if (crypto != null) ::verifyTrust else null,
         connectionLimiter = if (config.keepaliveIntervalMillis > 0) ConnectionLimiter() else null,
-        localPowerMode = { powerCoordinator.currentMode.ordinal },
+        localPowerMode = { powerManager.currentMode.ordinal },
         localKeyHash = { localPublicKeyHash().copyOfRange(0, AdvertisementCodec.KEY_HASH_SIZE) },
         localMeshHash = AdvertisementCodec.meshHash(config.appId),
         isPaused = { pauseManager.isPaused },
@@ -492,7 +491,7 @@ class MeshLink(
         return AdvertisementCodec.encode(
             versionMajor = config.protocolVersion.major,
             versionMinor = config.protocolVersion.minor,
-            powerMode = powerCoordinator.currentMode.ordinal,
+            powerMode = powerManager.currentMode.ordinal,
             publicKeyHash = keyHash,
             meshHash = AdvertisementCodec.meshHash(config.appId),
         )
@@ -525,7 +524,7 @@ class MeshLink(
         }
 
         lifecycleState = LifecycleState.RUNNING
-        config.customPowerMode?.let { powerCoordinator.setCustomPowerMode(it) }
+        config.customPowerMode?.let { powerManager.setCustomPowerMode(it) }
         securityEngine?.localPublicKey?.let {
             routingEngine.registerPublicKey(transport.localPeerId.toKey(), it)
         }
@@ -574,7 +573,7 @@ class MeshLink(
         // configs), start scanning directly to avoid infinite delay loops
         // that interfere with test schedulers.
         if (config.keepaliveIntervalMillis > 0) {
-            val profile = PowerProfile.forMode(powerCoordinator.currentMode)
+            val profile = powerManager.profile
             scanDutyCycleController.onTimingChanged(profile.scanOnMillis, profile.scanOffMillis)
             scanDutyCycleController.start(s)
         } else {
@@ -692,7 +691,7 @@ class MeshLink(
         transport.advertisementServiceData = encodeAdvertisementPayload()
         val s = scope ?: return
         if (config.keepaliveIntervalMillis > 0) {
-            val profile = PowerProfile.forMode(powerCoordinator.currentMode)
+            val profile = powerManager.profile
             scanDutyCycleController.onTimingChanged(profile.scanOnMillis, profile.scanOffMillis)
             scanDutyCycleController.start(s)
         } else {
@@ -732,7 +731,7 @@ class MeshLink(
     override fun sweepExpiredPendingMessages(): Int = stateManager.sweepExpiredPendingMessages()
 
     override fun updateBattery(batteryPercent: Int, isCharging: Boolean) {
-        when (val result = powerCoordinator.updateBattery(batteryPercent, isCharging)) {
+        when (val result = powerManager.updateBattery(batteryPercent, isCharging)) {
             is ModeChangeResult.Changed -> {
                 updateScanDutyCycle(result.newMode)
                 stateManager.emitHealthUpdate()
@@ -742,7 +741,7 @@ class MeshLink(
     }
 
     override fun setCustomPowerMode(mode: PowerMode?) {
-        when (val result = powerCoordinator.setCustomPowerMode(mode)) {
+        when (val result = powerManager.setCustomPowerMode(mode)) {
             is ModeChangeResult.Changed -> {
                 updateScanDutyCycle(result.newMode)
                 stateManager.emitHealthUpdate()
@@ -752,7 +751,7 @@ class MeshLink(
     }
 
     private fun updateScanDutyCycle(mode: PowerMode) {
-        val profile = PowerProfile.forMode(mode)
+        val profile = powerManager.profile
         scanDutyCycleController.onTimingChanged(profile.scanOnMillis, profile.scanOffMillis)
         // Evict excess connections for the new mode's limit
         val evicted = peerLifecycleManager.onPowerModeChanged(mode)

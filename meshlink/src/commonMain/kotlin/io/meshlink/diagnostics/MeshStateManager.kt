@@ -6,7 +6,7 @@ import io.meshlink.delivery.DeliveryPipeline
 import io.meshlink.dispatch.OutboundTracker
 import io.meshlink.model.MessageId
 import io.meshlink.model.TransferFailure
-import io.meshlink.power.PowerCoordinator
+import io.meshlink.power.PowerManager
 import io.meshlink.power.ShedAction
 import io.meshlink.routing.RoutingEngine
 import io.meshlink.transfer.TransferEngine
@@ -31,7 +31,7 @@ internal data class MeshEngines(
     val transferEngine: TransferEngine,
     val outboundTracker: OutboundTracker,
     val deliveryPipeline: DeliveryPipeline,
-    val powerCoordinator: PowerCoordinator,
+    val powerManager: PowerManager,
     val pauseManager: PauseManager,
     val securityEngine: SecurityEngine?,
 )
@@ -56,7 +56,7 @@ internal class MeshStateManager(
     // ── Health observation ───────────────────────────────────────
 
     private val _meshHealthFlow = MutableStateFlow(
-        MeshHealthSnapshot(0, 0, 0, 0, engines.powerCoordinator.currentMode, 0.0)
+        MeshHealthSnapshot(0, 0, 0, 0, engines.powerManager.currentMode, 0.0)
     )
     val meshHealthFlow: StateFlow<MeshHealthSnapshot> = _meshHealthFlow.asStateFlow()
 
@@ -86,7 +86,7 @@ internal class MeshStateManager(
             reachablePeers = re.connectedPeerCount,
             bufferUtilizationPercent = utilPercent,
             activeTransfers = te.outboundCount,
-            powerMode = engines.powerCoordinator.currentMode,
+            powerMode = engines.powerManager.currentMode,
             avgRouteCost = re.avgCost(),
             relayBufferUtilization = (inboundBytes.toFloat() / cap).coerceIn(0f, 1f),
             ownBufferUtilization = (outboundBytes.toFloat() / cap).coerceIn(0f, 1f),
@@ -97,7 +97,7 @@ internal class MeshStateManager(
     fun checkBufferPressure() {
         val te = engines.transferEngine
         val usedBytes = (te.outboundBufferBytes() + te.inboundBufferBytes()).toLong()
-        if (engines.powerCoordinator.shouldWarnBufferPressure(usedBytes, config.bufferCapacity.toLong())) {
+        if (engines.powerManager.shouldWarnBufferPressure(usedBytes, config.bufferCapacity.toLong())) {
             val utilPercent = usedBytes * 100 / config.bufferCapacity
             diagnosticSink.emit(
                 DiagnosticCode.BUFFER_PRESSURE,
@@ -159,14 +159,13 @@ internal class MeshStateManager(
 
     fun shedMemoryPressure(): List<String> {
         val health = snapshot()
-        val level = engines.powerCoordinator.evaluatePressure(health.bufferUtilizationPercent)
-            ?: return emptyList()
-        val results = engines.powerCoordinator.computeShedActions(
-            level,
+        val results = engines.powerManager.shedMemoryPressure(
+            health.bufferUtilizationPercent,
             engines.transferEngine.inboundCount,
             engines.routingEngine.dedupSize,
             engines.routingEngine.peerCount,
         )
+        if (results.isEmpty()) return emptyList()
         val actions = mutableListOf<String>()
         for (result in results) {
             when (result.action) {
@@ -186,7 +185,7 @@ internal class MeshStateManager(
             }
         }
         if (actions.isNotEmpty()) {
-            diagnosticSink.emit(DiagnosticCode.MEMORY_PRESSURE, Severity.WARN, "level=$level, actions=$actions")
+            diagnosticSink.emit(DiagnosticCode.MEMORY_PRESSURE, Severity.WARN, "actions=$actions")
         }
         return actions
     }
