@@ -12,28 +12,15 @@ tags:
 - waitForAnimationToEnd
 - assertVisible: "Mesh Visualizer"
 
-# Verify Identity card
+# Verify Identity bar
 - assertVisible: "Identity"
-- assertVisible:
-    text: "Peer ID:.*"
-- assertVisible: "🔑 Rotate Identity"
+- assertVisible: "🔑 Rotate"
 
-# Should show empty state before starting
+# Should show empty state
 - assertVisible: "No peers discovered yet"
 
-# Verify status chips
-- assertVisible:
-    text: "Peers: 0"
-
-# Verify legend section
-- scrollUntilVisible:
-    element:
-      text: "Legend"
-    direction: DOWN
-- assertVisible: "Self (this device)"
-- assertVisible:
-    text: "Good signal.*"
-- assertVisible:
-    text: "Fair signal.*"
-- assertVisible:
-    text: "Poor signal.*"
+# Verify compact legend
+- assertVisible: "Self"
+- assertVisible: "Good"
+- assertVisible: "Fair"
+- assertVisible: "Poor"
