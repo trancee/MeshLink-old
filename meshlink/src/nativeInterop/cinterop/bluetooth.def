@@ -182,6 +182,7 @@ static inline int bt_hci_send_cmd(int fd, uint16_t opcode, uint8_t plen, const v
 
 /* ---------- ATT protocol opcodes ---------- */
 
+#define ATT_OP_ERROR_RESP            0x01
 #define ATT_OP_MTU_REQ              0x02
 #define ATT_OP_MTU_RESP             0x03
 #define ATT_OP_FIND_BY_TYPE_REQ     0x06

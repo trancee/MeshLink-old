@@ -69,10 +69,8 @@ class LinuxBleTransport(
         private const val ADV_INTERVAL_MIN: UShort = 0x00A0u
         private const val ADV_INTERVAL_MAX: UShort = 0x00A0u
 
-        // Hardcoded GATT handle — see #72 for ATT service discovery.
-        // Assumes the MeshLink write characteristic is at handle 0x0004,
-        // which only works when the peer's GATT table has this exact layout.
-        private const val GATT_DATA_WRITE_HANDLE: UShort = 0x0004u
+        // Hardcoded GATT handle removed — see #72.
+        // Handles are now discovered dynamically via AttServiceDiscovery.
     }
 
     // -- Local peer ID --
@@ -113,9 +111,14 @@ class LinuxBleTransport(
 
     private val knownPeers = mutableMapOf<String, TrackedPeer>() // bdaddr hex → peer
 
-    // -- L2CAP connections for GATT writes --
+    // -- L2CAP connections with discovered GATT handles --
 
-    private val gattConnections = mutableMapOf<String, Int>() // peerId hex → L2CAP fd
+    private data class GattConnection(
+        val fd: Int,
+        val dataWriteHandle: UShort,
+    )
+
+    private val gattConnections = mutableMapOf<String, GattConnection?>() // peerId hex → connection
 
     // ========================
     // BleTransport interface
@@ -153,8 +156,8 @@ class LinuxBleTransport(
             hciSocket = -1
         }
 
-        for ((_, fd) in gattConnections) {
-            close(fd)
+        for ((_, conn) in gattConnections) {
+            if (conn != null) close(conn.fd)
         }
         gattConnections.clear()
         knownPeers.clear()
@@ -168,27 +171,28 @@ class LinuxBleTransport(
             return@withContext
         }
 
-        val fd = gattConnections.getOrPut(peerHex) {
-            connectL2cap(peer.bdaddr, peer.bdaddrType)
+        val conn = gattConnections.getOrPut(peerHex) {
+            connectAndDiscover(peer.bdaddr, peer.bdaddrType)
         }
-        if (fd < 0) {
-            log("L2CAP connection failed for $peerHex")
+        if (conn == null) {
+            log("GATT discovery failed for $peerHex")
             gattConnections.remove(peerHex)
             return@withContext
         }
 
         // Send as ATT Write Command (no response needed)
+        val handle = conn.dataWriteHandle
         val attPdu = ByteArray(3 + data.size)
         attPdu[0] = ATT_OP_WRITE_CMD.toByte()
-        attPdu[1] = (GATT_DATA_WRITE_HANDLE.toInt() and 0xFF).toByte()
-        attPdu[2] = (GATT_DATA_WRITE_HANDLE.toInt() shr 8).toByte()
+        attPdu[1] = (handle.toInt() and 0xFF).toByte()
+        attPdu[2] = (handle.toInt() shr 8).toByte()
         data.copyInto(attPdu, 3)
 
         attPdu.usePinned { pinned ->
-            val written = write(fd, pinned.addressOf(0), attPdu.size.toULong())
+            val written = write(conn.fd, pinned.addressOf(0), attPdu.size.toULong())
             if (written < 0) {
                 log("ATT write failed for $peerHex")
-                close(fd)
+                close(conn.fd)
                 gattConnections.remove(peerHex)
             }
         }
@@ -537,6 +541,33 @@ class LinuxBleTransport(
         fd
     }
 
+    /**
+     * Connect to a peer via L2CAP ATT and perform GATT service discovery
+     * to find the MeshLink Data Write characteristic handle.
+     *
+     * Returns a [GattConnection] with the discovered handle, or `null` if
+     * the connection fails or the MeshLink service is not found.
+     */
+    private fun connectAndDiscover(bdaddr: ByteArray, bdaddrType: UByte): GattConnection? {
+        val fd = connectL2cap(bdaddr, bdaddrType)
+        if (fd < 0) return null
+
+        val discovery = AttServiceDiscovery(fd)
+        val handles = discovery.discoverMeshLinkService()
+        if (handles == null) {
+            log("MeshLink GATT service not found on remote device")
+            close(fd)
+            return null
+        }
+
+        log(
+            "Discovered MeshLink service: handles ${handles.serviceStartHandle}.." +
+                "${handles.serviceEndHandle}, dataWrite=0x" +
+                handles.dataWriteHandle.toString(16).padStart(4, '0'),
+        )
+        return GattConnection(fd, handles.dataWriteHandle)
+    }
+
     // ========================
     // Peer sweep (timeout detection)
     // ========================
@@ -551,8 +582,8 @@ class LinuxBleTransport(
             for ((key, peer) in timedOut) {
                 knownPeers.remove(key)
                 val peerHex = peer.peerId.toHexString()
-                val fd = gattConnections.remove(peerHex)
-                if (fd != null) close(fd)
+                val conn = gattConnections.remove(peerHex)
+                if (conn != null) close(conn.fd)
                 _peerLostEvents.tryEmit(PeerLostEvent(peer.peerId))
             }
         }
