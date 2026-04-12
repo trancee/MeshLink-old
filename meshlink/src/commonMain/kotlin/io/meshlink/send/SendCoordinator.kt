@@ -16,10 +16,12 @@ import io.meshlink.model.TransferFailure
 import io.meshlink.routing.RouteCoordinator
 import io.meshlink.routing.RoutingEngine
 import io.meshlink.transfer.TransferEngine
+import io.meshlink.util.AppIdFilter
 import io.meshlink.util.ByteArrayKey
 import io.meshlink.util.DeliveryOutcome
 import io.meshlink.util.PauseManager
 import io.meshlink.util.PayloadEnvelope
+import io.meshlink.util.RateLimitPolicy
 import io.meshlink.util.toKey
 import io.meshlink.wire.WireCodec
 import kotlinx.coroutines.CoroutineScope
@@ -34,8 +36,6 @@ import kotlinx.coroutines.launch
  * injected at construction.
  */
 internal class SendCoordinator(
-    private val sendPolicyChain: SendPolicyChain,
-    private val broadcastPolicyChain: BroadcastPolicyChain,
     private val transferEngine: TransferEngine,
     private val outboundTracker: OutboundTracker,
     private val deliveryPipeline: DeliveryPipeline,
@@ -47,6 +47,7 @@ internal class SendCoordinator(
     private val diagnosticSink: DiagnosticSink,
     private val config: MeshLinkConfig,
     private val localPeerId: ByteArray,
+    private val rateLimitPolicy: RateLimitPolicy,
     // Callbacks
     private val transportSend: suspend (peerId: ByteArray, frame: ByteArray) -> Unit,
     private val emitFailure: (TransferFailure) -> Unit,
@@ -54,6 +55,32 @@ internal class SendCoordinator(
     private val onBufferPressure: () -> Unit,
     private val requestHighPriority: suspend (peerId: ByteArray) -> Unit,
 ) {
+
+    /** Constructed internally — callers don't need to wire lambda params. */
+    private val sendPolicyChain = SendPolicyChain(
+        bufferCapacity = config.bufferCapacity,
+        localPeerId = localPeerId,
+        isPaused = { pauseManager.isPaused },
+        checkSendRate = { rateLimitPolicy.checkSend(it) },
+        checkCircuitBreaker = { rateLimitPolicy.checkCircuitBreaker() },
+        resolveNextHop = { routingEngine.resolveNextHop(it) },
+        peerPublicKey = securityEngine?.let { se ->
+            val lookup: (ByteArrayKey) -> ByteArray? = { recipientId ->
+                se.peerPublicKey(recipientId)
+            }
+            lookup
+        },
+    )
+
+    /** Constructed internally — callers don't need to wire lambda params. */
+    private val broadcastPolicyChain = BroadcastPolicyChain(
+        bufferCapacity = config.bufferCapacity,
+        checkBroadcastRate = { rateLimitPolicy.checkBroadcast() },
+        signData = securityEngine?.let { se -> { data: ByteArray -> se.sign(data) } },
+        appIdHash = config.appId?.let { AppIdFilter.hash(it) } ?: ByteArray(8),
+        localPeerId = localPeerId,
+        markAsSeen = { routingEngine.isDuplicate(it) },
+    )
 
     private val pendingMessages = mutableMapOf<ByteArrayKey, MutableList<PendingSend>>()
 

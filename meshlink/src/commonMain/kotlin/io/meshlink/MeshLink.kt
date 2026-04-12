@@ -35,9 +35,7 @@ import io.meshlink.power.PowerManager
 import io.meshlink.power.PowerMode
 import io.meshlink.routing.RouteCoordinator
 import io.meshlink.routing.RoutingEngine
-import io.meshlink.send.BroadcastPolicyChain
 import io.meshlink.send.SendCoordinator
-import io.meshlink.send.SendPolicyChain
 import io.meshlink.storage.SecureStorage
 import io.meshlink.transfer.TransferEngine
 import io.meshlink.transfer.TransferUpdate
@@ -314,26 +312,6 @@ class MeshLink(
 
     // ── Policy chains ───────────────────────────────────────────
 
-    private val sendPolicyChain = SendPolicyChain(
-        bufferCapacity = config.bufferCapacity,
-        localPeerId = transport.localPeerId,
-        isPaused = { pauseManager.isPaused },
-        checkSendRate = { rateLimitPolicy.checkSend(it) },
-        checkCircuitBreaker = { rateLimitPolicy.checkCircuitBreaker() },
-        resolveNextHop = { routingEngine.resolveNextHop(it) },
-        peerPublicKey = securityEngine?.let { se -> { recipientId: ByteArrayKey -> se.peerPublicKey(recipientId) } },
-    )
-
-    private val broadcastPolicyChain = BroadcastPolicyChain(
-        bufferCapacity = config.bufferCapacity,
-        checkBroadcastRate = { rateLimitPolicy.checkBroadcast() },
-        signData = securityEngine?.let { se -> { data: ByteArray -> se.sign(data) } },
-        appIdHash = config.appId?.let { AppIdFilter.hash(it) } ?: ByteArray(8),
-        localPeerId = transport.localPeerId,
-        markAsSeen = { routingEngine.isDuplicate(it) },
-        generateMessageId = { MessageId.random().bytes },
-    )
-
     private val routeCoordinator = RouteCoordinator(
         routingEngine = routingEngine,
         diagnosticSink = diagnosticSink,
@@ -343,8 +321,6 @@ class MeshLink(
     )
 
     private val sendCoordinator = SendCoordinator(
-        sendPolicyChain = sendPolicyChain,
-        broadcastPolicyChain = broadcastPolicyChain,
         transferEngine = transferEngine,
         outboundTracker = outboundTracker,
         deliveryPipeline = deliveryPipeline,
@@ -356,6 +332,7 @@ class MeshLink(
         diagnosticSink = diagnosticSink,
         config = config,
         localPeerId = transport.localPeerId,
+        rateLimitPolicy = rateLimitPolicy,
         transportSend = { peerId, frame -> safeSend(peerId, frame) },
         emitFailure = { _transferFailures.tryEmit(it) },
         emitMessage = { safeEmit(_messages, it, "messages") },

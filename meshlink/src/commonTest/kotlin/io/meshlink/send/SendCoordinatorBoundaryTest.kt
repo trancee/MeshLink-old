@@ -13,7 +13,6 @@ import io.meshlink.model.TransferFailure
 import io.meshlink.routing.RouteCoordinator
 import io.meshlink.routing.RoutingEngine
 import io.meshlink.transfer.TransferEngine
-import io.meshlink.util.AppIdFilter
 import io.meshlink.util.ByteArrayKey
 import io.meshlink.util.PauseManager
 import io.meshlink.util.PayloadEnvelope
@@ -61,28 +60,7 @@ class SendCoordinatorBoundaryTest {
         // Make remote peer known and routable
         routingEngine.presence.peerSeen(remotePeerId.toKey())
 
-        val sendPolicyChain = SendPolicyChain(
-            bufferCapacity = config.bufferCapacity,
-            localPeerId = localPeerId,
-            isPaused = { pauseManager.isPaused },
-            checkSendRate = { rateLimitPolicy.checkSend(it) },
-            checkCircuitBreaker = { rateLimitPolicy.checkCircuitBreaker() },
-            resolveNextHop = { routingEngine.resolveNextHop(it) },
-            peerPublicKey = null, // no crypto
-        )
-
-        val broadcastPolicyChain = BroadcastPolicyChain(
-            bufferCapacity = config.bufferCapacity,
-            checkBroadcastRate = { rateLimitPolicy.checkBroadcast() },
-            signData = null,
-            appIdHash = ByteArray(8),
-            localPeerId = localPeerId,
-            markAsSeen = { routingEngine.isDuplicate(it) },
-        )
-
         return SendCoordinator(
-            sendPolicyChain = sendPolicyChain,
-            broadcastPolicyChain = broadcastPolicyChain,
             transferEngine = transferEngine,
             outboundTracker = outboundTracker,
             deliveryPipeline = deliveryPipeline,
@@ -98,6 +76,7 @@ class SendCoordinatorBoundaryTest {
             diagnosticSink = diagnosticSink,
             config = config,
             localPeerId = localPeerId,
+            rateLimitPolicy = rateLimitPolicy,
             transportSend = { peerId, frame -> sentFrames.add(peerId.toKey().toString() to frame) },
             emitFailure = { emittedFailures.add(it) },
             emitMessage = { emittedMessages.add(it) },
