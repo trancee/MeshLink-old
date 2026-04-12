@@ -5,6 +5,7 @@ import io.meshlink.diagnostics.DiagnosticSink
 import io.meshlink.diagnostics.Severity
 import io.meshlink.model.KeyChangeEvent
 import io.meshlink.util.ByteArrayKey
+import io.meshlink.util.constantTimeEquals
 import io.meshlink.util.toKey
 import io.meshlink.util.zeroize
 import io.meshlink.wire.RotationAnnouncement
@@ -174,7 +175,7 @@ class SecurityEngine(
 
     fun registerPeerKey(peerId: ByteArrayKey, publicKey: ByteArray): KeyRegistrationResult {
         val previousKey = peerPublicKeys[peerId]
-        if (previousKey != null && previousKey.contentEquals(publicKey)) {
+        if (previousKey != null && constantTimeEquals(previousKey, publicKey)) {
             return KeyRegistrationResult.Unchanged
         }
 
@@ -222,7 +223,7 @@ class SecurityEngine(
 
         val knownKey = peerPublicKeys[fromPeerId]
             ?: return RotationResult.UnknownPeer
-        if (!knownKey.contentEquals(announcement.oldX25519Key)) {
+        if (!constantTimeEquals(knownKey, announcement.oldX25519Key)) {
             return RotationResult.Rejected
         }
         peerPublicKeys[fromPeerId] = announcement.newX25519Key
@@ -277,7 +278,7 @@ class SecurityEngine(
     /** Emit [DiagnosticCode.DUPLICATE_IDENTITY] if [publicKey] is already registered for a different peer. */
     private fun checkDuplicateKey(peerId: ByteArrayKey, publicKey: ByteArray) {
         for ((existingPeer, existingKey) in peerPublicKeys) {
-            if (existingPeer != peerId && existingKey.contentEquals(publicKey)) {
+            if (existingPeer != peerId && constantTimeEquals(existingKey, publicKey)) {
                 diagnosticSink?.emit(
                     DiagnosticCode.DUPLICATE_IDENTITY,
                     Severity.WARN,

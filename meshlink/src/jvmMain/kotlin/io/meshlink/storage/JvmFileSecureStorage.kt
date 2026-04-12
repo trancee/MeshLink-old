@@ -1,6 +1,8 @@
 package io.meshlink.storage
 
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
 import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
@@ -79,6 +81,17 @@ class JvmFileSecureStorage(
         } else {
             val keyBytes = ByteArray(AES_KEY_SIZE).also { SecureRandom().nextBytes(it) }
             keyFile.writeBytes(keyBytes)
+            // Restrict master key file to owner-only access. On platforms
+            // that do not support POSIX permissions (Windows) this is a
+            // best-effort no-op — the try/catch prevents startup failure.
+            try {
+                Files.setPosixFilePermissions(
+                    keyFile.toPath(),
+                    PosixFilePermissions.fromString("rw-------"),
+                )
+            } catch (_: UnsupportedOperationException) {
+                // Non-POSIX filesystem (e.g. Windows) — skip
+            }
             SecretKeySpec(keyBytes, AES)
         }
     }

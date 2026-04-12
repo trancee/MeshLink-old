@@ -11,6 +11,7 @@ import kotlinx.cinterop.usePinned
 import platform.posix.F_OK
 import platform.posix.SEEK_END
 import platform.posix.access
+import platform.posix.chmod
 import platform.posix.closedir
 import platform.posix.fclose
 import platform.posix.fopen
@@ -92,6 +93,9 @@ class LinuxFileSecureStorage(
         if (existing != null && existing.size == KEY_SIZE) return existing
         val newKey = secureRandomBytes(KEY_SIZE)
         writeFile(keyPath, newKey)
+        // Restrict master key file to owner-only access (0600).
+        @Suppress("MagicNumber")
+        chmod(keyPath, 384u) // 0600 octal = 384 decimal
         return newKey
     }
 

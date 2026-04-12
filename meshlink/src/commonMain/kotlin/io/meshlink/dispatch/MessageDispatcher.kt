@@ -74,12 +74,14 @@ internal class MessageDispatcher(
         // peers that haven't completed Noise XX authentication.
         // Routed messages, broadcasts, and routing control are allowed
         // because they may arrive from relay peers.
+        // Hello (0x03) and Update (0x04) are neighbor-to-neighbor only (never
+        // relayed), so they require an authenticated connection. Allowing them
+        // pre-handshake would let a rogue BLE device inject routes and
+        // exfiltrate the routing table without authentication.
         val preAuthAllowed = frame[0] == WireCodec.TYPE_HANDSHAKE ||
             frame[0] == WireCodec.TYPE_KEEPALIVE ||
             frame[0] == WireCodec.TYPE_ROUTED_MESSAGE ||
             frame[0] == WireCodec.TYPE_BROADCAST ||
-            frame[0] == WireCodec.TYPE_HELLO ||
-            frame[0] == WireCodec.TYPE_UPDATE ||
             frame[0] == WireCodec.TYPE_ROTATION
         if (securityEngine != null && !preAuthAllowed) {
             if (!securityEngine.isHandshakeComplete(fromPeerId)) {
@@ -293,8 +295,9 @@ internal class MessageDispatcher(
                 priority = broadcast.priority,
             )
             val senderId = fromPeerId.toKey()
+            val originId = broadcast.origin.toKey()
             for (peerId in routingEngine.allPeerIds()) {
-                if (peerId != senderId) {
+                if (peerId != senderId && checkRelayRate(originId, peerId)) {
                     sendFrame(peerId.bytes, reflooded)
                 }
             }
