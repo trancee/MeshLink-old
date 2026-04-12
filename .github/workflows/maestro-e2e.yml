@@ -42,17 +42,17 @@ jobs:
     timeout-minutes: 25
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
           fetch-depth: 1
 
       # ── Toolchain ────────────────────────────────────────────────────
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5
         with:
           distribution: 'zulu'
           java-version: '21'
 
-      - uses: gradle/actions/setup-gradle@v6
+      - uses: gradle/actions/setup-gradle@39fdf500b386709a9a4a769f717dad447ac345b9 # v6
         with:
           build-scan-terms-of-use-url: 'https://gradle.com/help/legal-terms-of-use'
           build-scan-terms-of-use-agree: 'yes'
@@ -67,7 +67,7 @@ jobs:
 
       # ── AVD cache ────────────────────────────────────────────────────
       - name: AVD cache
-        uses: actions/cache@v5
+        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5
         id: avd-cache
         with:
           path: |
@@ -97,7 +97,7 @@ jobs:
 
       # ── Boot emulator & run flows ────────────────────────────────────
       - name: Run Android E2E flows
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@70f4dee990796918b78d040e3278474bdbd348a7 # v2
         with:
           api-level: 33
           arch: x86_64
@@ -118,14 +118,14 @@ jobs:
       # ── Upload reports ────────────────────────────────────────────────
       - name: Publish JUnit report
         if: success() || failure()
-        uses: mikepenz/action-junit-report@v6
+        uses: mikepenz/action-junit-report@bccf2e31636835cf0874589931c4116687171386 # v6
         with:
           report_paths: 'reports/android/junit-report.xml'
           check_name: 'Android E2E Results'
 
       - name: Upload E2E reports
         if: success() || failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: android-e2e-reports
           path: reports/android/
@@ -143,24 +143,24 @@ jobs:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
           fetch-depth: 1
 
       # ── Toolchain ────────────────────────────────────────────────────
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5
         with:
           distribution: 'zulu'
           java-version: '21'
 
-      - uses: gradle/actions/setup-gradle@v6
+      - uses: gradle/actions/setup-gradle@39fdf500b386709a9a4a769f717dad447ac345b9 # v6
         with:
           build-scan-terms-of-use-url: 'https://gradle.com/help/legal-terms-of-use'
           build-scan-terms-of-use-agree: 'yes'
           cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
 
       - name: Cache Kotlin/Native compiler
-        uses: actions/cache@v5
+        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5
         with:
           path: ~/.konan
           key: konan-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts') }}
@@ -170,7 +170,7 @@ jobs:
       # Key is based on source files — framework only changes when code changes.
       - name: Cache MeshLink framework
         id: framework-cache
-        uses: actions/cache@v5
+        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5
         with:
           path: meshlink/build/bin/iosSimulatorArm64/debugFramework
           key: framework-ios-sim-debug-${{ hashFiles('meshlink/src/**/*.kt', '**/*.gradle.kts') }}
@@ -181,7 +181,7 @@ jobs:
         run: echo "version=$(xcodebuild -version | head -1 | awk '{print $2}')" >> "$GITHUB_OUTPUT"
 
       - name: Cache WebDriverAgent build
-        uses: actions/cache@v5
+        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5
         with:
           path: /tmp/wda-cache
           key: wda-${{ runner.os }}-${{ env.MAESTRO_RUNNER_VERSION }}-xcode${{ steps.xcode.outputs.version }}
@@ -269,14 +269,14 @@ jobs:
       # ── Upload reports ────────────────────────────────────────────────
       - name: Publish JUnit report
         if: success() || failure()
-        uses: mikepenz/action-junit-report@v6
+        uses: mikepenz/action-junit-report@bccf2e31636835cf0874589931c4116687171386 # v6
         with:
           report_paths: 'reports/ios/junit-report.xml'
           check_name: 'iOS E2E Results'
 
       - name: Upload E2E reports
         if: success() || failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: ios-e2e-reports
           path: reports/ios/

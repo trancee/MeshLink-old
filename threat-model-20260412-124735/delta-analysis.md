@@ -359,4 +359,4 @@ The following existing threat model items were verified against current code:
 | 2 | FIND-NEW-04 | Low | Low | ✅ **Fixed** — 3× `contentEquals` → `constantTimeEquals` |
 | 3 | FIND-NEW-03 | Low | Medium | ✅ **Fixed** — `checkRelayRate()` added to broadcast reflooding |
 | 4 | FIND-NEW-01 | Medium | High | ✅ **Fixed** — POSIX `rw-------` on JVM, `chmod 0600` on Linux |
-| 5 | FIND-NEW-05 | Low | Info | Open — Pin GitHub Actions by SHA |
+| 5 | FIND-NEW-05 | Low | Info | ✅ **Fixed** — All 51 action refs SHA-pinned across 4 workflows |
