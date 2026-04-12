@@ -20,9 +20,9 @@ internal class PeerQueryService(
 
     fun peerDetail(peerIdHex: String): PeerDetail? {
         val peerId = ByteArrayKey(peerIdHex.toBytes())
-        val state = routingEngine.presenceState(peerId) ?: return null
+        val state = routingEngine.presence.state(peerId) ?: return null
         val route = routingEngine.bestRoute(peerId)
-        val connectedIds = routingEngine.connectedPeerIds()
+        val connectedIds = routingEngine.presence.connectedPeerIds()
         val pubKey = securityEngine?.peerPublicKey(peerId)
         return PeerDetail(
             peerIdHex = peerIdHex,
@@ -38,11 +38,11 @@ internal class PeerQueryService(
     }
 
     fun allPeerDetails(): List<PeerDetail> {
-        val allIds = routingEngine.allPeerIds()
-        val connectedIds = routingEngine.connectedPeerIds()
+        val allIds = routingEngine.presence.allPeerIds()
+        val connectedIds = routingEngine.presence.connectedPeerIds()
         val allRoutes = routingEngine.allBestRoutes().associateBy { it.destination }
         return allIds.mapNotNull { peerId ->
-            val state = routingEngine.presenceState(peerId) ?: return@mapNotNull null
+            val state = routingEngine.presence.state(peerId) ?: return@mapNotNull null
             val route = allRoutes[peerId]
             val pubKey = securityEngine?.peerPublicKey(peerId)
             PeerDetail(

@@ -28,7 +28,7 @@ class RoutingEngine(
     private val keepaliveIntervalMillis: Long = 15_000L,
 ) {
     private val routingTable = RoutingTable(expiryMillis = routeCacheTtlMillis, clock = clock)
-    private val presenceTracker = PresenceTracker()
+    val presence: PresenceTracker = PresenceTracker()
     private val dedup = DedupSet(capacity = dedupCapacity, clock = clock)
     private val costCalculator = RouteCostCalculator(
         clock = clock,
@@ -55,14 +55,8 @@ class RoutingEngine(
 
     // ── Presence ──────────────────────────────────────────────────
 
-    fun peerSeen(peerId: ByteArrayKey) = presenceTracker.peerSeen(peerId)
-    fun markDisconnected(peerId: ByteArrayKey) = presenceTracker.markDisconnected(peerId)
-    fun presenceState(peerId: ByteArrayKey): PresenceState? = presenceTracker.state(peerId)
-    fun connectedPeerIds(): Set<ByteArrayKey> = presenceTracker.connectedPeerIds()
-    fun allPeerIds(): Set<ByteArrayKey> = presenceTracker.allPeerIds()
-
     fun sweepPresence(seenPeers: Set<ByteArrayKey>): Set<ByteArrayKey> {
-        val evicted = presenceTracker.sweep(seenPeers)
+        val evicted = presence.sweep(seenPeers)
         for (peerId in evicted) {
             costCalculator.removePeer(peerId)
         }
@@ -97,7 +91,7 @@ class RoutingEngine(
     }
 
     fun resolveNextHop(destination: ByteArrayKey): NextHopResult {
-        if (destination in presenceTracker.allPeerIds()) {
+        if (destination in presence.allPeerIds()) {
             return NextHopResult.Direct(destination)
         }
         val route = routingTable.bestRoute(destination)
@@ -147,8 +141,8 @@ class RoutingEngine(
         fromPeerId: ByteArrayKey,
         @Suppress("UNUSED_PARAMETER") senderSeqNo: UShort,
     ): List<ByteArray> {
-        val isNew = presenceTracker.state(fromPeerId) == null
-        presenceTracker.peerSeen(fromPeerId)
+        val isNew = presence.state(fromPeerId) == null
+        presence.peerSeen(fromPeerId)
 
         if (!isNew) return emptyList()
 
@@ -263,8 +257,8 @@ class RoutingEngine(
     // ── Health ─────────────────────────────────────────────
 
     val routeCount: Int get() = routingTable.size()
-    val peerCount: Int get() = presenceTracker.allPeerIds().size
-    val connectedPeerCount: Int get() = presenceTracker.connectedPeerIds().size
+    val peerCount: Int get() = presence.allPeerIds().size
+    val connectedPeerCount: Int get() = presence.connectedPeerIds().size
     val dedupSize: Int get() = dedup.size()
     fun avgCost(): Double = routingTable.avgCost()
 
@@ -293,7 +287,7 @@ class RoutingEngine(
 
     fun clear() {
         routingTable.clear()
-        presenceTracker.clear()
+        presence.clear()
         dedup.clear()
         nextHopFailures.clear()
         nextHopSuccesses.clear()

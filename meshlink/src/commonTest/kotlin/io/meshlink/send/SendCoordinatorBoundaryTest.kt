@@ -59,7 +59,7 @@ class SendCoordinatorBoundaryTest {
         )
 
         // Make remote peer known and routable
-        routingEngine.peerSeen(remotePeerId.toKey())
+        routingEngine.presence.peerSeen(remotePeerId.toKey())
 
         val sendPolicyChain = SendPolicyChain(
             bufferCapacity = config.bufferCapacity,

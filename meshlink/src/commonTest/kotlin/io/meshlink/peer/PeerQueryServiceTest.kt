@@ -43,7 +43,7 @@ class PeerQueryServiceTest {
     fun knownPeerReturnsPeerDetail() {
         val (service, routing) = setup()
         val peerKey = ByteArray(12) { 0xBB.toByte() }.toKey()
-        routing.peerSeen(peerKey)
+        routing.presence.peerSeen(peerKey)
 
         val detail = service.peerDetail(peerHex(0xBB.toByte()))
         assertNotNull(detail)
@@ -56,8 +56,8 @@ class PeerQueryServiceTest {
         val (service, routing) = setup()
         val neighbor = ByteArray(12) { 0xBB.toByte() }.toKey()
         val destination = ByteArray(12) { 0xCC.toByte() }.toKey()
-        routing.peerSeen(neighbor)
-        routing.peerSeen(destination)
+        routing.presence.peerSeen(neighbor)
+        routing.presence.peerSeen(destination)
         routing.addRoute(destination, neighbor, 3.5, 1u)
 
         val detail = service.peerDetail(peerHex(0xCC.toByte()))
@@ -76,8 +76,8 @@ class PeerQueryServiceTest {
     @Test
     fun allPeerDetailsReturnsAllKnownPeers() {
         val (service, routing) = setup()
-        routing.peerSeen(ByteArray(12) { 0xBB.toByte() }.toKey())
-        routing.peerSeen(ByteArray(12) { 0xCC.toByte() }.toKey())
+        routing.presence.peerSeen(ByteArray(12) { 0xBB.toByte() }.toKey())
+        routing.presence.peerSeen(ByteArray(12) { 0xCC.toByte() }.toKey())
 
         val details = service.allPeerDetails()
         assertEquals(2, details.size)
@@ -87,7 +87,7 @@ class PeerQueryServiceTest {
     fun peerWithFailuresReportsFailureRate() {
         val (service, routing) = setup()
         val peer = ByteArray(12) { 0xBB.toByte() }.toKey()
-        routing.peerSeen(peer)
+        routing.presence.peerSeen(peer)
         routing.recordNextHopFailure(peer)
         routing.recordNextHopSuccess(peer)
 

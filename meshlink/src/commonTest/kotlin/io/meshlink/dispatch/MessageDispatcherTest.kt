@@ -303,7 +303,7 @@ class MessageDispatcherTest {
         val rateLimitPolicy = RateLimitPolicy(config) { 0L }
 
         // Make peerB "present" so routing succeeds
-        routingEngine.peerSeen(peerB.toKey())
+        routingEngine.presence.peerSeen(peerB.toKey())
 
         val dispatcher = MessageDispatcher(
             securityEngine = null,

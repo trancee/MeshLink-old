@@ -35,7 +35,7 @@ class RoutingEngineTest {
     @Test
     fun directPeerResolvedWithoutRouteTable() {
         val re = engine()
-        re.peerSeen(key("peer1"))
+        re.presence.peerSeen(key("peer1"))
         val result = re.resolveNextHop(key("peer1"))
         assertIs<NextHopResult.Direct>(result)
         assertEquals(key("peer1"), result.peerId)
@@ -59,7 +59,7 @@ class RoutingEngineTest {
     @Test
     fun directPeerPreferredOverRoute() {
         val re = engine()
-        re.peerSeen(key("peer1"))
+        re.presence.peerSeen(key("peer1"))
         re.addRoute(key("peer1"), key("relay"), 5.0, 1u)
         val result = re.resolveNextHop(key("peer1"))
         assertIs<NextHopResult.Direct>(result)
@@ -95,11 +95,11 @@ class RoutingEngineTest {
     @Test
     fun sweepEvictsMissingPeers() {
         val re = engine()
-        re.peerSeen(key("peer1"))
-        re.peerSeen(key("peer2"))
+        re.presence.peerSeen(key("peer1"))
+        re.presence.peerSeen(key("peer2"))
         // First sweep with only peer1 seen: peer2 → DISCONNECTED
         re.sweepPresence(setOf(key("peer1")))
-        assertEquals(PresenceState.DISCONNECTED, re.presenceState(key("peer2")))
+        assertEquals(PresenceState.DISCONNECTED, re.presence.state(key("peer2")))
         // Second sweep without peer2: peer2 → evicted
         val presenceEvicted = re.sweepPresence(setOf(key("peer1")))
         assertTrue(key("peer2") in presenceEvicted)
@@ -109,11 +109,11 @@ class RoutingEngineTest {
     @Test
     fun connectedVsAllPeerIds() {
         val re = engine()
-        re.peerSeen(key("peer1"))
-        re.peerSeen(key("peer2"))
-        re.markDisconnected(key("peer2"))
-        assertEquals(setOf(key("peer1")), re.connectedPeerIds())
-        assertEquals(setOf(key("peer1"), key("peer2")), re.allPeerIds())
+        re.presence.peerSeen(key("peer1"))
+        re.presence.peerSeen(key("peer2"))
+        re.presence.markDisconnected(key("peer2"))
+        assertEquals(setOf(key("peer1")), re.presence.connectedPeerIds())
+        assertEquals(setOf(key("peer1"), key("peer2")), re.presence.allPeerIds())
     }
 
     // ── 7. Health ─────────────────────────────────────────────────
@@ -121,8 +121,8 @@ class RoutingEngineTest {
     @Test
     fun healthMetricsReflectState() {
         val re = engine()
-        re.peerSeen(key("peer1"))
-        re.peerSeen(key("peer2"))
+        re.presence.peerSeen(key("peer1"))
+        re.presence.peerSeen(key("peer2"))
         re.addRoute(key("dest1"), key("relay"), 3.0, 1u)
         assertEquals(2, re.peerCount)
         assertEquals(2, re.connectedPeerCount)
@@ -135,7 +135,7 @@ class RoutingEngineTest {
     @Test
     fun clearResetsAllState() {
         val re = engine()
-        re.peerSeen(key("peer1"))
+        re.presence.peerSeen(key("peer1"))
         re.addRoute(key("dest1"), key("relay"), 2.0, 1u)
         re.isDuplicate(key("msg1"))
 
@@ -184,7 +184,7 @@ class RoutingEngineTest {
         re.recordLinkMeasurement(peer, rssi = -80, lossRate = 0.1)
 
         // Use Babel Update to install a route — cost should incorporate link quality
-        re.peerSeen(peer)
+        re.presence.peerSeen(peer)
         val key = ByteArray(32) { 0x11 }
         re.handleUpdate(peer, dest, metric = 1u, seqNo = 1u, publicKey = key)
 
@@ -242,7 +242,7 @@ class RoutingEngineTest {
         val peer = peerId(0xB0)
         val re = RoutingEngine(local, clock = { 1000L })
 
-        re.peerSeen(peer)
+        re.presence.peerSeen(peer)
         re.recordLinkMeasurement(peer, rssi = -60, lossRate = 0.0)
         assertTrue(re.computeLinkCost(peer) > RouteCostCalculator.DEFAULT_COST)
 
@@ -286,7 +286,7 @@ class RoutingEngineTest {
         val destKey = ByteArray(32) { (0xDD + it).toByte() }
         val re = RoutingEngine(local, clock = { 1000L })
 
-        re.peerSeen(neighbor)
+        re.presence.peerSeen(neighbor)
         val propagated = re.handleUpdate(neighbor, dest, metric = 2u, seqNo = 1u, publicKey = destKey)
 
         assertNotNull(propagated, "Should propagate public key")
@@ -303,7 +303,7 @@ class RoutingEngineTest {
         val key = ByteArray(32) { 0x11 }
         val re = RoutingEngine(local, clock = { 1000L })
 
-        re.peerSeen(neighbor)
+        re.presence.peerSeen(neighbor)
         re.handleUpdate(neighbor, dest, metric = 5u, seqNo = 10u, publicKey = key)
         val route1 = re.bestRoute(dest)!!
 
@@ -321,7 +321,7 @@ class RoutingEngineTest {
         val key = ByteArray(32) { 0x11 }
         val re = RoutingEngine(local, clock = { 1000L })
 
-        re.peerSeen(neighbor)
+        re.presence.peerSeen(neighbor)
         re.handleUpdate(neighbor, dest, metric = 5u, seqNo = 1u, publicKey = key)
 
         // Newer seqno should be accepted even with worse metric
@@ -367,8 +367,8 @@ class RoutingEngineTest {
         val dest = peerId(4)
         val key = ByteArray(32) { 0x11 }
         val re = RoutingEngine(local, clock = { 1000L })
-        re.peerSeen(neighbor1)
-        re.peerSeen(neighbor2)
+        re.presence.peerSeen(neighbor1)
+        re.presence.peerSeen(neighbor2)
 
         // Install route via neighbor1 with metric 3 (becomes FD)
         re.handleUpdate(neighbor1, dest, metric = 3u, seqNo = 1u, publicKey = key)
@@ -388,8 +388,8 @@ class RoutingEngineTest {
         val dest = peerId(4)
         val key = ByteArray(32) { 0x11 }
         val re = RoutingEngine(local, clock = { 1000L })
-        re.peerSeen(neighbor1)
-        re.peerSeen(neighbor2)
+        re.presence.peerSeen(neighbor1)
+        re.presence.peerSeen(neighbor2)
 
         // Install route with metric 10 (FD = 10 + link cost)
         re.handleUpdate(neighbor1, dest, metric = 10u, seqNo = 1u, publicKey = key)
@@ -408,7 +408,7 @@ class RoutingEngineTest {
         val dest = peerId(3)
         val key = ByteArray(32) { 0x11 }
         val re = RoutingEngine(local, clock = { 1000L })
-        re.peerSeen(neighbor)
+        re.presence.peerSeen(neighbor)
 
         re.handleUpdate(neighbor, dest, metric = 5u, seqNo = 1u, publicKey = key)
         assertNotNull(re.bestRoute(dest))
@@ -438,7 +438,7 @@ class RoutingEngineTest {
         val dest = peerId(3)
         val key = ByteArray(32) { 0x22 }
         val re = RoutingEngine(local, clock = { 1000L })
-        re.peerSeen(neighbor)
+        re.presence.peerSeen(neighbor)
         re.handleUpdate(neighbor, dest, metric = 5u, seqNo = 1u, publicKey = key)
 
         val updates = re.buildFullUpdateSet()

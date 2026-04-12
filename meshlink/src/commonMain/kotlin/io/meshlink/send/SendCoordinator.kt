@@ -79,7 +79,7 @@ internal class SendCoordinator(
                 Result.failure(IllegalStateException("Broadcast rate limit exceeded"))
             }
             is BroadcastDecision.Proceed -> {
-                for (peerId in routingEngine.allPeerIds()) {
+                for (peerId in routingEngine.presence.allPeerIds()) {
                     scope.launch { transportSend(peerId.bytes, decision.encodedFrame) }
                 }
                 Result.success(MessageId.fromBytes(decision.messageId))

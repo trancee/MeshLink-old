@@ -135,7 +135,7 @@ internal class MessageDispatcher(
 
     private fun handleKeepalive(fromPeerId: ByteArray, data: ByteArray) {
         WireCodec.decodeKeepalive(data)
-        routingEngine.peerSeen(fromPeerId.toKey())
+        routingEngine.presence.peerSeen(fromPeerId.toKey())
     }
 
     private suspend fun handleHandshake(fromPeerId: ByteArray, data: ByteArray) {
@@ -302,7 +302,7 @@ internal class MessageDispatcher(
             )
             val senderId = fromPeerId.toKey()
             val originId = broadcast.origin.toKey()
-            for (peerId in routingEngine.allPeerIds()) {
+            for (peerId in routingEngine.presence.allPeerIds()) {
                 if (peerId != senderId && validator.checkRelayRate(originId, peerId)) {
                     sendFrame(peerId.bytes, reflooded)
                 }

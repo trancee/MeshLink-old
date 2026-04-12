@@ -66,7 +66,7 @@ class MeshStateManagerTest {
     fun snapshotReflectsConnectedPeers() {
         val (manager, engines) = createManager()
         val peer = ByteArray(12) { 0xBB.toByte() }.toKey()
-        engines.routingEngine.peerSeen(peer)
+        engines.routingEngine.presence.peerSeen(peer)
 
         val health = manager.snapshot()
         assertEquals(1, health.connectedPeers)
@@ -79,7 +79,7 @@ class MeshStateManagerTest {
     fun sweepReturnsEvictedPeerHexIds() {
         val (manager, engines) = createManager()
         val peer = ByteArray(12) { 0xBB.toByte() }
-        engines.routingEngine.peerSeen(peer.toKey())
+        engines.routingEngine.presence.peerSeen(peer.toKey())
 
         // First sweep: miss → DISCONNECTED (2-sweep hardening)
         val first = manager.sweep(emptySet())
@@ -121,7 +121,7 @@ class MeshStateManagerTest {
     fun clearAllResetsEngineState() {
         val (manager, engines) = createManager()
         val peer = ByteArray(12) { 0xBB.toByte() }.toKey()
-        engines.routingEngine.peerSeen(peer)
+        engines.routingEngine.presence.peerSeen(peer)
         assertEquals(1, manager.snapshot().connectedPeers)
 
         manager.clearAll()

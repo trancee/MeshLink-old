@@ -45,7 +45,7 @@ class RouteCoordinator(
 
     /** Sends Babel Hello (+ keepalive) to all connected peers. */
     suspend fun broadcastKeepalive() {
-        val connectedPeers = routingEngine.connectedPeerIds()
+        val connectedPeers = routingEngine.presence.connectedPeerIds()
         if (connectedPeers.isEmpty()) return
 
         // Send standard keepalive
@@ -64,7 +64,7 @@ class RouteCoordinator(
 
     /** Sends full routing table as Babel Updates to all connected peers. */
     suspend fun broadcastFullUpdate() {
-        val connectedPeers = routingEngine.connectedPeerIds()
+        val connectedPeers = routingEngine.presence.connectedPeerIds()
         if (connectedPeers.isEmpty()) return
 
         val updates = routingEngine.buildFullUpdateSet()

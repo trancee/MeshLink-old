@@ -50,7 +50,7 @@ class RouteCoordinatorTest {
     @Test
     fun keepalive_withPeers_sendsToAll() = runTest {
         val re = routingEngine()
-        re.peerSeen(peerA.toKey())
+        re.presence.peerSeen(peerA.toKey())
 
         val sentPeers = mutableListOf<String>()
         val rc = coordinator(re, sendFrame = { id, _ -> sentPeers.add(id.toHex()) })
@@ -62,7 +62,7 @@ class RouteCoordinatorTest {
     @Test
     fun keepalive_encodesCorrectType() = runTest {
         val re = routingEngine()
-        re.peerSeen(peerA.toKey())
+        re.presence.peerSeen(peerA.toKey())
 
         val sentData = mutableListOf<ByteArray>()
         val rc = coordinator(re, clock = { 5000L }, sendFrame = { _, data -> sentData.add(data) })
@@ -74,9 +74,9 @@ class RouteCoordinatorTest {
     @Test
     fun keepalive_multiplePeers_sendsToEach() = runTest {
         val re = routingEngine()
-        re.peerSeen(peerA.toKey())
+        re.presence.peerSeen(peerA.toKey())
         val peerB = ByteArray(12) { (it + 0x20).toByte() }
-        re.peerSeen(peerB.toKey())
+        re.presence.peerSeen(peerB.toKey())
 
         val sentPeers = mutableListOf<String>()
         val rc = coordinator(re, sendFrame = { id, _ -> sentPeers.add(id.toHex()) })

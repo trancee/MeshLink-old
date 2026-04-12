@@ -95,14 +95,14 @@ internal class PeerLifecycleManager(
 
     suspend fun onPeerLost(scope: CoroutineScope, peerId: ByteArray) {
         connectionLimiter?.remove(peerId.toKey().toString())
-        routingEngine.markDisconnected(peerId.toKey())
+        routingEngine.presence.markDisconnected(peerId.toKey())
         securityEngine?.clearPeer(peerId)
         l2capManager.closeChannel(peerId)
         emitPeerEvent(PeerEvent.Lost(peerId))
         emitHealthUpdate()
         val lostKey = peerId.toKey()
         val retraction = routingEngine.buildRetraction(lostKey)
-        for (connectedId in routingEngine.connectedPeerIds()) {
+        for (connectedId in routingEngine.presence.connectedPeerIds()) {
             if (connectedId != lostKey) {
                 scope.launch { transportSend(connectedId.bytes, retraction) }
             }
@@ -145,7 +145,7 @@ internal class PeerLifecycleManager(
         }
 
         val peerKey = peerId.toKey()
-        val isNewPeer = routingEngine.presenceState(peerKey) != PresenceState.CONNECTED
+        val isNewPeer = routingEngine.presence.state(peerKey) != PresenceState.CONNECTED
 
         if (isNewPeer && connectionLimiter != null) {
             if (!connectionLimiter.tryAdd(peerKey.toString())) {
@@ -153,7 +153,7 @@ internal class PeerLifecycleManager(
             }
         }
 
-        routingEngine.peerSeen(peerKey)
+        routingEngine.presence.peerSeen(peerKey)
 
         var handshakeMessage: ByteArray? = null
         var handshakeRateLimited = false

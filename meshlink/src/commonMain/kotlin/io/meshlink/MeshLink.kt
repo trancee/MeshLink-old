@@ -649,7 +649,7 @@ class MeshLink(
         // Broadcast to all connected peers
         val s = scope
         if (s != null) {
-            for (peerId in routingEngine.allPeerIds()) {
+            for (peerId in routingEngine.presence.allPeerIds()) {
                 s.launch { safeSend(peerId.bytes, announcement) }
             }
         }
