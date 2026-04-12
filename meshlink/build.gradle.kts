@@ -42,14 +42,14 @@ kotlin {
     listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
         target.binaries.framework {
             baseName = "MeshLink"
-            isStatic = false
+            isStatic = true
             xcf.add(this)
         }
     }
     listOf(macosArm64()).forEach { target ->
         target.binaries.framework {
             baseName = "MeshLink"
-            isStatic = false
+            isStatic = true
             xcf.add(this)
         }
     }
@@ -141,6 +141,38 @@ kotlin {
                 "-L/usr/lib/swift",
                 "-L${System.getenv("DEVELOPER_DIR") ?: "/Applications/Xcode.app/Contents/Developer"}/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$swiftPlatform",
             )
+        }
+
+        // Merge libMeshLinkCrypto.a INTO the static framework archive so
+        // consuming Xcode projects don't need to link it separately.
+        target.binaries.withType<org.jetbrains.kotlin.gradle.plugin.mpp.Framework>().configureEach {
+            val framework = this
+            val linkTaskName = framework.linkTaskProvider.name
+            val cryptoLib = staticLib
+            val cryptoDir = targetDir
+            tasks.named(linkTaskName) {
+                doLast {
+                    val frameworkBinary = framework.outputFile.resolve(framework.baseName)
+                    if (frameworkBinary.exists() && cryptoLib.exists()) {
+                        val merged = File(cryptoDir, "merged.a")
+                        val cmd = listOf(
+                            "libtool", "-static",
+                            "-o", merged.absolutePath,
+                            frameworkBinary.absolutePath,
+                            cryptoLib.absolutePath,
+                        )
+                        val proc = ProcessBuilder(cmd).redirectErrorStream(true).start()
+                        proc.waitFor()
+                        if (proc.exitValue() == 0) {
+                            merged.copyTo(frameworkBinary, overwrite = true)
+                            merged.delete()
+                            logger.lifecycle("Merged libMeshLinkCrypto.a into ${frameworkBinary.name}")
+                        } else {
+                            logger.warn("libtool merge failed: ${proc.inputStream.readBytes().decodeToString()}")
+                        }
+                    }
+                }
+            }
         }
     }
 
