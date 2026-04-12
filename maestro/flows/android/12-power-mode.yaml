@@ -1,0 +1,40 @@
+appId: io.meshlink.sample
+name: Power Mode Override
+tags:
+  - settings
+  - power
+---
+- launchApp
+
+# Go to Settings
+- tapOn:
+    text: "^Settings$"
+- waitForAnimationToEnd
+
+# Scroll to Power Management section
+- scrollUntilVisible:
+    element:
+      text: "Power Management"
+    direction: DOWN
+- assertVisible: "Current Mode"
+- assertVisible: "Override Mode"
+
+# Default is Auto
+- assertVisible: "Auto"
+
+# Switch to POWER_SAVER override
+- tapOn: "POWER_SAVER"
+
+# Verify charging toggle exists
+- scrollUntilVisible:
+    element:
+      text: "Charging"
+    direction: DOWN
+- assertVisible: "Charging"
+
+# Switch back to Auto
+- scrollUntilVisible:
+    element:
+      text: "Override Mode"
+    direction: UP
+- tapOn: "Auto"

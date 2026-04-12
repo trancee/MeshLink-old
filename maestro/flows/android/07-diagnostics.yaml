@@ -11,7 +11,7 @@ tags:
 - waitForAnimationToEnd
 - assertVisible: "Diagnostics"
 
-# Should show empty state (text includes newline, use regex)
+# Should show empty state
 - assertVisible:
     text: "No diagnostic events yet.*"
 

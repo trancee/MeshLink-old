@@ -1,0 +1,44 @@
+appId: io.meshlink.sample
+name: Memory Management
+tags:
+  - settings
+  - memory
+---
+- launchApp
+
+# Start mesh so there's state to sweep
+- runFlow: ../subflows/start-mesh.yaml
+
+# Go to Settings
+- tapOn:
+    text: "^Settings$"
+- waitForAnimationToEnd
+
+# Scroll to Memory Management section
+- scrollUntilVisible:
+    element:
+      text: "Memory Management"
+    direction: DOWN
+- assertVisible: "Buffer Usage"
+- assertVisible: "Active Transfers"
+
+# Tap Sweep Stale
+- tapOn: "Sweep Stale"
+
+# Tap Shed Memory
+- tapOn: "Shed Memory"
+
+# Return to Chat and verify log entries
+- tapOn:
+    text: "^Chat$"
+- waitForAnimationToEnd
+- swipe:
+    direction: UP
+    duration: 500
+- extendedWaitUntil:
+    visible:
+      text: ".*Sweep.*"
+    timeout: 5000
+
+# Stop mesh
+- runFlow: ../subflows/stop-mesh.yaml

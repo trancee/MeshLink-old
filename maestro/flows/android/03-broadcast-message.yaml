@@ -18,12 +18,11 @@ tags:
 - inputText: "Hello mesh network!"
 - hideKeyboard
 
-# Tap the send button — use exact match to avoid hitting "📡 Broadcast"
+# Tap the send button (shows 📡 emoji for broadcast mode)
 - tapOn:
-    text: "^Broadcast$"
+    text: "^📡$"
 
 # Verify broadcast appears in event log
-# The log entry is at the bottom of a LazyColumn — scroll down to find it
 - swipe:
     direction: UP
     duration: 500

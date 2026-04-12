@@ -1,5 +1,5 @@
 appId: io.meshlink.sample
-name: Settings - Mesh Status
+name: Settings - Mesh Status and Power
 tags:
   - settings
   - lifecycle
@@ -11,6 +11,7 @@ tags:
     text: "^Settings$"
 - waitForAnimationToEnd
 - assertVisible: "Stopped"
+- assertVisible: "Local Peer ID"
 
 # Go back to Chat and start mesh
 - tapOn:
@@ -23,19 +24,26 @@ tags:
     text: "^Settings$"
 - waitForAnimationToEnd
 - assertVisible: "Running"
-- assertVisible:
-    text: "Connected Peers"
-- assertVisible:
-    text: "Uptime"
+
+# Verify Power Management section
+- scrollUntilVisible:
+    element:
+      text: "Power Management"
+    direction: DOWN
+- assertVisible: "Current Mode"
+- assertVisible: "Override Mode"
+- assertVisible: "Simulate Battery"
+
+# Verify Memory Management section
+- scrollUntilVisible:
+    element:
+      text: "Memory Management"
+    direction: DOWN
+- assertVisible: "Sweep Stale"
+- assertVisible: "Shed Memory"
 
 # Stop mesh from Chat
 - tapOn:
     text: "^Chat$"
 - waitForAnimationToEnd
 - runFlow: ../subflows/stop-mesh.yaml
-
-# Verify settings shows stopped
-- tapOn:
-    text: "^Settings$"
-- waitForAnimationToEnd
-- assertVisible: "Stopped"

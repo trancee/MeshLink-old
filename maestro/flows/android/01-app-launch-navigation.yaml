@@ -9,16 +9,16 @@ tags:
 # Chat tab is shown by default
 - assertVisible: "MeshLink Sample"
 - assertVisible: "Mesh Health"
-- assertVisible: "Start Mesh"
+- assertVisible: "Start"
 - assertVisible: "Recipient"
 - assertVisible: "Event Log"
 
-# Navigate to Mesh tab (use index to avoid matching "Mesh Health")
+# Navigate to Mesh tab
 - tapOn:
     text: "^Mesh$"
 - waitForAnimationToEnd
 - assertVisible: "Mesh Visualizer"
-- assertVisible: "No peers discovered yet"
+- assertVisible: "Identity"
 
 # Navigate to Diagnostics tab
 - tapOn:

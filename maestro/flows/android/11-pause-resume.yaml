@@ -1,0 +1,23 @@
+appId: io.meshlink.sample
+name: Pause and Resume Mesh
+tags:
+  - lifecycle
+---
+- launchApp
+
+# Start mesh
+- runFlow: ../subflows/start-mesh.yaml
+
+# Verify Pause button is visible
+- assertVisible: "Pause"
+
+# Pause the mesh
+- tapOn: "Pause"
+- assertVisible: "Resume"
+
+# Resume the mesh
+- tapOn: "Resume"
+- assertVisible: "Pause"
+
+# Stop mesh
+- runFlow: ../subflows/stop-mesh.yaml

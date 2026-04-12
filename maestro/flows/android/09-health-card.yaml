@@ -6,15 +6,11 @@ tags:
 ---
 - launchApp
 
-# Verify all health fields are displayed on Chat screen
+# Verify health card is visible on Chat screen with compact layout
 - assertVisible: "Mesh Health"
 - assertVisible:
-    text: "Connected peers: .*"
+    text: "Peers:.*"
 - assertVisible:
-    text: "Reachable peers: .*"
+    text: "Mode:.*"
 - assertVisible:
-    text: "Power mode: .*"
-- assertVisible:
-    text: "Buffer usage: .*%"
-- assertVisible:
-    text: "Active transfers: .*"
+    text: "Buffer:.*"

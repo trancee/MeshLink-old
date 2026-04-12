@@ -11,26 +11,27 @@ tags:
 - waitForAnimationToEnd
 - assertVisible: "Config Preset"
 
-# Default preset should be Chat (Small Payload / Low Latency)
-- assertVisible: "Small Payload / Low Latency"
+# Default preset should be Chat
+- assertVisible:
+    text: "^Chat$"
+- assertVisible: "Text messages, low latency"
 
 # Switch to File Transfer preset
-- tapOn: "Large Payload / High Throughput"
-- assertVisible: "Large messages, big buffer"
+- tapOn: "File Transfer"
+- assertVisible: "Files up to 100 KB"
 
-# Switch to Power Saving preset
-- tapOn: "Minimal Resource Usage"
-- assertVisible: "Reduced resource usage"
+# Switch to Low Power preset
+- tapOn: "Low Power"
+- assertVisible: "IoT, wearables"
 
 # Switch to Sensor preset
-- tapOn: "Minimal Overhead"
-- assertVisible: "Tiny messages, long intervals"
+- tapOn:
+    text: "^Sensor$"
+- assertVisible: "Tiny readings, long intervals"
 
 # Scroll down and reset to defaults
-- swipe:
-    direction: UP
-    duration: 1000
-- swipe:
-    direction: UP
-    duration: 1000
+- scrollUntilVisible:
+    element:
+      text: "Reset to Defaults"
+    direction: DOWN
 - tapOn: "Reset to Defaults"

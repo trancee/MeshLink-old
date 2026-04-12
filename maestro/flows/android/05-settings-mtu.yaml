@@ -10,17 +10,15 @@ tags:
     text: "^Settings$"
 - waitForAnimationToEnd
 
-# Verify MTU section exists (visible without scrolling)
-- assertVisible: "MTU"
+# Verify MTU section exists
 - assertVisible:
-    text: "Current: .* bytes"
+    text: "MTU.*bytes"
 
-# Scroll down to Configuration Details
-- swipe:
-    direction: UP
-    duration: 1000
-- swipe:
-    direction: UP
-    duration: 1000
-- assertVisible: "Configuration Details"
-- assertVisible: "Power Mode"
+# Scroll down to Configuration section
+- scrollUntilVisible:
+    element:
+      text: "Configuration"
+    direction: DOWN
+- assertVisible: "Max Message Size"
+- assertVisible: "Buffer Capacity"
+- assertVisible: "Max Hops"

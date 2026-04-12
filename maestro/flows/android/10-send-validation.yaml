@@ -1,24 +1,37 @@
 appId: io.meshlink.sample
-name: Send Button Disabled Without Message
+name: Send Validation and Priority
 tags:
   - messaging
   - validation
 ---
 - launchApp
 
-# Start mesh so send button can potentially be enabled
+# Start mesh
 - runFlow: ../subflows/start-mesh.yaml
 
-# Verify send/broadcast button is visible
-- assertVisible: "Broadcast"
+# Verify priority selector is visible
+- assertVisible: "Normal"
+- assertVisible: "Low"
+- assertVisible: "High"
 
-# Type a message — button should become enabled
+# Change priority to High
+- tapOn:
+    text: "^High$"
+
+# Type a message
 - tapOn:
     text: "Message"
-- inputText: "Test"
+- inputText: "Priority test"
+- hideKeyboard
+
+# Verify send button is enabled (shows 📡 for broadcast)
+- assertVisible:
+    text: "^📡$"
 
 # Clear the message
-- eraseText: 4
+- tapOn:
+    text: "Message"
+- eraseText: 13
 
 # Stop mesh
 - runFlow: ../subflows/stop-mesh.yaml

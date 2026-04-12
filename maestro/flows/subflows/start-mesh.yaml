@@ -3,12 +3,12 @@ name: Start Mesh
 tags:
   - subflow
 ---
-- tapOn: "Start Mesh"
+- tapOn: "Start"
 # If permissions are already granted (CI pre-grants via adb/simctl),
-# "Stop Mesh" appears immediately. If not (local dev first launch),
+# "Stop" appears immediately. If not (local dev first launch),
 # a permission dialog blocks — tap through it then verify.
 - runFlow:
     when:
-      notVisible: "Stop Mesh"
+      notVisible: "Stop"
     file: grant-permissions.yaml
-- assertVisible: "Stop Mesh"
+- assertVisible: "Stop"
