@@ -1,5 +1,7 @@
 package io.meshlink.transfer
 
+import io.meshlink.power.PowerMode
+
 /**
  * Determines effective chunk payload size based on power mode and MTU.
  */
@@ -9,7 +11,6 @@ internal class ChunkSizePolicy(
     private val balancedMaxPayload: Int = 4096,
     private val powerSaverMaxPayload: Int = 1024,
 ) {
-    enum class PowerMode { PERFORMANCE, BALANCED, POWER_SAVER }
 
     /**
      * Effective chunk payload size for the given power mode and negotiated MTU.

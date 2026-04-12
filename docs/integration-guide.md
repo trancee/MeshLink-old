@@ -391,7 +391,7 @@ launch {
 ```
 
 See [API Reference § Diagnostics](api-reference.md#diagnostics) for
-`DiagnosticEvent` fields and the complete list of 21 diagnostic codes.
+`DiagnosticEvent` fields and the complete list of 22 diagnostic codes.
 
 ### Mesh Health Snapshots
 

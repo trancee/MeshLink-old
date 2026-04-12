@@ -426,7 +426,7 @@ list for loop detection.
 
 ```mermaid
 ---
-title: "Routed Message (0x0A)"
+title: "Routed Message (0x0A) — schematic, not byte-accurate for variable-length fields"
 ---
 packet
 0-7: "0x0A"

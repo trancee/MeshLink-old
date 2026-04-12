@@ -1,6 +1,6 @@
 package io.meshlink.transfer
 
-import io.meshlink.transfer.TransferScheduler.PowerMode
+import io.meshlink.power.PowerMode
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

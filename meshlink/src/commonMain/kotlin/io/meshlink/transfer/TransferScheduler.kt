@@ -1,5 +1,7 @@
 package io.meshlink.transfer
 
+import io.meshlink.power.PowerMode
+
 /**
  * Round-robin scheduler for interleaving concurrent outbound transfers.
  * Ensures fair bandwidth distribution across multiple transfers.
@@ -9,7 +11,6 @@ internal class TransferScheduler(
     private val maxConcurrentBalanced: Int = 4,
     private val maxConcurrentPowerSaver: Int = 1,
 ) {
-    enum class PowerMode { PERFORMANCE, BALANCED, POWER_SAVER }
 
     /**
      * Represents a scheduled transfer with its key and chunk allocation.

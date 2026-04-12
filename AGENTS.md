@@ -123,7 +123,7 @@ diagnostics.
 **File size guideline:** Keep production files under **500 lines**. Test files
 may be longer (golden vector suites, integration scenarios). If a file exceeds
 500 lines, propose a logical split before adding more code. Current exceptions:
-`MeshLink.kt` (~1,080 lines — tracked in #54 for decomposition),
+`MeshLink.kt` (~860 lines),
 platform BLE transports (~800 lines each — inherently monolithic due to
 platform callback structure), and pure-Kotlin crypto primitives (~550 lines
 each — algorithmic, not decomposable).
@@ -178,7 +178,7 @@ layout. Key points for agents:
 
 | File | Purpose |
 |---|---|
-| `MeshLink.kt` | Main orchestrator (~820 lines) — start here |
+| `MeshLink.kt` | Main orchestrator (~860 lines) — start here |
 | `MeshLinkApi.kt` | Public API interface (all methods consumers call) |
 | `MeshLinkConfig.kt` | 40+ config fields with DSL builder and presets |
 | `WireCodec.kt` | Binary encode/decode + message type constants |
