@@ -97,70 +97,6 @@ struct MeshVisualizerView: View {
             Text(label).font(.caption2)
         }
     }
-        HStack(spacing: 8) {
-            badge("Peers: \(viewModel.connectedPeers)")
-            badge("Mode: \(viewModel.powerMode)")
-        }
-    }
-
-    private var identityCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Identity").font(.headline)
-            Text("Peer ID: \(String(viewModel.localPeerId.prefix(16)))…")
-                .font(.system(.caption, design: .monospaced))
-            if let key = viewModel.localPublicKey {
-                Text("Public Key: \(String(key.prefix(16)))…")
-                    .font(.system(.caption, design: .monospaced))
-            }
-            HStack(spacing: 12) {
-                Button("🔑 Rotate Identity") { viewModel.rotateIdentity() }
-                    .font(.caption)
-                if viewModel.keyChangeCount > 0 {
-                    Text("\(viewModel.keyChangeCount) key change(s)")
-                        .font(.caption2).foregroundColor(.red)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
-    }
-        HStack(spacing: 12) {
-            badge(
-                label: "\(viewModel.discoveredPeers.count) peer\(viewModel.discoveredPeers.count == 1 ? "" : "s")",
-                systemImage: "antenna.radiowaves.left.and.right",
-                tint: .blue
-            )
-            badge(
-                label: viewModel.powerMode,
-                systemImage: "bolt.fill",
-                tint: powerModeTint
-            )
-            badge(
-                label: viewModel.isRunning ? "Running" : "Stopped",
-                systemImage: viewModel.isRunning ? "checkmark.circle.fill" : "xmark.circle.fill",
-                tint: viewModel.isRunning ? .green : .secondary
-            )
-        }
-    }
-
-    private func badge(label: String, systemImage: String, tint: Color) -> some View {
-        Label(label, systemImage: systemImage)
-            .font(.caption.weight(.medium))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(tint.opacity(0.15), in: Capsule())
-            .foregroundStyle(tint)
-    }
-
-    private var powerModeTint: Color {
-        switch viewModel.powerMode {
-        case "LOW_POWER": return .green
-        case "BALANCED":  return .blue
-        case "AGGRESSIVE": return .orange
-        default:           return .secondary
-        }
-    }
 
     // MARK: - Empty State
 
@@ -245,30 +181,6 @@ struct MeshVisualizerView: View {
         }
         .frame(height: 320)
         .padding()
-    }
-
-    // MARK: - Legend
-
-    private var legend: some View {
-        VStack(spacing: 6) {
-            Divider()
-            HStack(spacing: 16) {
-                legendItem(color: .green, label: "Strong")
-                legendItem(color: .yellow, label: "Moderate")
-                legendItem(color: .red, label: "Weak")
-            }
-            .font(.caption2)
-        }
-    }
-
-    private func legendItem(color: Color, label: String) -> some View {
-        HStack(spacing: 4) {
-            RoundedRectangle(cornerRadius: 2)
-                .fill(color)
-                .frame(width: 16, height: 4)
-            Text(label)
-                .foregroundStyle(.secondary)
-        }
     }
 
     // MARK: - Layout Helpers
