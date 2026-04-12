@@ -40,6 +40,24 @@ The primary interface for all mesh networking operations. Implemented by
 | `fun send(recipient: ByteArray, payload: ByteArray, priority: Byte = 0): Result<SendResult>` | Sends an encrypted unicast message. `recipient` is a 12-byte peer ID. `priority` controls buffer eviction order (`-1` low, `0` normal, `1` high; default `0`). Returns `SendResult.Sent` when transmission starts, or `SendResult.Queued` when the message is deferred (paused or route pending). Fails if rate-limited, circuit breaker tripped, or buffer full. |
 | `fun broadcast(payload: ByteArray, maxHops: UByte, priority: Byte = 0): Result<MessageId>` | Broadcasts an unencrypted message to all peers within `maxHops` radius. `priority` controls buffer eviction order (default `0`). Returns the `MessageId`. |
 
+**Send pipeline overview:**
+
+```mermaid
+flowchart LR
+    Send["send()"] --> Policy{"Rate limit?\nBuffer full?\nCircuit breaker?"}
+    Policy -->|Fail| Err["Result.failure"]
+    Policy -->|Pass| Route{"Route\nexists?"}
+    Route -->|No| Queue["Queued\n(route pending)"]
+    Route -->|Yes| Seal["Noise K\nE2E seal"]
+    Seal --> Chunk["Chunk"]
+    Chunk --> HopEnc["Noise XX\nhop encrypt"]
+    HopEnc --> BLE["BLE\ntransmit"]
+
+    style Err fill:#f8d7da,stroke:#dc3545
+    style Queue fill:#fff3cd,stroke:#ffc107
+    style BLE fill:#d4edda,stroke:#28a745
+```
+
 ### Event Streams
 
 All event streams are Kotlin `Flow` instances. Collect them in a coroutine
@@ -535,6 +553,29 @@ enum class DeliveryOutcome {
 | `FAILED_BUFFER_FULL` | Outbound buffer capacity was exceeded. |
 | `FAILED_PEER_OFFLINE` | Destination peer is no longer reachable. |
 | `FAILED_DELIVERY_TIMEOUT` | End-to-end delivery ACK was not received within the deadline. |
+
+**Delivery outcome flow:**
+
+```mermaid
+flowchart TD
+    Send["send()"] --> Sent{"Transmission\nstarted?"}
+    Sent -->|No| Fail1["FAILED_NO_ROUTE\nFAILED_BUFFER_FULL"]
+    Sent -->|Yes| InFlight["In-flight transfer"]
+    InFlight --> ChunkAck{"All chunks\nACKed?"}
+    ChunkAck -->|Timeout| Fail2["FAILED_ACK_TIMEOUT"]
+    ChunkAck -->|Hop limit| Fail3["FAILED_HOP_LIMIT"]
+    ChunkAck -->|Yes| WaitDAck["Waiting for\ndelivery ACK"]
+    WaitDAck -->|Received| OK["CONFIRMED"]
+    WaitDAck -->|Timeout| Fail4["FAILED_DELIVERY_TIMEOUT"]
+    WaitDAck -->|Peer gone| Fail5["FAILED_PEER_OFFLINE"]
+
+    style OK fill:#d4edda,stroke:#28a745
+    style Fail1 fill:#f8d7da,stroke:#dc3545
+    style Fail2 fill:#f8d7da,stroke:#dc3545
+    style Fail3 fill:#f8d7da,stroke:#dc3545
+    style Fail4 fill:#f8d7da,stroke:#dc3545
+    style Fail5 fill:#f8d7da,stroke:#dc3545
+```
 
 ---
 

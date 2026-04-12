@@ -1057,6 +1057,19 @@ See [diagrams.md § Noise XX Handshake](diagrams.md#5-noise-xx-handshake) for th
 
 A malicious relay could record and replay a `RoutedMessage` envelope. To prevent this, the E2E encrypted payload includes a **replay counter** (uint64) per sender. The recipient maintains a **64-counter sliding window** per sender (DTLS-style, per RFC 6347 §4.1.2.6): track the highest-seen counter N and a 64-bit bitmap for counters [N-63, N]. Accept any counter in this range whose bit is unset. Reject counters < N-63 as too old, or any counter whose bit is already set as replayed. This tolerates message reordering from multi-path routing (gap typically 1-3 messages) while maintaining replay protection. The replay counter store is **global across all connections**, keyed by the sender's Ed25519 public key (not by connection). This prevents cross-connection replay attacks - if the same sender connects via two different relay paths, the same counter window applies. Cost: 16 bytes per sender in the peer table (8 bytes highest counter + 8 bytes bitmap).
 
+```mermaid
+flowchart LR
+    subgraph Window["Sliding Window (64 bits)"]
+        direction LR
+        Old["Counters < N-63\n❌ Rejected (too old)"] ~~~ Bitmap["Counters N-63 .. N\nBitmap tracks seen\n✅ Accept if bit unset\n❌ Reject if bit set"] ~~~ New["Counter > N\n✅ Accept + advance N"]
+    end
+
+    Msg["Incoming\nmessage"] --> Check{"Counter\nvalue?"}
+    Check -->|"< N-63"| Old
+    Check -->|"N-63 .. N"| Bitmap
+    Check -->|"> N"| New
+```
+
 **Persistence requirement:** Replay counter persistence uses an **asymmetric strategy** optimized for the different risk profiles of outbound vs. inbound counters:
 
 - **Outbound (sender's) counter - pre-increment persist:** The counter is written to platform secure storage (EncryptedSharedPreferences / Keychain) **before** the message is sent. Sequence: `persist(counter+1) → increment in memory → send`. If the process crashes after persist but before send, the counter jumps by 1 (the receiver's sliding window tolerates gaps). If the process crashes before persist, the counter is unchanged and the message was never sent. This eliminates any replay vulnerability window. Cost: 1 synchronous write per outbound message (~1-5ms on mobile, negligible relative to BLE latency).
@@ -1399,6 +1412,35 @@ Post-v1 mitigations:
 
 Apps should rely on `onDeliveryConfirmed` for delivery ACK verification, not SACK completion.
 
+```mermaid
+stateDiagram-v2
+    [*] --> InFlight : send() accepted
+
+    InFlight --> Progress : chunk_ack (SACK)
+    Progress --> Progress : more chunk_acks
+    Progress --> InFlight : retransmit needed
+
+    InFlight --> Confirmed : Signed delivery ACK
+    Progress --> Confirmed : Signed delivery ACK
+
+    InFlight --> Failed : Timeout / no route / buffer full
+    Progress --> Failed : Timeout / peer offline
+
+    Failed --> Tombstoned : ID tombstoned
+    Confirmed --> [*] : Terminal (exactly once)
+    Tombstoned --> [*] : Late ACKs silently dropped
+
+    note right of Progress
+        SACK = optimization hint
+        (unsigned, relay-level)
+    end note
+
+    note right of Confirmed
+        Ed25519-signed proof
+        of delivery
+    end note
+```
+
 ---
 
 ## 7. Power Management
@@ -1692,6 +1734,19 @@ events. `sentData` captures outbound frames for assertions.
 - **Library versioning:** Semver (MAJOR.MINOR.PATCH). Library version is **decoupled from protocol version** - library v3.0 may still speak protocol v1 if no wire format changes occurred.
 - **Protocol versioning:** Integer major.minor, exchanged during Noise XX handshake. Major = breaking wire format. Minor = backward-compatible feature addition.
   - **Version negotiation:** Both peers compute `min(local, remote)` deterministically after exchanging versions in the Noise XX handshake. Major mismatch → downgrade to the older version; gap exceeding one major version → disconnect. Minor mismatch → operate at `min(local, remote)` feature set. Unknown capability bits are silently ignored (`UNKNOWN_CAPABILITY_BITS` diagnostic emitted).
+
+```mermaid
+flowchart TD
+    Exchange["Exchange versions in\nNoise XX handshake"] --> Compare{"Major version\ngap?"}
+    Compare -->|"Δ = 0"| MinMinor["Use min(local.minor, remote.minor)"]
+    Compare -->|"Δ = 1"| Downgrade["Downgrade to older major\n(N-1 backward compat)"]
+    Compare -->|"Δ > 1"| Disconnect["Disconnect\n(incompatible)"]
+    MinMinor --> Ready["Negotiate capabilities\n(AND capability bytes)"]
+    Downgrade --> Ready
+
+    style Disconnect fill:#f8d7da,stroke:#dc3545
+    style Ready fill:#d4edda,stroke:#28a745
+```
   - **N-1 backward compatibility:** Each major version MUST accept connections from the previous major version (e.g., v2 speaks v1 to v1 peers, v3 drops v1). After rollout reaches >95%, the next release may drop N-1. Major versions are rare (every 1-2 years).
 - **Change proposals:** Protocol changes are proposed via **RFC-style documents in GitHub Discussions**, reviewed by maintainers, and merged only with maintainer approval. Wire format changes require a major protocol version bump.
 - **Migration guides:** A formal migration guide is **mandatory** with every major protocol version bump. The guide covers: what changed, breaking API changes (if any), rollout timeline recommendation, wire format diff summary. Minor version bumps require only a changelog entry.

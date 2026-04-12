@@ -210,6 +210,24 @@ If no proactive route exists when `send()` is called, a fallback route
 discovery floods a Hello to all neighbors, triggering Update responses
 that install the needed route (typically 1–3 seconds for ≤ 5 hops).
 
+```mermaid
+sequenceDiagram
+    participant A as Peer A
+    participant B as Peer B (relay)
+    participant C as Peer C
+
+    Note over A,B: A discovers B via BLE
+    A->>B: Hello (seqNo=1)
+    Note over B: New neighbor → send routes
+    B->>A: Update(dest=C, metric=1, key=C_pub)
+    Note over A: Route installed: C via B
+
+    A->>B: RoutedMessage(dest=C, encrypted)
+    B->>C: Forward (re-encrypted)
+    C-->>B: DeliveryACK
+    B-->>A: DeliveryACK
+```
+
 ### Route Cache Tuning
 
 ```kotlin
@@ -268,6 +286,48 @@ mode flapping. Upward transitions and charging are immediate.
 | POWER_SAVER | 1,024 bytes       |
 
 The effective chunk size is `min(modeMax, mtu - 17)`.
+
+---
+
+## BLE Connection Establishment
+
+When MeshLink discovers a new peer, the following steps occur before
+the link is usable:
+
+```mermaid
+sequenceDiagram
+    participant C as Central (initiator)
+    participant P as Peripheral (responder)
+
+    C->>P: BLE Connect (10s timeout)
+    P-->>C: Connection established
+
+    C->>P: MTU Negotiation
+    P-->>C: Negotiated MTU (reject if < 100B)
+
+    C->>P: GATT Service Discovery (10s timeout)
+    P-->>C: MeshLink service + characteristics
+
+    rect rgb(230, 240, 255)
+        Note over C,P: Noise XX Handshake (8s timeout)
+        C->>P: Message 1 (ephemeral key)
+        P->>C: Message 2 (version + capability + PSM)
+        C->>P: Message 3 (version + capability + PSM)
+        Note over C,P: Mutual authentication complete
+    end
+
+    opt Both support L2CAP
+        P->>C: PSM via GATT Control
+        C->>P: Open L2CAP channel
+        Note over C,P: Data plane upgraded to L2CAP
+    end
+
+    Note over C,P: Encrypted session ready
+```
+
+**Total budget:** 23 seconds maximum from scan to encrypted session.
+Failure at any step disconnects the peer. See
+[Design §5](design.md) for full details.
 
 ---
 

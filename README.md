@@ -10,8 +10,39 @@ A **Kotlin Multiplatform (KMP)** BLE mesh messaging library for **Android**, **i
 - **Large message transfer** — Chunking, selective ACKs (SACK), AIMD congestion control, byte-offset resume
 - **Power-aware operation** — Automatic tuning of scan duty cycle, advertising interval, and chunk sizes based on battery level
 - **L2CAP support** — High-throughput data plane with automatic GATT fallback
-- **Real-time diagnostics** — 21 diagnostic event codes, health snapshots, and Flow-based event streams
+- **Real-time diagnostics** — 22 diagnostic event codes, health snapshots, and Flow-based event streams
 - **Identity rotation** — Rotate keys with signed broadcast announcements and configurable grace periods
+
+## How It Works
+
+```mermaid
+flowchart LR
+    subgraph Sender["Sender Device"]
+        App1["App"] --> ML1["MeshLink"]
+    end
+
+    subgraph Relay["Relay Peer"]
+        ML2["MeshLink\nDecrypt hop → Re-encrypt hop\nE2E payload stays sealed"]
+    end
+
+    subgraph Recipient["Recipient Device"]
+        ML3["MeshLink"] --> App2["App"]
+    end
+
+    ML1 -->|"Noise XX\nhop-by-hop"| ML2
+    ML2 -->|"Noise XX\nhop-by-hop"| ML3
+    ML1 -.->|"Noise K\nend-to-end sealed payload"| ML3
+
+    style Sender fill:#e8f5e9,stroke:#388e3c
+    style Relay fill:#fff3e0,stroke:#f57c00
+    style Recipient fill:#e3f2fd,stroke:#1976d2
+```
+
+Messages are encrypted twice: **Noise K** seals the payload end-to-end (only the
+recipient can read it), while **Noise XX** encrypts each BLE hop independently.
+Relay peers forward opaque ciphertext — they never see plaintext. Routes are
+discovered automatically via Babel (RFC 8966). See [Design](docs/design.md) and
+[Diagrams](docs/diagrams.md) for full details.
 
 ## Platform Support
 

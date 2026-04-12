@@ -178,6 +178,54 @@ flowchart TD
 
 ---
 
+## Defense-in-Depth Layers
+
+MeshLink applies multiple overlapping controls at each trust boundary:
+
+```mermaid
+flowchart TD
+    BLE["BLE Radio\n(untrusted bytes)"] --> L1
+
+    subgraph L1["Layer 1: Transport Filtering"]
+        AppIdFilter["App ID mesh hash\n(skip non-matching ads)"]
+        MTU["MTU minimum check\n(reject < 100B)"]
+    end
+
+    L1 --> L2
+
+    subgraph L2["Layer 2: Rate Limiting & Caps"]
+        HS["Handshake rate limit\n(1/sec per MAC)"]
+        InboundCap["Max inbound sessions\n(100 concurrent)"]
+        PeerCap["Presence tracker cap\n(1000 peers LRU)"]
+        NeighborRL["Neighbor aggregate\nrate limit (100/min)"]
+    end
+
+    L2 --> L3
+
+    subgraph L3["Layer 3: Authentication"]
+        NoiseXX["Noise XX mutual auth\n(hop-by-hop)"]
+        PreHandshakeGate["Pre-handshake gate\n(block chunks before auth)"]
+    end
+
+    L3 --> L4
+
+    subgraph L4["Layer 4: Message Integrity"]
+        NoiseK["Noise K E2E unseal\n(drop on failure)"]
+        Replay["Replay guard\n(64-entry sliding window)"]
+        Dedup["Dedup set\n(100K entries, 300s TTL)"]
+        RouteCost["Route cost validation\n(clamp below link floor)"]
+    end
+
+    L4 --> App["Consuming App\n(verified messages only)"]
+
+    style L1 fill:#e3f2fd,stroke:#1976d2
+    style L2 fill:#fff3e0,stroke:#f57c00
+    style L3 fill:#fce4ec,stroke:#c62828
+    style L4 fill:#e8f5e9,stroke:#388e3c
+```
+
+---
+
 ## Top abuse paths
 
 **1. Memory exhaustion via chunk flooding**
