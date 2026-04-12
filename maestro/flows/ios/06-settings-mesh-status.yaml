@@ -1,5 +1,5 @@
 appId: io.meshlink.sample
-name: "[iOS] Settings - Mesh Status"
+name: "[iOS] Settings - Status, Power, and Memory"
 tags:
   - settings
   - lifecycle
@@ -7,42 +7,37 @@ tags:
 ---
 - runFlow: ../subflows/launch-app-ios.yaml
 
-# Check settings before starting mesh
+# Check settings before starting
 - tapOn: "Settings"
-- scrollUntilVisible:
-    element:
-      text: "MESH STATUS"
-    direction: DOWN
 - assertVisible: "Stopped"
+- assertVisible: "Local Peer ID"
 
-# Go back to Chat tab — use the tab item icon to avoid hitting
-# the "Chat" label inside the segmented preset picker
-- tapOn:
-    id: "message"
-
+# Go to Chat and start mesh
+- tapOn: "Chat"
 - runFlow: ../subflows/start-mesh.yaml
 
-# Return to Settings and verify running state
+# Return to Settings and verify
 - tapOn: "Settings"
-- scrollUntilVisible:
-    element:
-      text: "Running"
-    direction: DOWN
 - assertVisible: "Running"
+
+# Power Management section
 - scrollUntilVisible:
     element:
-      text: "Reachable Peers"
+      text: "Power Management"
     direction: DOWN
+- assertVisible: "Current Mode"
+- assertVisible: "Override Mode"
+- assertVisible: "Simulate Battery"
+- assertVisible: "Charging"
 
-# Stop mesh from Chat
-- tapOn:
-    id: "message"
+# Memory Management section
+- scrollUntilVisible:
+    element:
+      text: "Memory Management"
+    direction: DOWN
+- assertVisible: "Sweep Stale"
+- assertVisible: "Shed Memory"
+
+# Stop
+- tapOn: "Chat"
 - runFlow: ../subflows/stop-mesh.yaml
-
-# Verify settings shows stopped
-- tapOn: "Settings"
-- scrollUntilVisible:
-    element:
-      text: "Stopped"
-    direction: DOWN
-- assertVisible: "Stopped"

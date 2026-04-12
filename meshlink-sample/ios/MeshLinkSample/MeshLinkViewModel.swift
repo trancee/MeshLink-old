@@ -1,19 +1,5 @@
 // MeshLinkViewModel.swift
 // MeshLink iOS Sample — ViewModel managing MeshLink lifecycle and state
-//
-// Uses `MeshLinkFactory` to create a MeshLink instance backed by
-// `IosBleTransport` (CoreBluetooth). No manual transport wiring needed.
-//
-// ## Kotlin/Native Swift Interop Notes
-//
-// | Kotlin                              | Swift (after `import MeshLink`)                 |
-// |-------------------------------------|-------------------------------------------------|
-// | `MeshLinkFactory.create(config)`    | `MeshLinkFactory.shared.create(config:)`        |
-// | `MeshLinkConfig.smallPayloadLowLatency()` | `MeshLinkConfig.companion.smallPayloadLowLatency {...}` |
-// | `PeerEvent.Found`                   | `PeerEvent.Found`                               |
-// | `PeerEvent.Lost`                    | `PeerEvent.Lost`                                |
-// | `Flow<T>.collect { ... }`           | Manual `FlowCollector` wrapper (see below)      |
-// | `ByteArray`                         | `KotlinByteArray`                               |
 
 import Foundation
 import MeshLink
@@ -35,6 +21,17 @@ struct PeerInfo: Identifiable, Equatable {
     }
 }
 
+// MARK: - Transfer State
+
+struct TransferState: Identifiable {
+    let id: String
+    var label: String
+    var fraction: Float
+    var isComplete: Bool = false
+    var isFailed: Bool = false
+    var failureReason: String?
+}
+
 // MARK: - Diagnostic Entry
 
 struct DiagnosticEntry: Identifiable {
@@ -50,10 +47,19 @@ struct DiagnosticEntry: Identifiable {
 enum ConfigPreset: String, CaseIterable, Identifiable {
     case smallPayloadLowLatency = "Chat"
     case largePayloadHighThroughput = "File Transfer"
-    case minimalResourceUsage = "Power Saver"
+    case minimalResourceUsage = "Low Power"
     case minimalOverhead = "Sensor"
 
     var id: String { rawValue }
+
+    var description: String {
+        switch self {
+        case .smallPayloadLowLatency: return "Text messages, low latency"
+        case .largePayloadHighThroughput: return "Files up to 100 KB"
+        case .minimalResourceUsage: return "IoT, wearables"
+        case .minimalOverhead: return "Tiny readings, long intervals"
+        }
+    }
 
     func makeConfig() -> MeshLinkConfig {
         switch self {
@@ -69,6 +75,43 @@ enum ConfigPreset: String, CaseIterable, Identifiable {
     }
 }
 
+// MARK: - File Envelope
+
+private let FILE_ENVELOPE_MAGIC: UInt16 = 0x464C // "FL"
+
+func buildFileEnvelope(fileName: String, fileBytes: Data) -> KotlinByteArray {
+    let nameBytes = Array(fileName.utf8)
+    let total = 4 + nameBytes.count + fileBytes.count
+    let kb = KotlinByteArray(size: Int32(total))
+    kb.set(index: 0, value: Int8(bitPattern: UInt8(FILE_ENVELOPE_MAGIC & 0xFF)))
+    kb.set(index: 1, value: Int8(bitPattern: UInt8(FILE_ENVELOPE_MAGIC >> 8)))
+    kb.set(index: 2, value: Int8(bitPattern: UInt8(nameBytes.count & 0xFF)))
+    kb.set(index: 3, value: Int8(bitPattern: UInt8(nameBytes.count >> 8)))
+    for (i, b) in nameBytes.enumerated() {
+        kb.set(index: Int32(4 + i), value: Int8(bitPattern: b))
+    }
+    for (i, b) in fileBytes.enumerated() {
+        kb.set(index: Int32(4 + nameBytes.count + i), value: Int8(bitPattern: b))
+    }
+    return kb
+}
+
+func parseFileEnvelope(_ bytes: KotlinByteArray) -> (String, Data)? {
+    guard bytes.size >= 4 else { return nil }
+    let magic = UInt16(UInt8(bitPattern: bytes.get(index: 0))) |
+                (UInt16(UInt8(bitPattern: bytes.get(index: 1))) << 8)
+    guard magic == FILE_ENVELOPE_MAGIC else { return nil }
+    let nameLen = Int(UInt8(bitPattern: bytes.get(index: 2))) |
+                  (Int(UInt8(bitPattern: bytes.get(index: 3))) << 8)
+    guard bytes.size >= 4 + nameLen else { return nil }
+    let nameData = (0..<nameLen).map { UInt8(bitPattern: bytes.get(index: Int32(4 + $0))) }
+    let fileName = String(bytes: nameData, encoding: .utf8) ?? "file"
+    let fileData = Data((0..<(Int(bytes.size) - 4 - nameLen)).map {
+        UInt8(bitPattern: bytes.get(index: Int32(4 + nameLen + $0)))
+    })
+    return (fileName, fileData)
+}
+
 // MARK: - ViewModel
 
 @MainActor
@@ -76,28 +119,53 @@ final class MeshLinkViewModel: ObservableObject {
 
     private var diagnosticCounter = 0
 
+    // ── Lifecycle ────────────────────────────────────────────────
+
     @Published var isRunning = false
+    @Published var isPaused = false
+    @Published var startTime: Date?
+
+    // ── State ────────────────────────────────────────────────────
+
     @Published var logEntries: [String] = []
-    @Published var peerCount = 0
     @Published var connectedPeers = 0
     @Published var reachablePeers = 0
-    @Published var powerMode = "BALANCED"
+    @Published var powerMode = "PERFORMANCE"
     @Published var bufferUsagePercent = 0
     @Published var activeTransfers = 0
     @Published var discoveredPeers: [PeerInfo] = []
     @Published var selectedPeerId: String?
+    @Published var diagnosticEntries: [DiagnosticEntry] = []
+    @Published var transfers: [TransferState] = []
+    @Published var keyChangeCount = 0
+
+    // ── Config ───────────────────────────────────────────────────
+
     @Published var currentPreset: ConfigPreset = .smallPayloadLowLatency
     @Published var currentMtu: Int = 185
     @Published private(set) var maxMessageSize: Int = 10_000
     @Published private(set) var bufferCapacity: Int = 524_288
-    @Published var diagnosticEntries: [DiagnosticEntry] = []
+
+    // ── File Attach ──────────────────────────────────────────────
+
+    @Published var pendingFileName: String?
+    @Published var pendingFileData: Data?
+
+    // ── MeshLink ─────────────────────────────────────────────────
 
     private var meshLink: MeshLink
 
-    init() {
-        // Enable BLE debug logging — output appears in Xcode console
-        IosBleTransport.companion.debugLogging = true
+    var localPeerId: String {
+        kotlinByteArrayToHex(meshLink.localPeerId ?? KotlinByteArray(size: 0))
+    }
 
+    var localPublicKey: String? {
+        guard let key = meshLink.localPublicKey else { return nil }
+        return kotlinByteArrayToHex(key)
+    }
+
+    init() {
+        IosBleTransport.companion.debugLogging = true
         let config = ConfigPreset.smallPayloadLowLatency.makeConfig()
         self.meshLink = MeshLinkFactory.shared.create(config: config)
         self.currentMtu = Int(config.mtu)
@@ -106,12 +174,11 @@ final class MeshLinkViewModel: ObservableObject {
         startCollectingFlows()
     }
 
-    // MARK: - Configuration
+    // ── Config ───────────────────────────────────────────────────
 
     func applyPreset(_ preset: ConfigPreset) {
         let wasRunning = isRunning
         if wasRunning { stopMesh() }
-
         currentPreset = preset
         let config = preset.makeConfig()
         meshLink = MeshLinkFactory.shared.create(config: config)
@@ -120,59 +187,71 @@ final class MeshLinkViewModel: ObservableObject {
         bufferCapacity = Int(config.bufferCapacity)
         startCollectingFlows()
         log("⚙️ Applied preset: \(preset.rawValue)")
-
         if wasRunning { startMesh() }
     }
 
     func resetToDefaults() {
         applyPreset(.smallPayloadLowLatency)
-        log("⚙️ Reset to defaults")
     }
 
-    // MARK: - Peer Selection
+    // ── Peer Queries ─────────────────────────────────────────────
 
-    func selectPeer(_ peerId: String?) {
-        selectedPeerId = peerId
-    }
+    func selectPeer(_ peerId: String?) { selectedPeerId = peerId }
 
     func peerDetail(_ peerIdHex: String) -> PeerDetail? {
-        return meshLink.peerDetail(peerIdHex: peerIdHex)
+        meshLink.peerDetail(peerIdHex: peerIdHex)
     }
 
-    // MARK: - Mesh Lifecycle
+    func peerFingerprint(_ peerIdHex: String) -> String? {
+        meshLink.peerFingerprint(peerIdHex: peerIdHex)
+    }
+
+    // ── Lifecycle ────────────────────────────────────────────────
 
     func startMesh() {
         let result = meshLink.start()
         guard result != nil else {
-            log("❌ Start failed — check Bluetooth is enabled and permissions are granted")
+            log("❌ Start failed")
             return
         }
         isRunning = true
-        log("🟢 Mesh started — scanning for peers via BLE")
+        isPaused = false
+        startTime = Date()
+        log("🟢 Mesh started")
     }
 
     func stopMesh() {
         meshLink.stop()
         isRunning = false
+        isPaused = false
+        startTime = nil
         discoveredPeers.removeAll()
-        peerCount = 0
-        connectedPeers = 0
-        reachablePeers = 0
-        activeTransfers = 0
-        bufferUsagePercent = 0
-        powerMode = "BALANCED"
+        transfers.removeAll()
+        refreshHealth()
         log("🔴 Mesh stopped")
     }
 
-    // MARK: - Messaging
+    func pauseMesh() {
+        meshLink.pause()
+        isPaused = true
+        log("⏸️ Mesh paused")
+    }
 
-    func sendMessage(to recipientHex: String, message: String) {
+    func resumeMesh() {
+        meshLink.resume()
+        isPaused = false
+        log("▶️ Mesh resumed")
+    }
+
+    // ── Messaging ────────────────────────────────────────────────
+
+    func sendMessage(to recipientHex: String, message: String, priority: Int8 = 0) {
         guard let recipientBytes = hexToKotlinByteArray(recipientHex) else {
-            log("❌ Invalid recipient hex: \(recipientHex)")
+            log("❌ Invalid recipient hex")
             return
         }
         let payloadBytes = stringToKotlinByteArray(message)
-        let result = meshLink.send(recipient: recipientBytes, payload: payloadBytes, priority: 0)
+        let result = meshLink.send(recipient: recipientBytes, payload: payloadBytes, priority: priority)
         if result != nil {
             log("📤 Sent to \(String(recipientHex.prefix(8)))…: \(message)")
         } else {
@@ -180,79 +259,111 @@ final class MeshLinkViewModel: ObservableObject {
         }
     }
 
-    func broadcastMessage(_ message: String) {
+    func broadcastMessage(_ message: String, priority: Int8 = 0) {
         let payloadBytes = stringToKotlinByteArray(message)
-        let _ = meshLink.broadcast(payload: payloadBytes, maxHops: 2, priority: 0)
+        let _ = meshLink.broadcast(payload: payloadBytes, maxHops: 2, priority: priority)
         log("📡 Broadcast: \(message)")
     }
 
-    // MARK: - Flow Collection
+    // ── File Transfer ────────────────────────────────────────────
 
-    private func startCollectingFlows() {
-        collectFlow(meshLink.messages) { [weak self] (message: Message) in
-            let senderHex = kotlinByteArrayToHex(message.senderId)
-            let text = kotlinByteArrayToString(message.payload)
-            self?.log("📨 From \(String(senderHex.prefix(8)))…: \(text)")
+    func attachFile(name: String, data: Data) {
+        if data.count > maxMessageSize {
+            log("⚠️ File too large (\(formatBytes(data.count))) — max \(formatBytes(maxMessageSize))")
+            return
         }
+        pendingFileName = name
+        pendingFileData = data
+        log("📎 Attached: \(name) (\(formatBytes(data.count)))")
+    }
 
-        collectFlow(meshLink.peers) { [weak self] (event: PeerEvent) in
-            if let found = event as? PeerEvent.Found {
-                let peerHex = kotlinByteArrayToHex(found.peerId)
-                self?.log("🔵 Peer: \(String(peerHex.prefix(8)))…")
-                self?.peerCount += 1
-                let now = Date()
-                let existing = self?.discoveredPeers.first { $0.id == peerHex }
-                let info = PeerInfo(
-                    id: peerHex,
-                    rssi: Int.random(in: -85 ... -35),
-                    lastSeen: now,
-                    firstSeen: existing?.firstSeen ?? now
-                )
-                if let idx = self?.discoveredPeers.firstIndex(where: { $0.id == peerHex }) {
-                    self?.discoveredPeers[idx].rssi = info.rssi
-                    self?.discoveredPeers[idx].lastSeen = info.lastSeen
-                } else {
-                    self?.discoveredPeers.append(info)
-                }
-            } else if let lost = event as? PeerEvent.Lost {
-                let peerHex = kotlinByteArrayToHex(lost.peerId)
-                self?.log("🔴 Lost: \(String(peerHex.prefix(8)))…")
-                self?.peerCount = max(0, (self?.peerCount ?? 1) - 1)
-                self?.discoveredPeers.removeAll { $0.id == peerHex }
-            }
-        }
+    func clearAttachment() {
+        pendingFileName = nil
+        pendingFileData = nil
+    }
 
-        collectFlow(meshLink.transferFailures) { [weak self] (failure: TransferFailure) in
-            self?.log("❌ Transfer failed: \(failure.messageId)")
-        }
-
-        collectFlow(meshLink.diagnosticEvents) { [weak self] (event: DiagnosticEvent) in
-            guard let self else { return }
-            let emoji: String
-            switch event.severity.name {
-            case "WARN":  emoji = "⚠️"
-            case "ERROR": emoji = "❌"
-            case "FATAL": emoji = "💥"
-            default:      emoji = "ℹ️"
-            }
-            let detail = (event.payload["message"] as? String) ?? ""
-            self.log("\(emoji) [\(event.code.name)] \(detail)")
-            self.diagnosticCounter += 1
-            let entry = DiagnosticEntry(
-                id: "\(event.monotonicMillis)-\(event.code.name)-\(self.diagnosticCounter)",
-                code: event.code.name,
-                severity: event.severity.name,
-                timestamp: Self.formatTimestamp(event.monotonicMillis),
-                payload: Self.formatPayload(event.payload)
-            )
-            if self.diagnosticEntries.count > 500 {
-                self.diagnosticEntries.removeFirst()
-            }
-            self.diagnosticEntries.append(entry)
+    func sendFile(to recipientHex: String, priority: Int8 = 0) {
+        guard let name = pendingFileName, let data = pendingFileData else { return }
+        guard let recipientBytes = hexToKotlinByteArray(recipientHex) else { return }
+        let envelope = buildFileEnvelope(fileName: name, fileBytes: data)
+        let result = meshLink.send(recipient: recipientBytes, payload: envelope, priority: priority)
+        if result != nil {
+            log("📤 Sending file '\(name)' (\(formatBytes(data.count)))")
+            clearAttachment()
+        } else {
+            log("❌ File send failed")
         }
     }
 
-    // MARK: - Health
+    func broadcastFile(priority: Int8 = 0) {
+        guard let name = pendingFileName, let data = pendingFileData else { return }
+        let envelope = buildFileEnvelope(fileName: name, fileBytes: data)
+        let _ = meshLink.broadcast(payload: envelope, maxHops: 2, priority: priority)
+        log("📡 Broadcast file '\(name)'")
+        clearAttachment()
+    }
+
+    // ── Identity & Trust ─────────────────────────────────────────
+
+    func rotateIdentity() {
+        let result = meshLink.rotateIdentity()
+        if result != nil {
+            let keyHex = localPublicKey ?? "?"
+            log("🔑 Identity rotated. New key: \(String(keyHex.prefix(16)))…")
+        } else {
+            log("❌ Rotate failed")
+        }
+    }
+
+    func repinKey(_ peerIdHex: String) {
+        let result = meshLink.repinKey(peerIdHex: peerIdHex)
+        if result != nil {
+            log("📌 Re-pinned key for \(peerIdHex)")
+        } else {
+            log("❌ Re-pin failed")
+        }
+    }
+
+    // ── Power Management ─────────────────────────────────────────
+
+    func updateBattery(percent: Int, isCharging: Bool) {
+        meshLink.updateBattery(batteryPercent: Int32(percent), isCharging: isCharging)
+        refreshHealth()
+        log("🔋 Battery: \(percent)%\(isCharging ? " ⚡" : "")")
+    }
+
+    func setCustomPowerMode(_ mode: String?) {
+        if let mode = mode {
+            let pm: PowerMode = switch mode {
+            case "PERFORMANCE": .performance
+            case "BALANCED": .balanced
+            case "POWER_SAVER": .powerSaver
+            default: .performance
+            }
+            meshLink.setCustomPowerMode(mode: pm)
+        } else {
+            meshLink.setCustomPowerMode(mode: nil)
+        }
+        refreshHealth()
+        log("⚡ Power mode: \(mode ?? "Auto")")
+    }
+
+    // ── Memory Management ────────────────────────────────────────
+
+    func shedMemoryPressure() {
+        let actions = meshLink.shedMemoryPressure()
+        if actions.isEmpty { log("🧹 No memory pressure to shed") }
+        else { log("🧹 Shed: \(actions.joined(separator: ", "))") }
+    }
+
+    func sweepStale() {
+        let t = meshLink.sweepStaleTransfers(maxAgeMillis: 30_000)
+        let r = meshLink.sweepStaleReassemblies(maxAgeMillis: 30_000)
+        let p = meshLink.sweepExpiredPendingMessages()
+        log("🧹 Sweep: \(t) transfers, \(r) reassemblies, \(p) pending")
+    }
+
+    // ── Health ───────────────────────────────────────────────────
 
     func refreshHealth() {
         let snapshot = meshLink.meshHealth()
@@ -263,7 +374,73 @@ final class MeshLinkViewModel: ObservableObject {
         activeTransfers = Int(snapshot.activeTransfers)
     }
 
-    // MARK: - Logging
+    // ── Flow Collection ──────────────────────────────────────────
+
+    private func startCollectingFlows() {
+        collectFlow(meshLink.messages) { [weak self] (message: Message) in
+            let senderHex = kotlinByteArrayToHex(message.senderId)
+            let parsed = parseFileEnvelope(message.payload)
+            if let (fileName, fileData) = parsed {
+                self?.log("📎 File from \(String(senderHex.prefix(8)))…: \(fileName) (\(formatBytes(fileData.count)))")
+            } else {
+                let text = kotlinByteArrayToString(message.payload)
+                self?.log("📨 From \(String(senderHex.prefix(8)))…: \(text)")
+            }
+        }
+
+        collectFlow(meshLink.peers) { [weak self] (event: PeerEvent) in
+            if let found = event as? PeerEvent.Found {
+                let peerHex = kotlinByteArrayToHex(found.peerId)
+                self?.log("🔵 Peer: \(String(peerHex.prefix(8)))…")
+                let now = Date()
+                let existing = self?.discoveredPeers.first { $0.id == peerHex }
+                let info = PeerInfo(
+                    id: peerHex, rssi: Int.random(in: -85 ... -35),
+                    lastSeen: now, firstSeen: existing?.firstSeen ?? now
+                )
+                if let idx = self?.discoveredPeers.firstIndex(where: { $0.id == peerHex }) {
+                    self?.discoveredPeers[idx].rssi = info.rssi
+                    self?.discoveredPeers[idx].lastSeen = info.lastSeen
+                } else {
+                    self?.discoveredPeers.append(info)
+                }
+            } else if let lost = event as? PeerEvent.Lost {
+                let peerHex = kotlinByteArrayToHex(lost.peerId)
+                self?.log("🔴 Lost: \(String(peerHex.prefix(8)))…")
+                self?.discoveredPeers.removeAll { $0.id == peerHex }
+            }
+        }
+
+        collectFlow(meshLink.transferFailures) { [weak self] (failure: TransferFailure) in
+            self?.log("❌ Transfer failed: \(failure.messageId)")
+        }
+
+        collectFlow(meshLink.keyChanges) { [weak self] (event: KeyChangeEvent) in
+            let peerHex = kotlinByteArrayToHex(event.peerId)
+            self?.log("🔑 Key changed: \(peerHex)")
+            self?.keyChangeCount += 1
+        }
+
+        collectFlow(meshLink.diagnosticEvents) { [weak self] (event: DiagnosticEvent) in
+            guard let self else { return }
+            let emoji: String = switch event.severity.name {
+            case "WARN": "⚠️"; case "ERROR": "❌"; case "FATAL": "💥"; default: "ℹ️"
+            }
+            let detail = (event.payload["message"] as? String) ?? ""
+            self.log("\(emoji) [\(event.code.name)] \(detail)")
+            self.diagnosticCounter += 1
+            let entry = DiagnosticEntry(
+                id: "\(event.monotonicMillis)-\(self.diagnosticCounter)",
+                code: event.code.name, severity: event.severity.name,
+                timestamp: Self.formatTimestamp(event.monotonicMillis),
+                payload: Self.formatPayload(event.payload)
+            )
+            if self.diagnosticEntries.count > 500 { self.diagnosticEntries.removeFirst() }
+            self.diagnosticEntries.append(entry)
+        }
+    }
+
+    // ── Logging ──────────────────────────────────────────────────
 
     private static let osLog = OSLog(subsystem: "io.meshlink.sample", category: "MeshLink")
 
@@ -271,31 +448,24 @@ final class MeshLinkViewModel: ObservableObject {
         os_log("%{public}@", log: Self.osLog, type: .default, entry)
         logEntries.append(entry)
     }
+
     func clearLog() { logEntries.removeAll() }
     func clearDiagnostics() { diagnosticEntries.removeAll() }
 
     private static func formatTimestamp(_ monotonicMillis: Int64) -> String {
-        let totalSeconds = monotonicMillis / 1000
-        let minutes = (totalSeconds / 60) % 60
-        let seconds = totalSeconds % 60
-        let millis = monotonicMillis % 1000
-        return String(format: "%02d:%02d.%03d", minutes, seconds, millis)
+        let s = monotonicMillis / 1000
+        return String(format: "%02d:%02d.%03d", (s / 60) % 60, s % 60, monotonicMillis % 1000)
     }
 
-    /// Converts the Kotlin `Map<String, Any>` payload to an optional display string.
     private static func formatPayload(_ payload: [String: Any]) -> String? {
-        if payload.isEmpty { return nil }
-        return payload.map { "\($0.key)=\($0.value)" }.joined(separator: ", ")
+        payload.isEmpty ? nil : payload.map { "\($0.key)=\($0.value)" }.joined(separator: ", ")
     }
 }
 
 // MARK: - Kotlin Flow → Swift Bridge
 
-/// Bridges Kotlin `FlowCollector` to a Swift closure.
-/// The Kotlin/Native exported name is `Kotlinx_coroutines_coreFlowCollector`.
 private class SwiftFlowCollector<T: AnyObject>: Kotlinx_coroutines_coreFlowCollector {
     let callback: (T) -> Void
-
     init(callback: @escaping (T) -> Void) { self.callback = callback }
 
     func emit(value: Any?) async throws {
@@ -310,11 +480,8 @@ private func collectFlow<T: AnyObject>(
     callback: @escaping (T) -> Void
 ) {
     Task.detached {
-        let collector = SwiftFlowCollector<T>(callback: callback)
-        do {
-            try await flow.collect(collector: collector)
-        } catch {
-        }
+        do { try await flow.collect(collector: SwiftFlowCollector<T>(callback: callback)) }
+        catch {}
     }
 }
 
@@ -343,11 +510,17 @@ private func stringToKotlinByteArray(_ string: String) -> KotlinByteArray {
     return kb
 }
 
-private func kotlinByteArrayToHex(_ bytes: KotlinByteArray) -> String {
+func kotlinByteArrayToHex(_ bytes: KotlinByteArray) -> String {
     (0..<bytes.size).map { String(format: "%02x", UInt8(bitPattern: bytes.get(index: $0))) }.joined()
 }
 
 private func kotlinByteArrayToString(_ bytes: KotlinByteArray) -> String {
     let data = (0..<bytes.size).map { UInt8(bitPattern: bytes.get(index: $0)) }
     return String(bytes: data, encoding: .utf8) ?? "<invalid UTF-8>"
+}
+
+func formatBytes(_ bytes: Int) -> String {
+    if bytes >= 1_048_576 { return String(format: "%.1f MB", Double(bytes) / 1_048_576) }
+    if bytes >= 1_024 { return String(format: "%.1f KB", Double(bytes) / 1_024) }
+    return "\(bytes) B"
 }

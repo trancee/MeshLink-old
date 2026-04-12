@@ -7,15 +7,10 @@ tags:
 ---
 - runFlow: ../subflows/launch-app-ios.yaml
 
-# Verify all health fields are displayed on Chat screen
-- assertVisible: "Mesh Health"
+# Compact health card
 - assertVisible:
-    text: "Connected peers:"
+    text: "Peers:.*"
 - assertVisible:
-    text: "Reachable peers:"
+    text: "Mode:.*"
 - assertVisible:
-    text: "Power mode:"
-- assertVisible:
-    text: "Buffer usage:"
-- assertVisible:
-    text: "Active transfers:"
+    text: "Buffer:.*"

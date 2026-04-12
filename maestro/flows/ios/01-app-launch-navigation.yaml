@@ -9,25 +9,22 @@ tags:
 
 # Chat tab is shown by default
 - assertVisible: "MeshLink Sample"
-- assertVisible: "Mesh Health"
-- assertVisible: "Start Mesh"
+- assertVisible: "Start"
 - assertVisible: "Event Log"
 
 # Navigate to Mesh tab
 - tapOn: "Mesh"
 - assertVisible: "Mesh Visualizer"
-- assertVisible: "No Peers Discovered"
+- assertVisible: "Identity"
 
 # Navigate to Diagnostics tab
 - tapOn: "Diagnostics"
 - assertVisible: "Diagnostics"
-- assertVisible:
-    text: "No diagnostic events yet.*"
 
 # Navigate to Settings tab
 - tapOn: "Settings"
 - assertVisible: "Settings"
-- assertVisible: "CONFIGURATION PRESET"
+- assertVisible: "Config Preset"
 - assertVisible: "MTU"
 
 # Navigate back to Chat

@@ -1,0 +1,16 @@
+appId: io.meshlink.sample
+name: "[iOS] Pause and Resume Mesh"
+tags:
+  - lifecycle
+  - ios
+---
+- runFlow: ../subflows/launch-app-ios.yaml
+- runFlow: ../subflows/start-mesh.yaml
+
+- assertVisible: "Pause"
+- tapOn: "Pause"
+- assertVisible: "Resume"
+- tapOn: "Resume"
+- assertVisible: "Pause"
+
+- runFlow: ../subflows/stop-mesh.yaml

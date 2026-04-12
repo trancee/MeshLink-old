@@ -1,105 +1,32 @@
 // SettingsView.swift
-// MeshLink iOS Sample — Configuration and status settings screen
-// Compatible with iOS 15+.
+// MeshLink iOS Sample — Configuration, power, and memory management
 
 import SwiftUI
 
 struct SettingsView: View {
     @ObservedObject var viewModel: MeshLinkViewModel
     @State private var mtuSliderValue: Double = 185
+    @State private var batteryPercent: Double = 85
+    @State private var isCharging = false
+    @State private var selectedPowerOverride = "Auto"
+
+    private let powerOptions = ["Auto", "PERFORMANCE", "BALANCED", "POWER_SAVER"]
 
     var body: some View {
         NavigationView {
             Form {
+                meshStatusSection
                 configPresetSection
                 mtuSection
+                powerManagementSection
+                memoryManagementSection
                 configDetailsSection
-                meshStatusSection
                 resetSection
             }
             .navigationTitle("Settings")
-            .onAppear {
-                mtuSliderValue = Double(viewModel.currentMtu)
-            }
+            .onAppear { mtuSliderValue = Double(viewModel.currentMtu) }
         }
         .navigationViewStyle(.stack)
-    }
-
-    // MARK: - Config Preset
-
-    private var configPresetSection: some View {
-        Section {
-            Picker("Preset", selection: $viewModel.currentPreset) {
-                ForEach(ConfigPreset.allCases) { preset in
-                    Text(preset.rawValue).tag(preset)
-                }
-            }
-            .pickerStyle(.segmented)
-            .onChange(of: viewModel.currentPreset) { newPreset in
-                viewModel.applyPreset(newPreset)
-                mtuSliderValue = Double(viewModel.currentMtu)
-            }
-        } header: {
-            Label("Configuration Preset", systemImage: "slider.horizontal.3")
-        } footer: {
-            Text(presetDescription)
-        }
-    }
-
-    private var presetDescription: String {
-        switch viewModel.currentPreset {
-        case .smallPayloadLowLatency:
-            return "Tuned for small text payloads with moderate buffering."
-        case .largePayloadHighThroughput:
-            return "Larger messages and buffers for file transfer workloads."
-        case .minimalResourceUsage:
-            return "Reduced buffer sizes and longer intervals to save battery."
-        case .minimalOverhead:
-            return "Tiny payloads with minimal buffering for sensor data."
-        }
-    }
-
-    // MARK: - MTU Slider
-
-    private var mtuSection: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("MTU")
-                    Spacer()
-                    Text("\(Int(mtuSliderValue)) bytes")
-                        .font(.system(.body, design: .monospaced))
-                        .foregroundColor(.secondary)
-                }
-
-                Slider(value: $mtuSliderValue, in: 23...512, step: 1) {
-                    Text("MTU")
-                } minimumValueLabel: {
-                    Text("23").font(.caption2)
-                } maximumValueLabel: {
-                    Text("512").font(.caption2)
-                }
-                .onChange(of: mtuSliderValue) { newValue in
-                    viewModel.currentMtu = Int(newValue)
-                }
-            }
-        } header: {
-            Label("MTU (Maximum Transmission Unit)", systemImage: "arrow.left.and.right")
-        } footer: {
-            Text("Larger MTU reduces chunking overhead but requires peer support.")
-        }
-    }
-
-    // MARK: - Config Details (Read-Only)
-
-    private var configDetailsSection: some View {
-        Section {
-            settingsRow("Power Mode", value: viewModel.powerMode)
-            settingsRow("Max Message Size", value: formatBytes(viewModel.maxMessageSize))
-            settingsRow("Buffer Capacity", value: formatBytes(viewModel.bufferCapacity))
-        } header: {
-            Label("Current Configuration", systemImage: "info.circle")
-        }
     }
 
     // MARK: - Mesh Status
@@ -110,17 +37,126 @@ struct SettingsView: View {
                 Text("Status")
                 Spacer()
                 HStack(spacing: 6) {
-                    Circle()
-                        .fill(viewModel.isRunning ? .green : .red)
-                        .frame(width: 8, height: 8)
+                    Circle().fill(viewModel.isRunning ? .green : .red).frame(width: 8, height: 8)
                     Text(viewModel.isRunning ? "Running" : "Stopped")
                 }
             }
             settingsRow("Connected Peers", value: "\(viewModel.connectedPeers)")
-            settingsRow("Reachable Peers", value: "\(viewModel.reachablePeers)")
-            settingsRow("Buffer Usage", value: "\(viewModel.bufferUsagePercent)%")
+            if let start = viewModel.startTime {
+                settingsRow("Uptime", value: formatUptime(since: start))
+            }
+            settingsRow("Local Peer ID", value: String(viewModel.localPeerId.prefix(16)) + "…")
+            if let key = viewModel.localPublicKey {
+                settingsRow("Public Key", value: String(key.prefix(16)) + "…")
+            }
         } header: {
             Label("Mesh Status", systemImage: "network")
+        }
+    }
+
+    // MARK: - Config Preset
+
+    private var configPresetSection: some View {
+        Section {
+            ForEach(ConfigPreset.allCases) { preset in
+                Button {
+                    viewModel.applyPreset(preset)
+                    mtuSliderValue = Double(viewModel.currentMtu)
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(preset.rawValue).foregroundColor(.primary)
+                            Text(preset.description).font(.caption).foregroundColor(.secondary)
+                        }
+                        Spacer()
+                        if viewModel.currentPreset == preset {
+                            Image(systemName: "checkmark").foregroundColor(.accentColor)
+                        }
+                    }
+                }
+            }
+        } header: {
+            Label("Config Preset", systemImage: "slider.horizontal.3")
+        }
+    }
+
+    // MARK: - MTU
+
+    private var mtuSection: some View {
+        Section {
+            HStack {
+                Text("MTU")
+                Spacer()
+                Text("\(Int(mtuSliderValue)) bytes").font(.system(.body, design: .monospaced)).foregroundColor(.secondary)
+            }
+            Slider(value: $mtuSliderValue, in: 23...512, step: 1) { Text("MTU") }
+                minimumValueLabel: { Text("23").font(.caption2) }
+                maximumValueLabel: { Text("512").font(.caption2) }
+                .onChange(of: mtuSliderValue) { viewModel.currentMtu = Int($0) }
+        } header: {
+            Label("MTU", systemImage: "arrow.left.and.right")
+        }
+    }
+
+    // MARK: - Power Management
+
+    private var powerManagementSection: some View {
+        Section {
+            settingsRow("Current Mode", value: viewModel.powerMode)
+
+            Picker("Override Mode", selection: $selectedPowerOverride) {
+                ForEach(powerOptions, id: \.self) { Text($0) }
+            }
+            .onChange(of: selectedPowerOverride) { mode in
+                viewModel.setCustomPowerMode(mode == "Auto" ? nil : mode)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Simulate Battery")
+                    Spacer()
+                    Text("\(Int(batteryPercent))%").foregroundColor(.secondary)
+                }
+                Slider(value: $batteryPercent, in: 0...100, step: 1)
+                    .onChange(of: batteryPercent) { pct in
+                        viewModel.updateBattery(percent: Int(pct), isCharging: isCharging)
+                    }
+                Toggle("Charging", isOn: $isCharging)
+                    .onChange(of: isCharging) { charging in
+                        viewModel.updateBattery(percent: Int(batteryPercent), isCharging: charging)
+                    }
+            }
+        } header: {
+            Label("Power Management", systemImage: "bolt.fill")
+        }
+    }
+
+    // MARK: - Memory Management
+
+    private var memoryManagementSection: some View {
+        Section {
+            settingsRow("Buffer Usage", value: "\(viewModel.bufferUsagePercent)%")
+            settingsRow("Active Transfers", value: "\(viewModel.activeTransfers)")
+
+            HStack(spacing: 12) {
+                Button("Sweep Stale") { viewModel.sweepStale() }
+                    .buttonStyle(.bordered)
+                Button("Shed Memory") { viewModel.shedMemoryPressure() }
+                    .buttonStyle(.bordered)
+            }
+        } header: {
+            Label("Memory Management", systemImage: "memorychip")
+        }
+    }
+
+    // MARK: - Config Details
+
+    private var configDetailsSection: some View {
+        Section {
+            settingsRow("Max Message Size", value: formatBytes(viewModel.maxMessageSize))
+            settingsRow("Buffer Capacity", value: formatBytes(viewModel.bufferCapacity))
+        } header: {
+            Label("Configuration", systemImage: "info.circle")
         }
     }
 
@@ -131,12 +167,13 @@ struct SettingsView: View {
             Button(role: .destructive) {
                 viewModel.resetToDefaults()
                 mtuSliderValue = Double(viewModel.currentMtu)
+                selectedPowerOverride = "Auto"
+                batteryPercent = 85
+                isCharging = false
             } label: {
                 Label("Reset to Defaults", systemImage: "arrow.counterclockwise")
                     .frame(maxWidth: .infinity, alignment: .center)
             }
-        } footer: {
-            Text("Reverts to Chat preset with default MTU (185 bytes).")
         }
     }
 
@@ -146,23 +183,17 @@ struct SettingsView: View {
         HStack {
             Text(label)
             Spacer()
-            Text(value)
-                .foregroundColor(.secondary)
-                .font(.system(.body, design: .monospaced))
+            Text(value).foregroundColor(.secondary).font(.system(.body, design: .monospaced))
         }
     }
 
-    private func formatBytes(_ bytes: Int) -> String {
-        if bytes >= 1_048_576 {
-            return String(format: "%.1f MB", Double(bytes) / 1_048_576)
-        } else if bytes >= 1_024 {
-            return String(format: "%.1f KB", Double(bytes) / 1_024)
-        } else {
-            return "\(bytes) B"
-        }
+    private func formatUptime(since start: Date) -> String {
+        let elapsed = Int(Date().timeIntervalSince(start))
+        let h = elapsed / 3600; let m = (elapsed % 3600) / 60; let s = elapsed % 60
+        if h > 0 { return "\(h)h \(m)m \(s)s" }
+        if m > 0 { return "\(m)m \(s)s" }
+        return "\(s)s"
     }
 }
 
-#Preview {
-    SettingsView(viewModel: MeshLinkViewModel())
-}
+#Preview { SettingsView(viewModel: MeshLinkViewModel()) }

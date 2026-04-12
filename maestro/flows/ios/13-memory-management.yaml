@@ -1,0 +1,33 @@
+appId: io.meshlink.sample
+name: "[iOS] Memory Management"
+tags:
+  - settings
+  - memory
+  - ios
+---
+- runFlow: ../subflows/launch-app-ios.yaml
+- runFlow: ../subflows/start-mesh.yaml
+
+- tapOn: "Settings"
+
+- scrollUntilVisible:
+    element:
+      text: "Memory Management"
+    direction: DOWN
+- assertVisible: "Buffer Usage"
+- assertVisible: "Active Transfers"
+
+- tapOn: "Sweep Stale"
+- tapOn: "Shed Memory"
+
+# Verify log entries
+- tapOn: "Chat"
+- swipe:
+    direction: UP
+    duration: 500
+- extendedWaitUntil:
+    visible:
+      text: ".*Sweep.*"
+    timeout: 5000
+
+- runFlow: ../subflows/stop-mesh.yaml

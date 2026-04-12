@@ -6,23 +6,21 @@ tags:
   - ios
 ---
 - runFlow: ../subflows/launch-app-ios.yaml
-
-# Start mesh first
 - runFlow: ../subflows/start-mesh.yaml
 
 # Default recipient is Broadcast
 - assertVisible: "📡 Broadcast"
 
-# Type a message in the text field
+# Type a message
 - tapOn:
     text: "Message"
 - inputText: "Hello mesh network!"
 
-# Tap the send button (icon-only antenna button)
+# Tap send button (antenna icon for broadcast)
 - tapOn:
     id: "antenna.radiowaves.left.and.right"
 
-# Verify broadcast appears in event log
+# Verify broadcast appears in log
 - swipe:
     direction: UP
     duration: 500
@@ -31,5 +29,4 @@ tags:
       text: ".*Hello mesh network.*"
     timeout: 10000
 
-# Stop mesh
 - runFlow: ../subflows/stop-mesh.yaml

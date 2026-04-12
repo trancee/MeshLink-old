@@ -1,24 +1,21 @@
 appId: io.meshlink.sample
-name: "[iOS] Settings - MTU and Config Details"
+name: "[iOS] Settings - MTU and Config"
 tags:
   - settings
   - ios
 ---
 - runFlow: ../subflows/launch-app-ios.yaml
-
-# Go to Settings
 - tapOn: "Settings"
 
-# Verify MTU section (SwiftUI Form headers are uppercased)
+# MTU section
 - assertVisible: "MTU"
 - assertVisible:
     text: ".* bytes"
 
-# Verify Configuration Details section
+# Configuration section
 - scrollUntilVisible:
     element:
-      text: "CURRENT CONFIGURATION"
+      text: "Max Message Size"
     direction: DOWN
-- assertVisible: "Power Mode"
 - assertVisible: "Max Message Size"
 - assertVisible: "Buffer Capacity"

@@ -5,28 +5,27 @@ tags:
   - ios
 ---
 - runFlow: ../subflows/launch-app-ios.yaml
-
-# Go to Settings
 - tapOn: "Settings"
-- assertVisible: "Configuration Preset"
+- assertVisible: "Config Preset"
 
-# iOS uses a segmented picker with short labels
-# Default preset is Chat
+# Default is Chat (shows checkmark)
 - assertVisible: "Chat"
+- assertVisible: "Text messages, low latency"
 
-# Switch to File Transfer preset
+# Switch to File Transfer
 - tapOn: "File Transfer"
-- assertVisible: "Larger messages and buffers for file transfer workloads."
+- assertVisible: "Files up to 100 KB"
 
-# Switch to Power Saver preset
-- tapOn: "Power Saver"
-- assertVisible: "Reduced buffer sizes and longer intervals to save battery."
+# Switch to Low Power
+- tapOn: "Low Power"
+- assertVisible: "IoT, wearables"
 
-# Switch to Sensor preset
-- tapOn: "Sensor"
-- assertVisible: "Tiny payloads with minimal buffering for sensor data."
+# Switch to Sensor
+- tapOn:
+    text: "^Sensor$"
+- assertVisible: "Tiny readings, long intervals"
 
-# Reset to defaults
+# Reset
 - scrollUntilVisible:
     element:
       text: "Reset to Defaults"

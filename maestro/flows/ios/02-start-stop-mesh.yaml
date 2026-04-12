@@ -8,18 +8,17 @@ tags:
 - runFlow: ../subflows/launch-app-ios.yaml
 
 # Verify initial state
-- assertVisible: "Start Mesh"
-- assertVisible:
-    text: "Connected peers:"
+- assertVisible: "Start"
 
 # Start the mesh
 - runFlow: ../subflows/start-mesh.yaml
 
-# Verify running state
-- assertVisible: "Stop Mesh"
+# Verify running state — Stop and Pause visible
+- assertVisible: "Stop"
+- assertVisible: "Pause"
 
 # Stop the mesh
 - runFlow: ../subflows/stop-mesh.yaml
 
 # Verify stopped state
-- assertVisible: "Start Mesh"
+- assertVisible: "Start"

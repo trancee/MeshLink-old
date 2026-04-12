@@ -34,6 +34,10 @@ struct MeshVisualizerView: View {
                         .padding(.horizontal)
                         .padding(.top, 8)
 
+                    identityCard
+                        .padding(.horizontal)
+                        .padding(.top, 4)
+
                     if viewModel.discoveredPeers.isEmpty {
                         emptyState
                     } else {
@@ -46,7 +50,9 @@ struct MeshVisualizerView: View {
                         PeerDetailPanel(
                             peer: peer,
                             detail: viewModel.peerDetail(selectedId),
-                            onDismiss: { viewModel.selectPeer(nil) }
+                            safetyNumber: viewModel.peerFingerprint(selectedId),
+                            onDismiss: { viewModel.selectPeer(nil) },
+                            onRepinKey: { viewModel.repinKey(selectedId) }
                         )
                         .padding(.horizontal)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -66,6 +72,34 @@ struct MeshVisualizerView: View {
     // MARK: - Status Badges
 
     private var statusBadges: some View {
+        HStack(spacing: 8) {
+            badge("Peers: \(viewModel.connectedPeers)")
+            badge("Mode: \(viewModel.powerMode)")
+        }
+    }
+
+    private var identityCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Identity").font(.headline)
+            Text("Peer ID: \(String(viewModel.localPeerId.prefix(16)))…")
+                .font(.system(.caption, design: .monospaced))
+            if let key = viewModel.localPublicKey {
+                Text("Public Key: \(String(key.prefix(16)))…")
+                    .font(.system(.caption, design: .monospaced))
+            }
+            HStack(spacing: 12) {
+                Button("🔑 Rotate Identity") { viewModel.rotateIdentity() }
+                    .font(.caption)
+                if viewModel.keyChangeCount > 0 {
+                    Text("\(viewModel.keyChangeCount) key change(s)")
+                        .font(.caption2).foregroundColor(.red)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+    }
         HStack(spacing: 12) {
             badge(
                 label: "\(viewModel.discoveredPeers.count) peer\(viewModel.discoveredPeers.count == 1 ? "" : "s")",
@@ -269,7 +303,9 @@ private struct PeerNodeView: View {
 private struct PeerDetailPanel: View {
     let peer: PeerInfo
     let detail: PeerDetail?
+    let safetyNumber: String?
     let onDismiss: () -> Void
+    let onRepinKey: () -> Void
 
     var body: some View {
         VStack(spacing: 8) {
@@ -313,6 +349,19 @@ private struct PeerDetailPanel: View {
                 if let keyHex = detail.publicKeyHex {
                     detailRow("Public key", String(keyHex.prefix(16)).uppercased() + "…")
                 }
+
+                // Safety number
+                if let safetyNumber = safetyNumber {
+                    Divider()
+                    detailRow("🔐 Safety Number", safetyNumber)
+                    Text("Verify this matches the other device")
+                        .font(.caption2).foregroundColor(.secondary)
+                }
+
+                // Re-pin action
+                Button("📌 Re-pin Key", action: onRepinKey)
+                    .font(.caption)
+                    .padding(.top, 4)
             }
         }
         .padding()

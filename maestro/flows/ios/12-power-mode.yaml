@@ -1,0 +1,33 @@
+appId: io.meshlink.sample
+name: "[iOS] Power Mode Override"
+tags:
+  - settings
+  - power
+  - ios
+---
+- runFlow: ../subflows/launch-app-ios.yaml
+- tapOn: "Settings"
+
+- scrollUntilVisible:
+    element:
+      text: "Power Management"
+    direction: DOWN
+- assertVisible: "Current Mode"
+- assertVisible: "Override Mode"
+
+# Switch to POWER_SAVER
+- tapOn: "POWER_SAVER"
+
+# Verify charging toggle
+- scrollUntilVisible:
+    element:
+      text: "Charging"
+    direction: DOWN
+- assertVisible: "Charging"
+
+# Switch back to Auto
+- scrollUntilVisible:
+    element:
+      text: "Override Mode"
+    direction: UP
+- tapOn: "Auto"

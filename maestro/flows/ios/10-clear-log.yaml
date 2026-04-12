@@ -5,20 +5,17 @@ tags:
   - ios
 ---
 - runFlow: ../subflows/launch-app-ios.yaml
-
-# Start mesh to generate log entries
 - runFlow: ../subflows/start-mesh.yaml
 
 # Verify log has entries
 - assertVisible:
     text: ".*Mesh started.*"
 
-# Tap "Clear Log" in the toolbar
-- tapOn: "Clear Log"
+# Clear log
+- tapOn: "Clear"
 
-# Log should be empty (full text includes the hint)
+# Log empty
 - assertVisible:
     text: "No events yet.*"
 
-# Stop mesh
 - runFlow: ../subflows/stop-mesh.yaml
