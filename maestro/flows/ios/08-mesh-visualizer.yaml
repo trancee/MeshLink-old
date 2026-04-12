@@ -10,20 +10,15 @@ tags:
 - tapOn: "Mesh"
 - assertVisible: "Mesh Visualizer"
 
-# Identity card
+# Compact identity bar
 - assertVisible: "Identity"
-- assertVisible:
-    text: "Peer ID:.*"
-- assertVisible: "🔑 Rotate Identity"
+- assertVisible: "🔑 Rotate"
 
 # Empty state
 - assertVisible: "No Peers Discovered"
 
-# Legend
-- scrollUntilVisible:
-    element:
-      text: "Strong"
-    direction: DOWN
-- assertVisible: "Strong"
-- assertVisible: "Moderate"
-- assertVisible: "Weak"
+# Compact legend (matching Android labels)
+- assertVisible: "Self"
+- assertVisible: "Good"
+- assertVisible: "Fair"
+- assertVisible: "Poor"

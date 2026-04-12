@@ -7,26 +7,24 @@ tags:
 ---
 - runFlow: ../subflows/launch-app-ios.yaml
 
-# Chat tab is shown by default
-- assertVisible: "MeshLink Sample"
-- assertVisible: "Start"
-- assertVisible: "Event Log"
+# Chat tab — messaging-app layout
+- assertVisible: "MeshLink"
+- assertVisible: "Stopped"
 
 # Navigate to Mesh tab
 - tapOn: "Mesh"
 - assertVisible: "Mesh Visualizer"
 - assertVisible: "Identity"
 
-# Navigate to Diagnostics tab
+# Navigate to Diagnostics
 - tapOn: "Diagnostics"
 - assertVisible: "Diagnostics"
 
-# Navigate to Settings tab
+# Navigate to Settings
 - tapOn: "Settings"
 - assertVisible: "Settings"
 - assertVisible: "Config Preset"
-- assertVisible: "MTU"
 
-# Navigate back to Chat
+# Back to Chat
 - tapOn: "Chat"
-- assertVisible: "MeshLink Sample"
+- assertVisible: "MeshLink"

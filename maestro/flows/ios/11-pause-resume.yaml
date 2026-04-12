@@ -7,10 +7,14 @@ tags:
 - runFlow: ../subflows/launch-app-ios.yaml
 - runFlow: ../subflows/start-mesh.yaml
 
-- assertVisible: "Pause"
-- tapOn: "Pause"
-- assertVisible: "Resume"
-- tapOn: "Resume"
-- assertVisible: "Pause"
+- assertVisible: "Running"
+
+# Pause (emoji in toolbar)
+- tapOn: "⏸️"
+- assertVisible: "Paused"
+
+# Resume
+- tapOn: "▶️"
+- assertVisible: "Running"
 
 - runFlow: ../subflows/stop-mesh.yaml

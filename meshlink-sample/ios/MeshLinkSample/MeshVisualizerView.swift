@@ -28,50 +28,75 @@ struct MeshVisualizerView: View {
 
     var body: some View {
         NavigationView {
-            ScrollView {
-                VStack(spacing: 0) {
-                    statusBadges
-                        .padding(.horizontal)
-                        .padding(.top, 8)
-
-                    identityCard
-                        .padding(.horizontal)
-                        .padding(.top, 4)
-
-                    if viewModel.discoveredPeers.isEmpty {
-                        emptyState
-                    } else {
-                        meshGraph
+            VStack(spacing: 0) {
+                // ── Compact identity bar (matches Android) ──
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text("Identity").font(.caption).foregroundColor(.secondary)
+                        Text(String(viewModel.localPeerId.prefix(12)) + "…")
+                            .font(.system(.caption, design: .monospaced))
                     }
-
-                    // Peer Detail Panel
-                    if let selectedId = viewModel.selectedPeerId,
-                       let peer = viewModel.discoveredPeers.first(where: { $0.id == selectedId }) {
-                        PeerDetailPanel(
-                            peer: peer,
-                            detail: viewModel.peerDetail(selectedId),
-                            safetyNumber: viewModel.peerFingerprint(selectedId),
-                            onDismiss: { viewModel.selectPeer(nil) },
-                            onRepinKey: { viewModel.repinKey(selectedId) }
-                        )
-                        .padding(.horizontal)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    Spacer()
+                    if viewModel.keyChangeCount > 0 {
+                        Text("\(viewModel.keyChangeCount) key Δ")
+                            .font(.caption2).foregroundColor(.red)
                     }
-
-                    legend
-                        .padding(.horizontal)
-                        .padding(.bottom, 8)
+                    Button("🔑 Rotate") { viewModel.rotateIdentity() }
+                        .font(.caption)
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 4)
+
+                // ── Graph fills screen ──
+                if viewModel.discoveredPeers.isEmpty {
+                    emptyState
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    meshGraph
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+
+                // ── Peer Detail ──
+                if let selectedId = viewModel.selectedPeerId,
+                   let peer = viewModel.discoveredPeers.first(where: { $0.id == selectedId }) {
+                    PeerDetailPanel(
+                        peer: peer,
+                        detail: viewModel.peerDetail(selectedId),
+                        safetyNumber: viewModel.peerFingerprint(selectedId),
+                        onDismiss: { viewModel.selectPeer(nil) },
+                        onRepinKey: { viewModel.repinKey(selectedId) }
+                    )
+                    .padding(.horizontal, 8)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+
+                // ── Compact legend (matches Android: Self/Good/Fair/Poor) ──
+                HStack(spacing: 16) {
+                    legendDot(color: .accentColor, label: "Self")
+                    legendDot(color: .green, label: "Good")
+                    legendDot(color: .yellow, label: "Fair")
+                    legendDot(color: .red, label: "Poor")
+                }
+                .padding(.vertical, 8)
             }
             .navigationTitle("Mesh Visualizer")
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Text("\(viewModel.connectedPeers) peers · \(viewModel.powerMode)")
+                        .font(.caption).foregroundColor(.secondary)
+                }
+            }
             .onReceive(refreshTimer) { tick = $0 }
             .animation(.easeInOut(duration: 0.25), value: viewModel.selectedPeerId)
         }
     }
 
-    // MARK: - Status Badges
-
-    private var statusBadges: some View {
+    private func legendDot(color: Color, label: String) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text(label).font(.caption2)
+        }
+    }
         HStack(spacing: 8) {
             badge("Peers: \(viewModel.connectedPeers)")
             badge("Mode: \(viewModel.powerMode)")

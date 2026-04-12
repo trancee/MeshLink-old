@@ -7,18 +7,15 @@ tags:
 ---
 - runFlow: ../subflows/launch-app-ios.yaml
 
-# Verify initial state
-- assertVisible: "Start"
+# Verify stopped state
+- assertVisible: "Stopped"
 
-# Start the mesh
+# Start mesh
 - runFlow: ../subflows/start-mesh.yaml
 
-# Verify running state — Stop and Pause visible
-- assertVisible: "Stop"
-- assertVisible: "Pause"
+# Verify running state
+- assertVisible: "Running"
 
-# Stop the mesh
+# Stop
 - runFlow: ../subflows/stop-mesh.yaml
-
-# Verify stopped state
-- assertVisible: "Start"
+- assertVisible: "Stopped"

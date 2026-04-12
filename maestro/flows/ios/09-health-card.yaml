@@ -1,5 +1,5 @@
 appId: io.meshlink.sample
-name: "[iOS] Health Card Display"
+name: "[iOS] Health Status Display"
 tags:
   - smoke
   - health
@@ -7,10 +7,16 @@ tags:
 ---
 - runFlow: ../subflows/launch-app-ios.yaml
 
-# Compact health card
+# Status bar shows "Stopped" by default
+- assertVisible: "Stopped"
+
+# Start mesh
+- runFlow: ../subflows/start-mesh.yaml
+
+# Status bar shows running state
 - assertVisible:
-    text: "Peers:.*"
+    text: "Running.*peers"
 - assertVisible:
-    text: "Mode:.*"
-- assertVisible:
-    text: "Buffer:.*"
+    text: "Buffer:.*%"
+
+- runFlow: ../subflows/stop-mesh.yaml
