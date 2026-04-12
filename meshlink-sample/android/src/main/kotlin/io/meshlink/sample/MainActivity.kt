@@ -382,22 +382,34 @@ fun ChatScreen(viewModel: MeshLinkViewModel) {
                     textStyle = MaterialTheme.typography.bodyMedium,
                 )
 
-                // Send button (always icon)
+                // Send button — guard: mesh must be running + something to send
+                val canSend = isRunning && (message.isNotBlank() || attachment != null)
+                val sendColor = if (canSend) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+                }
                 FloatingActionButton(
                     onClick = {
+                        if (!canSend) return@FloatingActionButton
                         keyboardController?.hide()
                         val priority: Byte = 0
-                        if (attachment != null) {
-                            if (selectedPeerIndex == 0) viewModel.broadcastFile(priority)
-                            else viewModel.sendFile(peers[selectedPeerIndex - 1].id, priority)
+                        val targetPeerId = if (selectedPeerIndex > 0 && selectedPeerIndex - 1 < peers.size) {
+                            peers[selectedPeerIndex - 1].id
                         } else {
-                            if (selectedPeerIndex == 0) viewModel.broadcastMessage(message, priority)
-                            else viewModel.sendMessage(peers[selectedPeerIndex - 1].id, message, priority)
+                            null
+                        }
+                        if (attachment != null) {
+                            if (targetPeerId != null) viewModel.sendFile(targetPeerId, priority)
+                            else viewModel.broadcastFile(priority)
+                        } else {
+                            if (targetPeerId != null) viewModel.sendMessage(targetPeerId, message, priority)
+                            else viewModel.broadcastMessage(message, priority)
                         }
                         message = ""
                     },
                     modifier = Modifier.size(48.dp),
-                    containerColor = MaterialTheme.colorScheme.primary,
+                    containerColor = sendColor,
                 ) {
                     Icon(
                         Icons.AutoMirrored.Filled.Send,

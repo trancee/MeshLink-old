@@ -184,12 +184,18 @@ private struct ChatView: View {
         guard canSend else { return }
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         let priority: Int8 = 0
+        let targetPeerId: String? = {
+            if selectedPeerIndex > 0 && selectedPeerIndex - 1 < viewModel.discoveredPeers.count {
+                return viewModel.discoveredPeers[selectedPeerIndex - 1].id
+            }
+            return nil
+        }()
         if viewModel.pendingFileName != nil {
-            if selectedPeerIndex == 0 { viewModel.broadcastFile(priority: priority) }
-            else { viewModel.sendFile(to: viewModel.discoveredPeers[selectedPeerIndex - 1].id, priority: priority) }
+            if let peerId = targetPeerId { viewModel.sendFile(to: peerId, priority: priority) }
+            else { viewModel.broadcastFile(priority: priority) }
         } else {
-            if selectedPeerIndex == 0 { viewModel.broadcastMessage(messageText, priority: priority) }
-            else { viewModel.sendMessage(to: viewModel.discoveredPeers[selectedPeerIndex - 1].id, message: messageText, priority: priority) }
+            if let peerId = targetPeerId { viewModel.sendMessage(to: peerId, message: messageText, priority: priority) }
+            else { viewModel.broadcastMessage(messageText, priority: priority) }
         }
         messageText = ""
     }
