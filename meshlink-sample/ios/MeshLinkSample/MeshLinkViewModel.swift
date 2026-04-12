@@ -154,9 +154,10 @@ final class MeshLinkViewModel: ObservableObject {
     // ── MeshLink ─────────────────────────────────────────────────
 
     private var meshLink: MeshLink
+    private var transport: IosBleTransport
 
     var localPeerId: String {
-        kotlinByteArrayToHex(meshLink.localPeerId ?? KotlinByteArray(size: 0))
+        kotlinByteArrayToHex(transport.localPeerId)
     }
 
     var localPublicKey: String? {
@@ -167,7 +168,9 @@ final class MeshLinkViewModel: ObservableObject {
     init() {
         IosBleTransport.companion.debugLogging = true
         let config = ConfigPreset.smallPayloadLowLatency.makeConfig()
-        self.meshLink = MeshLinkFactory.shared.create(config: config)
+        let t = IosBleTransport(scope: CoroutineScope(context: Dispatchers.shared.Main))
+        self.transport = t
+        self.meshLink = MeshLinkFactory.shared.create(transport: t, config: config)
         self.currentMtu = Int(config.mtu)
         self.maxMessageSize = Int(config.maxMessageSize)
         self.bufferCapacity = Int(config.bufferCapacity)
@@ -181,7 +184,7 @@ final class MeshLinkViewModel: ObservableObject {
         if wasRunning { stopMesh() }
         currentPreset = preset
         let config = preset.makeConfig()
-        meshLink = MeshLinkFactory.shared.create(config: config)
+        meshLink = MeshLinkFactory.shared.create(transport: transport, config: config)
         currentMtu = Int(config.mtu)
         maxMessageSize = Int(config.maxMessageSize)
         bufferCapacity = Int(config.bufferCapacity)
@@ -201,7 +204,7 @@ final class MeshLinkViewModel: ObservableObject {
         let config = currentPreset.makeConfig()
         // Recreate with updated MTU — MeshLinkConfig is immutable,
         // so we apply the preset then override MTU via copy.
-        meshLink = MeshLinkFactory.shared.create(config: config)
+        meshLink = MeshLinkFactory.shared.create(transport: transport, config: config)
         startCollectingFlows()
         if wasRunning { startMesh() }
     }
@@ -424,7 +427,7 @@ final class MeshLinkViewModel: ObservableObject {
         }
 
         collectFlow(meshLink.transferFailures) { [weak self] (failure: TransferFailure) in
-            let msgHex = failure.messageId.hex
+            let msgHex = "\(failure.messageId)"
             self?.log("❌ Transfer failed: \(msgHex) — \(failure.reason)")
             if let idx = self?.transfers.firstIndex(where: { $0.id == msgHex }) {
                 self?.transfers[idx].isFailed = true
@@ -432,16 +435,17 @@ final class MeshLinkViewModel: ObservableObject {
             }
         }
 
-        collectFlow(meshLink.deliveryConfirmations) { [weak self] (msgId: MessageId) in
-            self?.log("✅ Delivered: \(msgId.hex)")
-            if let idx = self?.transfers.firstIndex(where: { $0.id == msgId.hex }) {
+        collectFlow(meshLink.deliveryConfirmations) { [weak self] (msgId: AnyObject) in
+            let msgHex = "\(msgId)"
+            self?.log("✅ Delivered: \(msgHex)")
+            if let idx = self?.transfers.firstIndex(where: { $0.id == msgHex }) {
                 self?.transfers[idx].isComplete = true
                 self?.transfers[idx].fraction = 1.0
             }
         }
 
         collectFlow(meshLink.transferProgress) { [weak self] (progress: TransferProgress) in
-            let msgHex = progress.messageId.hex
+            let msgHex = "\(progress.messageId)"
             if let idx = self?.transfers.firstIndex(where: { $0.id == msgHex }) {
                 self?.transfers[idx].fraction = progress.fraction
             } else {
