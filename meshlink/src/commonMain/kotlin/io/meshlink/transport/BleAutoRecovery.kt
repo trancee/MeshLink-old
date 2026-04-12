@@ -1,5 +1,7 @@
 package io.meshlink.transport
 
+import io.meshlink.util.currentTimeMillis
+
 /**
  * Monitors BLE transport health and triggers recovery when the stack
  * appears unresponsive (extended silence with no received data or advertisements).
@@ -7,7 +9,7 @@ package io.meshlink.transport
 class BleAutoRecovery(
     private val silenceThresholdMillis: Long = 60_000L,
     private val maxRecoveriesPerHour: Int = 3,
-    private val clock: () -> Long = { io.meshlink.util.currentTimeMillis() },
+    private val clock: () -> Long = { currentTimeMillis() },
 ) {
     private var lastActivityMillis: Long = clock()
     private val recoveryTimestamps = mutableListOf<Long>()

@@ -1,6 +1,7 @@
 package io.meshlink.crypto
 
 import io.meshlink.storage.SecureStorage
+import io.meshlink.util.constantTimeEquals
 
 /**
  * Wrapper around [TrustStore] that persists trust pins to [SecureStorage].
@@ -37,7 +38,7 @@ class PersistedTrustStore(
                 val expectedDigest = computeIndexDigest(indexedIds)
                 val digestValid = storedDigest != null &&
                     storedDigest.size == expectedDigest.size &&
-                    io.meshlink.util.constantTimeEquals(storedDigest, expectedDigest)
+                    constantTimeEquals(storedDigest, expectedDigest)
 
                 if (digestValid) {
                     // Index integrity verified — load pins normally.

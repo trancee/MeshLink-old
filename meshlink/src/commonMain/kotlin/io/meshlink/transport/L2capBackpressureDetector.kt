@@ -1,5 +1,7 @@
 package io.meshlink.transport
 
+import io.meshlink.util.currentTimeMillis
+
 /**
  * Detects back-pressure on an L2CAP channel by tracking write latency.
  *
@@ -11,7 +13,7 @@ class L2capBackpressureDetector(
     private val slowWriteMillis: Long = 100L,
     private val slowThreshold: Int = 3,
     private val windowMillis: Long = 7_000L,
-    private val clock: () -> Long = { io.meshlink.util.currentTimeMillis() },
+    private val clock: () -> Long = { currentTimeMillis() },
 ) {
     private val slowWrites = mutableListOf<Long>()
 

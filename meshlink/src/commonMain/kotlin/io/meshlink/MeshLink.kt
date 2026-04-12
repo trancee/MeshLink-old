@@ -47,6 +47,7 @@ import io.meshlink.transport.L2capManager
 import io.meshlink.transport.ScanDutyCycleController
 import io.meshlink.util.AppIdFilter
 import io.meshlink.util.ByteArrayKey
+import io.meshlink.util.Compressor
 import io.meshlink.util.DeliveryOutcome
 import io.meshlink.util.PauseManager
 import io.meshlink.util.PayloadEnvelope
@@ -283,7 +284,7 @@ class MeshLink(
     // ── Extracted helpers ───────────────────────────────────────
 
     private val payloadEnvelope = PayloadEnvelope(
-        compressor = if (config.compressionEnabled) io.meshlink.util.Compressor() else null,
+        compressor = if (config.compressionEnabled) Compressor() else null,
         compressionMinBytes = config.compressionMinBytes,
         compressionEnabled = config.compressionEnabled,
         paddingBlockSize = config.paddingBlockSize,
