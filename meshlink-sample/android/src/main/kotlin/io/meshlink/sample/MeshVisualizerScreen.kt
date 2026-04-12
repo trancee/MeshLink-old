@@ -192,6 +192,7 @@ fun MeshVisualizerScreen(viewModel: MeshLinkViewModel) {
             }
 
             // ── Legend (compact footer) ──
+            val meshColors = MeshColors()
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -199,9 +200,9 @@ fun MeshVisualizerScreen(viewModel: MeshLinkViewModel) {
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
                 LegendDot(color = MaterialTheme.colorScheme.primary, label = "Self")
-                LegendDot(color = Color(0xFF4CAF50), label = "Good")
-                LegendDot(color = Color(0xFFFFC107), label = "Fair")
-                LegendDot(color = Color(0xFFF44336), label = "Poor")
+                LegendDot(color = meshColors.signalGood, label = "Good")
+                LegendDot(color = meshColors.signalFair, label = "Fair")
+                LegendDot(color = meshColors.signalPoor, label = "Poor")
             }
         }
     }
@@ -368,8 +369,9 @@ private fun DrawScope.drawMeshGraph(
     return peers.mapIndexed { i, peer -> peer.id to positions[i] }
 }
 
-private fun rssiToColor(rssi: Int): Color = when {
-    rssi >= -60 -> Color(0xFF4CAF50); rssi >= -80 -> Color(0xFFFFC107); else -> Color(0xFFF44336)
+private fun rssiToColor(rssi: Int): Color {
+    val c = MeshColors()
+    return when { rssi >= -60 -> c.signalGood; rssi >= -80 -> c.signalFair; else -> c.signalPoor }
 }
 
 private fun rssiToStrokeWidth(rssi: Int): Float = when {

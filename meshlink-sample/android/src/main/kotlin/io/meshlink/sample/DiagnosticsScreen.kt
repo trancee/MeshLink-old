@@ -184,11 +184,14 @@ private fun SeverityDot(severity: Severity) {
     Canvas(modifier = Modifier.size(8.dp)) { drawCircle(color = severityColor(severity)) }
 }
 
-private fun severityColor(severity: Severity): Color = when (severity) {
-    Severity.INFO -> Color(0xFF4CAF50)
-    Severity.WARN -> Color(0xFFFFC107)
-    Severity.ERROR -> Color(0xFFF44336)
-    Severity.FATAL -> Color(0xFF9C27B0)
+private fun severityColor(severity: Severity): Color {
+    val meshColors = MeshColors()
+    return when (severity) {
+        Severity.INFO -> meshColors.severityInfo
+        Severity.WARN -> meshColors.severityWarn
+        Severity.ERROR -> meshColors.severityError
+        Severity.FATAL -> meshColors.severityFatal
+    }
 }
 
 private fun formatTimestamp(monotonicMillis: Long): String {

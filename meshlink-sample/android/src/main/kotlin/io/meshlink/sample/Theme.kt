@@ -8,12 +8,31 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
+// ── Semantic colors shared across all screens ───────────────────
+
+/** Semantic color tokens for signal quality, severity, and status. */
+@Immutable
+data class MeshColors(
+    val signalGood: Color = Color(0xFF4CAF50),
+    val signalFair: Color = Color(0xFFFFC107),
+    val signalPoor: Color = Color(0xFFF44336),
+    val severityInfo: Color = Color(0xFF4CAF50),
+    val severityWarn: Color = Color(0xFFFFC107),
+    val severityError: Color = Color(0xFFF44336),
+    val severityFatal: Color = Color(0xFF9C27B0),
+)
+
+val LocalMeshColors = staticCompositionLocalOf { MeshColors() }
+
+// ── Theme ───────────────────────────────────────────────────────
+
 private val MeshBlue = Color(0xFF1976D2)
 private val MeshBlueLight = Color(0xFF63A4FF)
-private val MeshBlueDark = Color(0xFF004BA0)
 
 private val LightColors = lightColorScheme(
     primary = MeshBlue,
@@ -42,5 +61,10 @@ fun MeshLinkTheme(content: @Composable () -> Unit) {
         else -> LightColors
     }
 
-    MaterialTheme(colorScheme = colorScheme, content = content)
+    MaterialTheme(colorScheme = colorScheme) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            LocalMeshColors provides MeshColors(),
+            content = content,
+        )
+    }
 }
