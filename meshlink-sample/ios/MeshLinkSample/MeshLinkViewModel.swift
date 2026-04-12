@@ -154,10 +154,10 @@ final class MeshLinkViewModel: ObservableObject {
     // ── MeshLink ─────────────────────────────────────────────────
 
     private var meshLink: MeshLink
-    private var transport: IosBleTransport
 
     var localPeerId: String {
-        kotlinByteArrayToHex(transport.localPeerId)
+        // Peer ID is derived from the public key — show first 24 hex chars
+        localPublicKey?.prefix(24).map { String($0) }.joined() ?? "unknown"
     }
 
     var localPublicKey: String? {
@@ -168,9 +168,7 @@ final class MeshLinkViewModel: ObservableObject {
     init() {
         IosBleTransport.companion.debugLogging = true
         let config = ConfigPreset.smallPayloadLowLatency.makeConfig()
-        let t = IosBleTransport(scope: CoroutineScope(context: Dispatchers.shared.Main))
-        self.transport = t
-        self.meshLink = MeshLinkFactory.shared.create(transport: t, config: config)
+        self.meshLink = MeshLinkFactory.shared.create(config: config)
         self.currentMtu = Int(config.mtu)
         self.maxMessageSize = Int(config.maxMessageSize)
         self.bufferCapacity = Int(config.bufferCapacity)
@@ -184,7 +182,7 @@ final class MeshLinkViewModel: ObservableObject {
         if wasRunning { stopMesh() }
         currentPreset = preset
         let config = preset.makeConfig()
-        meshLink = MeshLinkFactory.shared.create(transport: transport, config: config)
+        meshLink = MeshLinkFactory.shared.create(config: config)
         currentMtu = Int(config.mtu)
         maxMessageSize = Int(config.maxMessageSize)
         bufferCapacity = Int(config.bufferCapacity)
@@ -204,7 +202,7 @@ final class MeshLinkViewModel: ObservableObject {
         let config = currentPreset.makeConfig()
         // Recreate with updated MTU — MeshLinkConfig is immutable,
         // so we apply the preset then override MTU via copy.
-        meshLink = MeshLinkFactory.shared.create(transport: transport, config: config)
+        meshLink = MeshLinkFactory.shared.create(config: config)
         startCollectingFlows()
         if wasRunning { startMesh() }
     }
