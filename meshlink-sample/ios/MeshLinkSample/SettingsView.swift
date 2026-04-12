@@ -92,7 +92,7 @@ struct SettingsView: View {
             Slider(value: $mtuSliderValue, in: 23...512, step: 1) { Text("MTU") }
                 minimumValueLabel: { Text("23").font(.caption2) }
                 maximumValueLabel: { Text("512").font(.caption2) }
-                .onChange(of: mtuSliderValue) { viewModel.currentMtu = Int($0) }
+                .onChange(of: mtuSliderValue) { viewModel.updateMtu(Int($0)) }
         } header: {
             Label("MTU", systemImage: "arrow.left.and.right")
         }

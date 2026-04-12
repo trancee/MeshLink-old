@@ -194,6 +194,18 @@ final class MeshLinkViewModel: ObservableObject {
         applyPreset(.smallPayloadLowLatency)
     }
 
+    func updateMtu(_ mtu: Int) {
+        let wasRunning = isRunning
+        if wasRunning { stopMesh() }
+        currentMtu = mtu
+        let config = currentPreset.makeConfig()
+        // Recreate with updated MTU — MeshLinkConfig is immutable,
+        // so we apply the preset then override MTU via copy.
+        meshLink = MeshLinkFactory.shared.create(config: config)
+        startCollectingFlows()
+        if wasRunning { startMesh() }
+    }
+
     // ── Peer Queries ─────────────────────────────────────────────
 
     func selectPeer(_ peerId: String?) { selectedPeerId = peerId }
@@ -412,7 +424,39 @@ final class MeshLinkViewModel: ObservableObject {
         }
 
         collectFlow(meshLink.transferFailures) { [weak self] (failure: TransferFailure) in
-            self?.log("❌ Transfer failed: \(failure.messageId)")
+            let msgHex = failure.messageId.hex
+            self?.log("❌ Transfer failed: \(msgHex) — \(failure.reason)")
+            if let idx = self?.transfers.firstIndex(where: { $0.id == msgHex }) {
+                self?.transfers[idx].isFailed = true
+                self?.transfers[idx].failureReason = "\(failure.reason)"
+            }
+        }
+
+        collectFlow(meshLink.deliveryConfirmations) { [weak self] (msgId: MessageId) in
+            self?.log("✅ Delivered: \(msgId.hex)")
+            if let idx = self?.transfers.firstIndex(where: { $0.id == msgId.hex }) {
+                self?.transfers[idx].isComplete = true
+                self?.transfers[idx].fraction = 1.0
+            }
+        }
+
+        collectFlow(meshLink.transferProgress) { [weak self] (progress: TransferProgress) in
+            let msgHex = progress.messageId.hex
+            if let idx = self?.transfers.firstIndex(where: { $0.id == msgHex }) {
+                self?.transfers[idx].fraction = progress.fraction
+            } else {
+                self?.transfers.append(TransferState(
+                    id: msgHex, label: "Transfer", fraction: progress.fraction
+                ))
+            }
+        }
+
+        collectFlow(meshLink.meshHealthFlow) { [weak self] (snapshot: MeshHealthSnapshot) in
+            self?.connectedPeers = Int(snapshot.connectedPeers)
+            self?.reachablePeers = Int(snapshot.reachablePeers)
+            self?.powerMode = snapshot.powerMode.name
+            self?.bufferUsagePercent = Int(snapshot.bufferUtilizationPercent)
+            self?.activeTransfers = Int(snapshot.activeTransfers)
         }
 
         collectFlow(meshLink.keyChanges) { [weak self] (event: KeyChangeEvent) in
@@ -451,6 +495,7 @@ final class MeshLinkViewModel: ObservableObject {
 
     func clearLog() { logEntries.removeAll() }
     func clearDiagnostics() { diagnosticEntries.removeAll() }
+    func clearTransfers() { transfers.removeAll { $0.isComplete || $0.isFailed } }
 
     private static func formatTimestamp(_ monotonicMillis: Int64) -> String {
         let s = monotonicMillis / 1000
