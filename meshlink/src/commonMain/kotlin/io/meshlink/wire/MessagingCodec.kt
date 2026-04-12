@@ -3,15 +3,14 @@ package io.meshlink.wire
 import io.meshlink.wire.WireCodec.TYPE_BROADCAST
 import io.meshlink.wire.WireCodec.TYPE_DELIVERY_ACK
 import io.meshlink.wire.WireCodec.TYPE_ROUTED_MESSAGE
+import io.meshlink.wire.WireConstants.APP_ID_HASH_SIZE
+import io.meshlink.wire.WireConstants.ED25519_PUB_KEY_SIZE
+import io.meshlink.wire.WireConstants.ED25519_SIG_SIZE
+import io.meshlink.wire.WireConstants.MESSAGE_ID_SIZE
+import io.meshlink.wire.WireConstants.PEER_ID_SIZE
 
-private const val MESSAGE_ID_SIZE = 16
-private const val PEER_ID_SIZE = 12
-private const val APP_ID_HASH_SIZE = 8
 private val EMPTY_BYTES = ByteArray(0)
 private val EMPTY_APP_ID_HASH = ByteArray(APP_ID_HASH_SIZE)
-
-private const val ED25519_SIG_SIZE = 64
-private const val ED25519_PUB_KEY_SIZE = 32
 private const val FLAG_HAS_SIGNATURE = 0x01
 
 /**

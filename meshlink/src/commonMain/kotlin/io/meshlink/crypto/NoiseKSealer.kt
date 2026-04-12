@@ -1,6 +1,7 @@
 package io.meshlink.crypto
 
 import io.meshlink.util.zeroize
+import io.meshlink.wire.WireConstants
 
 /**
  * Noise K E2E sealer for per-message encryption.
@@ -57,7 +58,9 @@ class NoiseKSealer(private val crypto: CryptoProvider) {
         sealed: ByteArray,
         sessionSecret: ByteArray? = null,
     ): ByteArray {
-        require(sealed.size >= 48) { "Sealed data too short: ${sealed.size}" } // 32 pub + 16 min tag
+        require(sealed.size >= WireConstants.MIN_SEALED_SIZE) {
+            "Sealed data too short: ${sealed.size}"
+        } // 32 pub + 16 min tag
         val ephemeralPub = sealed.copyOfRange(0, 32)
         val ciphertext = sealed.copyOfRange(32, sealed.size)
         val sharedSecret = crypto.x25519SharedSecret(recipientStaticPriv, ephemeralPub)

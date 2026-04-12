@@ -2,8 +2,7 @@ package io.meshlink.wire
 
 import io.meshlink.wire.WireCodec.TYPE_HELLO
 import io.meshlink.wire.WireCodec.TYPE_UPDATE
-
-private const val PEER_ID_SIZE = 12
+import io.meshlink.wire.WireConstants.PEER_ID_SIZE
 
 /**
  * Encode/decode for Babel Hello (0x03) and Update (0x04) wire messages.

@@ -9,6 +9,7 @@ import io.meshlink.util.constantTimeEquals
 import io.meshlink.util.toKey
 import io.meshlink.util.zeroize
 import io.meshlink.wire.RotationAnnouncement
+import io.meshlink.wire.WireConstants
 
 /**
  * Consolidates security operations: E2E encryption/decryption, signature
@@ -61,7 +62,7 @@ class SecurityEngine(
     }
 
     fun unseal(payload: ByteArray, senderPeerId: ByteArrayKey? = null): UnsealResult {
-        if (payload.size < 48) return UnsealResult.TooShort(payload)
+        if (payload.size < WireConstants.MIN_SEALED_SIZE) return UnsealResult.TooShort(payload)
         // Try with session secret first (if sender is known and has a session)
         val sessionSecret = senderPeerId?.let { sessionSecrets[it] }
         if (sessionSecret != null) {

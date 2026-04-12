@@ -13,7 +13,7 @@ package io.meshlink.wire
 object WireCodec {
 
     /** Public peer ID size for use by tests and other modules. */
-    const val PEER_ID_BYTES = 12
+    const val PEER_ID_BYTES = WireConstants.PEER_ID_SIZE
 
     // Connection & Control (0x00–0x02)
     const val TYPE_HANDSHAKE: Byte = 0x00

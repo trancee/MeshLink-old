@@ -4,8 +4,7 @@ import io.meshlink.wire.WireCodec.TYPE_HANDSHAKE
 import io.meshlink.wire.WireCodec.TYPE_KEEPALIVE
 import io.meshlink.wire.WireCodec.TYPE_NACK
 import io.meshlink.wire.WireCodec.TYPE_RESUME_REQUEST
-
-private const val MESSAGE_ID_SIZE = 16
+import io.meshlink.wire.WireConstants.MESSAGE_ID_SIZE
 
 /**
  * Encode/decode for connection & control wire messages:

@@ -2,8 +2,7 @@ package io.meshlink.wire
 
 import io.meshlink.wire.WireCodec.TYPE_CHUNK
 import io.meshlink.wire.WireCodec.TYPE_CHUNK_ACK
-
-private const val MESSAGE_ID_SIZE = 16
+import io.meshlink.wire.WireConstants.MESSAGE_ID_SIZE
 
 /**
  * Encode/decode for chunk (0x05) and chunk_ack (0x06) wire messages.
