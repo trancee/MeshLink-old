@@ -42,14 +42,14 @@ kotlin {
     listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
         target.binaries.framework {
             baseName = "MeshLink"
-            isStatic = true
+            isStatic = false
             xcf.add(this)
         }
     }
     listOf(macosArm64()).forEach { target ->
         target.binaries.framework {
             baseName = "MeshLink"
-            isStatic = true
+            isStatic = false
             xcf.add(this)
         }
     }
