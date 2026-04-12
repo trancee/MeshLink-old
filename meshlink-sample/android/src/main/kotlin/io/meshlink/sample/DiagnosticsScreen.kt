@@ -30,7 +30,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,12 +38,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import io.meshlink.diagnostics.DiagnosticEvent
 import io.meshlink.diagnostics.Severity
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DiagnosticsScreen(viewModel: MeshLinkViewModel) {
-    val allEvents by viewModel.diagnosticEvents.collectAsState()
-    val filter by viewModel.severityFilter.collectAsState()
+    val allEvents by viewModel.diagnosticEvents.collectAsStateWithLifecycle()
+    val filter by viewModel.severityFilter.collectAsStateWithLifecycle()
     val events = if (filter != null) allEvents.filter { it.severity == filter } else allEvents
     val listState = rememberLazyListState()
 

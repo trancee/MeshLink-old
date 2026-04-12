@@ -30,7 +30,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -43,15 +42,16 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.meshlink.power.PowerMode
 import kotlin.math.roundToInt
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(viewModel: MeshLinkViewModel) {
-    val config by viewModel.currentConfig.collectAsState()
-    val currentPreset by viewModel.currentPreset.collectAsState()
-    val health by viewModel.health.collectAsState()
-    val isRunning by viewModel.isRunning.collectAsState()
-    val startTime by viewModel.startTime.collectAsState()
+    val config by viewModel.currentConfig.collectAsStateWithLifecycle()
+    val currentPreset by viewModel.currentPreset.collectAsStateWithLifecycle()
+    val health by viewModel.health.collectAsStateWithLifecycle()
+    val isRunning by viewModel.isRunning.collectAsStateWithLifecycle()
+    val startTime by viewModel.startTime.collectAsStateWithLifecycle()
 
     Scaffold(
         topBar = { TopAppBar(title = { Text("Settings") }) }

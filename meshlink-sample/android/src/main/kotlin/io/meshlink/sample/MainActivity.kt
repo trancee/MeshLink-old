@@ -60,7 +60,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -74,6 +73,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 class MainActivity : ComponentActivity() {
 
@@ -130,7 +130,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme { MeshLinkApp() } }
+        setContent { MeshLinkTheme { MeshLinkApp() } }
     }
 }
 
@@ -178,13 +178,13 @@ fun MeshLinkApp(viewModel: MeshLinkViewModel = viewModel()) {
 @Composable
 fun ChatScreen(viewModel: MeshLinkViewModel) {
     val keyboardController = LocalSoftwareKeyboardController.current
-    val health by viewModel.health.collectAsState()
-    val logs by viewModel.logs.collectAsState()
-    val isRunning by viewModel.isRunning.collectAsState()
-    val isPaused by viewModel.isPaused.collectAsState()
-    val peers by viewModel.discoveredPeers.collectAsState()
-    val transfers by viewModel.activeTransfers.collectAsState()
-    val attachment by viewModel.pendingAttachment.collectAsState()
+    val health by viewModel.health.collectAsStateWithLifecycle()
+    val logs by viewModel.logs.collectAsStateWithLifecycle()
+    val isRunning by viewModel.isRunning.collectAsStateWithLifecycle()
+    val isPaused by viewModel.isPaused.collectAsStateWithLifecycle()
+    val peers by viewModel.discoveredPeers.collectAsStateWithLifecycle()
+    val transfers by viewModel.activeTransfers.collectAsStateWithLifecycle()
+    val attachment by viewModel.pendingAttachment.collectAsStateWithLifecycle()
     val activity = androidx.compose.ui.platform.LocalContext.current as? MainActivity
 
     var selectedPeerIndex by rememberSaveable { mutableIntStateOf(0) }

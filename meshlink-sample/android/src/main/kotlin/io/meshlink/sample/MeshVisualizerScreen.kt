@@ -30,7 +30,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +55,7 @@ import kotlinx.coroutines.delay
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /**
  * Mesh Visualizer screen — renders discovered peers as a circular graph on a Canvas.
@@ -69,10 +69,10 @@ import kotlin.math.sqrt
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun MeshVisualizerScreen(viewModel: MeshLinkViewModel) {
-    val peers by viewModel.discoveredPeers.collectAsState()
-    val health by viewModel.health.collectAsState()
-    val selectedPeerId by viewModel.selectedPeerId.collectAsState()
-    val keyChanges by viewModel.keyChangeEvents.collectAsState()
+    val peers by viewModel.discoveredPeers.collectAsStateWithLifecycle()
+    val health by viewModel.health.collectAsStateWithLifecycle()
+    val selectedPeerId by viewModel.selectedPeerId.collectAsStateWithLifecycle()
+    val keyChanges by viewModel.keyChangeEvents.collectAsStateWithLifecycle()
     val textMeasurer = rememberTextMeasurer()
 
     // Peer positions are computed during draw; cache them for hit testing.
