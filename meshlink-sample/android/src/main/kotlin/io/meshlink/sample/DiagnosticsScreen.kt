@@ -1,5 +1,6 @@
 package io.meshlink.sample
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,11 +11,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -26,8 +28,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,23 +36,41 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.meshlink.diagnostics.DiagnosticEvent
 import io.meshlink.diagnostics.Severity
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
-@OptIn(ExperimentalMaterial3Api::class)
+// ── Route (ViewModel boundary) ──────────────────────────────────
+
+/** Route composable: collects state from ViewModel, passes to stateless Screen. */
 @Composable
 fun DiagnosticsScreen(viewModel: MeshLinkViewModel) {
     val allEvents by viewModel.diagnosticEvents.collectAsStateWithLifecycle()
     val filter by viewModel.severityFilter.collectAsStateWithLifecycle()
+
+    DiagnosticsScreenContent(
+        allEvents = allEvents,
+        filter = filter,
+        onFilterChanged = viewModel::setSeverityFilter,
+        onClear = viewModel::clearDiagnostics,
+    )
+}
+
+// ── Screen (stateless, previewable) ─────────────────────────────
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DiagnosticsScreenContent(
+    allEvents: List<DiagnosticEvent>,
+    filter: Severity?,
+    onFilterChanged: (Severity?) -> Unit,
+    onClear: () -> Unit,
+) {
     val events = if (filter != null) allEvents.filter { it.severity == filter } else allEvents
     val listState = rememberLazyListState()
 
-    // Auto-scroll to bottom when new events arrive
     LaunchedEffect(events.size) {
-        if (events.isNotEmpty()) {
-            listState.animateScrollToItem(events.size - 1)
-        }
+        if (events.isNotEmpty()) listState.animateScrollToItem(events.size - 1)
     }
 
     Scaffold(
@@ -60,7 +78,7 @@ fun DiagnosticsScreen(viewModel: MeshLinkViewModel) {
             TopAppBar(
                 title = { Text("Diagnostics") },
                 actions = {
-                    IconButton(onClick = { viewModel.clearDiagnostics() }) {
+                    IconButton(onClick = onClear) {
                         Icon(Icons.Default.Delete, contentDescription = "Clear")
                     }
                 },
@@ -71,29 +89,23 @@ fun DiagnosticsScreen(viewModel: MeshLinkViewModel) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 12.dp)
+                .padding(horizontal = 12.dp),
         ) {
             // Severity filter chips
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 FilterChip(
                     selected = filter == null,
-                    onClick = { viewModel.setSeverityFilter(null) },
+                    onClick = { onFilterChanged(null) },
                     label = { Text("All (${allEvents.size})") },
                 )
                 Severity.entries.forEach { severity ->
                     val count = allEvents.count { it.severity == severity }
                     FilterChip(
                         selected = filter == severity,
-                        onClick = {
-                            viewModel.setSeverityFilter(
-                                if (filter == severity) null else severity,
-                            )
-                        },
+                        onClick = { onFilterChanged(if (filter == severity) null else severity) },
                         label = { Text("${severity.name} ($count)") },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = severityColor(severity).copy(alpha = 0.2f),
@@ -106,16 +118,11 @@ fun DiagnosticsScreen(viewModel: MeshLinkViewModel) {
 
             if (events.isEmpty()) {
                 Text(
-                    text = if (allEvents.isEmpty()) {
-                        "No diagnostic events yet.\nStart the mesh to begin."
-                    } else {
-                        "No events match the selected filter."
-                    },
+                    text = if (allEvents.isEmpty()) "No diagnostic events yet.\nStart the mesh to begin."
+                    else "No events match the selected filter.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 32.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
                 )
             } else {
                 LazyColumn(
@@ -123,7 +130,10 @@ fun DiagnosticsScreen(viewModel: MeshLinkViewModel) {
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    itemsIndexed(events, key = { index, it -> "${it.monotonicMillis}-${it.code}-$index" }) { _, event ->
+                    itemsIndexed(
+                        events,
+                        key = { index, it -> "${it.monotonicMillis}-${it.code}-$index" },
+                    ) { _, event ->
                         DiagnosticEventCard(event)
                     }
                 }
@@ -131,6 +141,8 @@ fun DiagnosticsScreen(viewModel: MeshLinkViewModel) {
         }
     }
 }
+
+// ── Leaf composables ────────────────────────────────────────────
 
 @Composable
 private fun DiagnosticEventCard(event: DiagnosticEvent) {
@@ -146,23 +158,18 @@ private fun DiagnosticEventCard(event: DiagnosticEvent) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 SeverityDot(event.severity)
-                Text(
-                    text = event.code.name,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontFamily = FontFamily.Monospace,
-                )
+                Text(event.code.name, style = MaterialTheme.typography.labelLarge, fontFamily = FontFamily.Monospace)
                 Spacer(modifier = Modifier.weight(1f))
                 Text(
-                    text = formatTimestamp(event.monotonicMillis),
+                    formatTimestamp(event.monotonicMillis),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             if (event.payload.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(4.dp))
-                val payloadText = event.payload.entries.joinToString(", ") { "${it.key}=${it.value}" }
                 Text(
-                    text = payloadText,
+                    event.payload.entries.joinToString(", ") { "${it.key}=${it.value}" },
                     style = MaterialTheme.typography.bodySmall,
                     fontFamily = FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -174,9 +181,7 @@ private fun DiagnosticEventCard(event: DiagnosticEvent) {
 
 @Composable
 private fun SeverityDot(severity: Severity) {
-    androidx.compose.foundation.Canvas(modifier = Modifier.size(8.dp)) {
-        drawCircle(color = severityColor(severity))
-    }
+    Canvas(modifier = Modifier.size(8.dp)) { drawCircle(color = severityColor(severity)) }
 }
 
 private fun severityColor(severity: Severity): Color = when (severity) {
@@ -187,9 +192,6 @@ private fun severityColor(severity: Severity): Color = when (severity) {
 }
 
 private fun formatTimestamp(monotonicMillis: Long): String {
-    val totalSeconds = monotonicMillis / 1000
-    val minutes = (totalSeconds / 60) % 60
-    val seconds = totalSeconds % 60
-    val millis = monotonicMillis % 1000
-    return "%02d:%02d.%03d".format(minutes, seconds, millis)
+    val s = monotonicMillis / 1000
+    return "%02d:%02d.%03d".format((s / 60) % 60, s % 60, monotonicMillis % 1000)
 }

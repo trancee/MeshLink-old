@@ -40,11 +40,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.meshlink.config.MeshLinkConfig
+import io.meshlink.diagnostics.MeshHealthSnapshot
 import io.meshlink.power.PowerMode
 import kotlin.math.roundToInt
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
-@OptIn(ExperimentalMaterial3Api::class)
+// ── Route (ViewModel boundary) ──────────────────────────────────
+
 @Composable
 fun SettingsScreen(viewModel: MeshLinkViewModel) {
     val config by viewModel.currentConfig.collectAsStateWithLifecycle()
@@ -53,6 +56,42 @@ fun SettingsScreen(viewModel: MeshLinkViewModel) {
     val isRunning by viewModel.isRunning.collectAsStateWithLifecycle()
     val startTime by viewModel.startTime.collectAsStateWithLifecycle()
 
+    SettingsScreenContent(
+        config = config,
+        currentPreset = currentPreset,
+        health = health,
+        isRunning = isRunning,
+        startTime = startTime,
+        localPeerId = viewModel.localPeerId,
+        localPublicKey = viewModel.localPublicKey,
+        onPresetSelected = viewModel::applyPreset,
+        onMtuChanged = viewModel::updateMtu,
+        onBatteryChanged = viewModel::updateBattery,
+        onPowerModeOverride = viewModel::setCustomPowerMode,
+        onSweepStale = viewModel::sweepStale,
+        onShedMemory = viewModel::shedMemoryPressure,
+    )
+}
+
+// ── Screen (stateless, previewable) ─────────────────────────────
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SettingsScreenContent(
+    config: MeshLinkConfig,
+    currentPreset: ConfigPreset,
+    health: MeshHealthSnapshot,
+    isRunning: Boolean,
+    startTime: Long,
+    localPeerId: String,
+    localPublicKey: String?,
+    onPresetSelected: (String) -> Unit,
+    onMtuChanged: (Int) -> Unit,
+    onBatteryChanged: (Int, Boolean) -> Unit,
+    onPowerModeOverride: (PowerMode?) -> Unit,
+    onSweepStale: () -> Unit,
+    onShedMemory: () -> Unit,
+) {
     Scaffold(
         topBar = { TopAppBar(title = { Text("Settings") }) }
     ) { padding ->
@@ -72,18 +111,14 @@ fun SettingsScreen(viewModel: MeshLinkViewModel) {
                     StatusRow("Status", if (isRunning) "Running" else "Stopped")
                     StatusRow("Connected Peers", "${health.connectedPeers}")
                     StatusRow("Uptime", formatUptime(startTime))
-                    StatusRow("Local Peer ID", viewModel.localPeerId.take(16) + "…")
-                    viewModel.localPublicKey?.let {
-                        StatusRow("Public Key", it.take(16) + "…")
-                    }
+                    StatusRow("Local Peer ID", localPeerId.take(16) + "…")
+                    localPublicKey?.let { StatusRow("Public Key", it.take(16) + "…") }
                 }
             }
 
             // ── Config Preset ──
             Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp).selectableGroup()
-                ) {
+                Column(modifier = Modifier.padding(16.dp).selectableGroup()) {
                     Text("Config Preset", style = MaterialTheme.typography.titleMedium)
                     Spacer(modifier = Modifier.height(8.dp))
                     ConfigPreset.entries.forEach { preset ->
@@ -92,7 +127,7 @@ fun SettingsScreen(viewModel: MeshLinkViewModel) {
                                 .fillMaxWidth()
                                 .selectable(
                                     selected = currentPreset == preset,
-                                    onClick = { viewModel.applyPreset(preset.key) },
+                                    onClick = { onPresetSelected(preset.key) },
                                     role = Role.RadioButton,
                                 )
                                 .padding(vertical = 4.dp),
@@ -118,7 +153,7 @@ fun SettingsScreen(viewModel: MeshLinkViewModel) {
                     Text("MTU: ${config.mtu} bytes", style = MaterialTheme.typography.titleMedium)
                     Slider(
                         value = config.mtu.toFloat(),
-                        onValueChange = { viewModel.updateMtu(it.roundToInt()) },
+                        onValueChange = { onMtuChanged(it.roundToInt()) },
                         valueRange = 23f..512f,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -133,68 +168,11 @@ fun SettingsScreen(viewModel: MeshLinkViewModel) {
             }
 
             // ── Power Management ──
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text("Power Management", style = MaterialTheme.typography.titleMedium)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    StatusRow("Current Mode", health.powerMode.name)
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text("Override Mode", style = MaterialTheme.typography.labelMedium)
-                    var overrideIndex by rememberSaveable { mutableIntStateOf(0) }
-                    val modeOptions = listOf("Auto") + PowerMode.entries.map { it.name }
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        modeOptions.forEachIndexed { index, label ->
-                            SegmentedButton(
-                                selected = overrideIndex == index,
-                                onClick = {
-                                    overrideIndex = index
-                                    viewModel.setCustomPowerMode(
-                                        if (index == 0) null else PowerMode.entries[index - 1]
-                                    )
-                                },
-                                shape = SegmentedButtonDefaults.itemShape(index, modeOptions.size),
-                            ) {
-                                Text(label, style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text("Simulate Battery", style = MaterialTheme.typography.labelMedium)
-                    var batteryPercent by rememberSaveable { mutableFloatStateOf(85f) }
-                    var isCharging by rememberSaveable { mutableStateOf(false) }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Slider(
-                            value = batteryPercent,
-                            onValueChange = {
-                                batteryPercent = it
-                                viewModel.updateBattery(it.roundToInt(), isCharging)
-                            },
-                            valueRange = 0f..100f,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text("${batteryPercent.roundToInt()}%", modifier = Modifier.padding(start = 8.dp))
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Charging")
-                        Switch(
-                            checked = isCharging,
-                            onCheckedChange = {
-                                isCharging = it
-                                viewModel.updateBattery(batteryPercent.roundToInt(), it)
-                            },
-                        )
-                    }
-                }
-            }
+            PowerManagementCard(
+                currentMode = health.powerMode,
+                onPowerModeOverride = onPowerModeOverride,
+                onBatteryChanged = onBatteryChanged,
+            )
 
             // ── Memory Management ──
             Card(modifier = Modifier.fillMaxWidth()) {
@@ -203,22 +181,15 @@ fun SettingsScreen(viewModel: MeshLinkViewModel) {
                     Spacer(modifier = Modifier.height(8.dp))
                     StatusRow("Buffer Usage", "${health.bufferUtilizationPercent}%")
                     StatusRow("Active Transfers", "${health.activeTransfers}")
-
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        OutlinedButton(
-                            onClick = { viewModel.sweepStale() },
-                            modifier = Modifier.weight(1f),
-                        ) {
+                        OutlinedButton(onClick = onSweepStale, modifier = Modifier.weight(1f)) {
                             Text("Sweep Stale")
                         }
-                        OutlinedButton(
-                            onClick = { viewModel.shedMemoryPressure() },
-                            modifier = Modifier.weight(1f),
-                        ) {
+                        OutlinedButton(onClick = onShedMemory, modifier = Modifier.weight(1f)) {
                             Text("Shed Memory")
                         }
                     }
@@ -259,7 +230,7 @@ fun SettingsScreen(viewModel: MeshLinkViewModel) {
 
             // ── Reset ──
             Button(
-                onClick = { viewModel.applyPreset(ConfigPreset.CHAT.key) },
+                onClick = { onPresetSelected(ConfigPreset.CHAT.key) },
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.errorContainer,
@@ -270,6 +241,77 @@ fun SettingsScreen(viewModel: MeshLinkViewModel) {
             }
 
             Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+// ── Extracted composables ───────────────────────────────────────
+
+@Composable
+private fun PowerManagementCard(
+    currentMode: PowerMode,
+    onPowerModeOverride: (PowerMode?) -> Unit,
+    onBatteryChanged: (Int, Boolean) -> Unit,
+) {
+    var overrideIndex by rememberSaveable { mutableIntStateOf(0) }
+    var batteryPercent by rememberSaveable { mutableFloatStateOf(85f) }
+    var isCharging by rememberSaveable { mutableStateOf(false) }
+    val modeOptions = listOf("Auto") + PowerMode.entries.map { it.name }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text("Power Management", style = MaterialTheme.typography.titleMedium)
+            Spacer(modifier = Modifier.height(8.dp))
+            StatusRow("Current Mode", currentMode.name)
+
+            Spacer(modifier = Modifier.height(8.dp))
+            Text("Override Mode", style = MaterialTheme.typography.labelMedium)
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                modeOptions.forEachIndexed { index, label ->
+                    SegmentedButton(
+                        selected = overrideIndex == index,
+                        onClick = {
+                            overrideIndex = index
+                            onPowerModeOverride(if (index == 0) null else PowerMode.entries[index - 1])
+                        },
+                        shape = SegmentedButtonDefaults.itemShape(index, modeOptions.size),
+                    ) {
+                        Text(label, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            Text("Simulate Battery", style = MaterialTheme.typography.labelMedium)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Slider(
+                    value = batteryPercent,
+                    onValueChange = {
+                        batteryPercent = it
+                        onBatteryChanged(it.roundToInt(), isCharging)
+                    },
+                    valueRange = 0f..100f,
+                    modifier = Modifier.weight(1f),
+                )
+                Text("${batteryPercent.roundToInt()}%", modifier = Modifier.padding(start = 8.dp))
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Charging")
+                Switch(
+                    checked = isCharging,
+                    onCheckedChange = {
+                        isCharging = it
+                        onBatteryChanged(batteryPercent.roundToInt(), it)
+                    },
+                )
+            }
         }
     }
 }
