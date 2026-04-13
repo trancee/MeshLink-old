@@ -96,7 +96,10 @@ class LinuxFileSecureStorage(
         // Restrict master key file to owner-only access (0600).
         @Suppress("MagicNumber")
         chmod(keyPath, 384u) // 0600 octal = 384 decimal
-        return newKey
+        // Security: return a copy and zeroize the original (R3)
+        val copy = newKey.copyOf()
+        newKey.fill(0)
+        return copy
     }
 
     private fun writeFile(path: String, data: ByteArray) {

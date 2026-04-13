@@ -92,7 +92,10 @@ class JvmFileSecureStorage(
             } catch (_: UnsupportedOperationException) {
                 // Non-POSIX filesystem (e.g. Windows) — skip
             }
-            SecretKeySpec(keyBytes, AES)
+            // Security: zeroize raw key material after wrapping (R3)
+            val key = SecretKeySpec(keyBytes.copyOf(), AES)
+            keyBytes.fill(0)
+            key
         }
     }
 

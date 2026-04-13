@@ -172,6 +172,7 @@ class MeshLink(
         TERMINAL,
     }
 
+    @kotlin.concurrent.Volatile
     private var lifecycleState = LifecycleState.UNINITIALIZED
     private var scope: CoroutineScope? = null
     private val baseContext = coroutineContext
