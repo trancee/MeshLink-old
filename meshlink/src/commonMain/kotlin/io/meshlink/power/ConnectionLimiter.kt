@@ -60,24 +60,23 @@ class ConnectionLimiter(
      * 3. Tiebreak by route cost (higher cost evicted first)
      */
     private fun evictExcess(): List<String> {
-        val evicted = mutableListOf<String>()
-        while (peers.size > currentLimit) {
-            // Find the best candidate to evict (lowest priority connection)
-            val candidate = peers.keys
-                .filter { !hasActiveTransfer(it) }
-                .sortedWith(
-                    compareBy<String> { peers[it] ?: 0L } // oldest activity first
-                        .thenByDescending { routeCost(it) } // highest cost first
-                )
-                .firstOrNull()
+        if (peers.size <= currentLimit) return emptyList()
 
-            if (candidate != null) {
-                peers.remove(candidate)
-                evicted.add(candidate)
-            } else {
-                // All remaining connections have active transfers — stop evicting
-                break
-            }
+        // Sort eligible candidates once: oldest activity first, then highest cost.
+        // Active transfers are excluded entirely.
+        val candidates = peers.keys
+            .filter { !hasActiveTransfer(it) }
+            .sortedWith(
+                compareBy<String> { peers[it] ?: 0L }
+                    .thenByDescending { routeCost(it) }
+            )
+
+        val evicted = mutableListOf<String>()
+        val iter = candidates.iterator()
+        while (peers.size > currentLimit && iter.hasNext()) {
+            val candidate = iter.next()
+            peers.remove(candidate)
+            evicted.add(candidate)
         }
         return evicted
     }

@@ -80,14 +80,13 @@ class MeshLink(
     private val transport: BleTransport,
     private val config: MeshLinkConfig = MeshLinkConfig(),
     coroutineContext: CoroutineContext = EmptyCoroutineContext,
-    clock: () -> Long = { currentTimeMillis() },
+    private val clock: () -> Long = { currentTimeMillis() },
     private val crypto: CryptoProvider? = null,
     private val trustStore: TrustStore? = null,
     cryptoDispatcher: CoroutineContext? = null,
     private val secureStorage: SecureStorage? = null,
 ) : MeshLinkApi {
 
-    private val clock = clock
     private val effectiveCryptoDispatcher: CoroutineContext = cryptoDispatcher ?: coroutineContext
     private val sendLock = PlatformLock()
 

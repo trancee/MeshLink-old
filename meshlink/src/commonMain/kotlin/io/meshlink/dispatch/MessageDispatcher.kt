@@ -220,19 +220,23 @@ internal class MessageDispatcher(
                     sackBitmask = result.sackBitmask,
                 )
                 sendFrame(fromPeerId, ack)
-
-                if (routingEngine.isDuplicate(key)) return
-
-                val decrypted = withContext(cryptoDispatcher) {
-                    validator.unsealPayload(
-                        result.reassembledPayload,
-                        "chunk reassembly",
-                        fromPeerId.toKey(),
-                    )
-                } ?: return
-                onMessageReceived(fromPeerId, unwrapPayload(decrypted))
+                handleReassemblyComplete(fromPeerId, key, result.reassembledPayload)
             }
         }
+    }
+
+    /** Decrypt and deliver a fully reassembled inbound message. */
+    private suspend fun handleReassemblyComplete(
+        fromPeerId: ByteArray,
+        key: ByteArrayKey,
+        payload: ByteArray,
+    ) {
+        if (routingEngine.isDuplicate(key)) return
+
+        val decrypted = withContext(cryptoDispatcher) {
+            validator.unsealPayload(payload, "chunk reassembly", fromPeerId.toKey())
+        } ?: return
+        onMessageReceived(fromPeerId, unwrapPayload(decrypted))
     }
 
     private suspend fun handleChunkAck(data: ByteArray) {
