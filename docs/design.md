@@ -1371,6 +1371,8 @@ Post-v1 mitigations:
 
 **Broadcast rate limiting:** Broadcasts have a **separate rate limit** of **10 broadcasts per minute per sender** (configurable via `broadcastRateLimit`), independent of the 20 msg/min direct message quota. This prevents broadcast-heavy apps from starving direct messages and limits mesh-wide amplification. At 10 broadcasts/min × TTL=2 × 5 neighbors ≈ 100-150 relay messages/min - acceptable on BLE.
 
+**Broadcast relay rate limiting:** When a peer refloods a received broadcast to its neighbors, each relay transmission is subject to the same `checkRelayRate()` per-sender-per-neighbor limit used for routed message forwarding (`senderNeighborLimitPerMin`, default 20/min). This prevents a single attacker from forcing every peer in the mesh to reflood a burst of distinct signed broadcasts without per-sender throttling at the relay layer (FIND-NEW-03 mitigation).
+
 **Outbound broadcast rate limit:** The `broadcastRateLimit` is also enforced **locally on the sending device** - `broadcast()` returns an error (`broadcastRateLimitExceeded`) if the consuming app exceeds the configured rate. This prevents a buggy or misbehaving consuming app from flooding the mesh at the source, before airtime is wasted. Without this, each remote peer would independently drop excess broadcasts via its inbound rate limit, but BLE airtime would already be consumed.
 
 **Broadcast signing:** Ed25519-signed (sender identity key) for authenticity and integrity without confidentiality:

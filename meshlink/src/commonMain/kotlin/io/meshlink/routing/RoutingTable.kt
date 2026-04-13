@@ -54,15 +54,19 @@ class RoutingTable(
     }
 
     fun bestRoute(destination: ByteArrayKey): Route? {
+        return routesForDestination(destination).minByOrNull { it.cost }
+    }
+
+    /** All non-expired routes to [destination], sorted by cost ascending. */
+    fun routesForDestination(destination: ByteArrayKey): List<Route> {
         val now = clock()
-        val destRoutes = routes[destination] ?: return null
-        // Remove expired routes
+        val destRoutes = routes[destination] ?: return emptyList()
         destRoutes.values.removeAll { now - it.timestamp > expiryMillis }
         if (destRoutes.isEmpty()) {
             routes.remove(destination)
-            return null
+            return emptyList()
         }
-        return destRoutes.values.minByOrNull { it.cost }
+        return destRoutes.values.sortedBy { it.cost }
     }
 
     fun removeRoute(destination: ByteArrayKey, nextHop: ByteArrayKey) {

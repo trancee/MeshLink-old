@@ -858,22 +858,50 @@ class AndroidBleTransport(
         val characteristic = service.getCharacteristic(dataWriteUuid)
             ?: throw BleTransportException("Data write characteristic not found on $address")
 
-        val writeDeferred = CompletableDeferred<Unit>()
-        pendingWrites[address] = writeDeferred
+        // Retry with exponential backoff: 3 attempts at 100ms, 200ms, 400ms
+        // per design.md §3 (GATT write errors).
+        val retryDelays = longArrayOf(100L, 200L, 400L)
+        var lastException: Exception? = null
 
-        characteristic.value = data
-        characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+        for (attempt in 0..retryDelays.size) {
+            try {
+                val writeDeferred = CompletableDeferred<Unit>()
+                pendingWrites[address] = writeDeferred
 
-        logD { "GATT client: writing ${data.size}B to $address (write-with-response)" }
+                characteristic.value = data
+                characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
 
-        if (!gatt.writeCharacteristic(characteristic)) {
-            pendingWrites.remove(address)
-            throw BleTransportException("Write initiation failed for $address", errorCategory = BleError.WRITE_FAILED)
+                if (attempt == 0) {
+                    logD { "GATT client: writing ${data.size}B to $address (write-with-response)" }
+                } else {
+                    logD { "GATT client: retry $attempt writing ${data.size}B to $address" }
+                }
+
+                if (!gatt.writeCharacteristic(characteristic)) {
+                    pendingWrites.remove(address)
+                    throw BleTransportException(
+                        "Write initiation failed for $address",
+                        errorCategory = BleError.WRITE_FAILED,
+                    )
+                }
+
+                withTimeout(BleConstants.GATT_WRITE_TIMEOUT_MS) {
+                    writeDeferred.await()
+                }
+                return // success
+            } catch (e: Exception) {
+                lastException = e
+                pendingWrites.remove(address)
+                if (attempt < retryDelays.size) {
+                    delay(retryDelays[attempt])
+                }
+            }
         }
 
-        withTimeout(BleConstants.GATT_WRITE_TIMEOUT_MS) {
-            writeDeferred.await()
-        }
+        throw lastException ?: BleTransportException(
+            "Write failed to $address after ${retryDelays.size + 1} attempts",
+            errorCategory = BleError.WRITE_FAILED,
+        )
     }
 
     // =========================================================================

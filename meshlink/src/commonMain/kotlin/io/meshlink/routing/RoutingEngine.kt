@@ -55,6 +55,12 @@ class RoutingEngine(
     companion object {
         /** Metric value representing an unreachable destination (retraction). */
         const val METRIC_INFINITY: UShort = 0xFFFFu
+
+        /** Failure rate above which a relay is deprioritized in route selection. */
+        const val REPUTATION_THRESHOLD = 0.5
+
+        /** Minimum delivery samples before reputation affects routing. */
+        const val REPUTATION_MIN_SAMPLES = 10
     }
 
     // ── Presence ──────────────────────────────────────────────────
@@ -94,13 +100,30 @@ class RoutingEngine(
         routingTable.addRoute(destination, nextHop, cost, sequenceNumber)
     }
 
+    /**
+     * Resolve the next hop for [destination], factoring in relay reputation.
+     *
+     * Per design.md §5 Routing Manipulation Mitigation, the routing engine
+     * maintains a local-only reputation score per relay based on delivery
+     * success rates. If the primary next-hop has a failure rate above
+     * [REPUTATION_THRESHOLD] with sufficient data points, an alternative
+     * route via a different next-hop is preferred.
+     */
     fun resolveNextHop(destination: ByteArrayKey): NextHopResult {
         if (destination in presence.allPeerIds()) {
             return NextHopResult.Direct(destination)
         }
-        val route = routingTable.bestRoute(destination)
-            ?: return NextHopResult.Unreachable
-        return NextHopResult.ViaRoute(route.nextHop)
+        val candidates = routingTable.routesForDestination(destination)
+        if (candidates.isEmpty()) return NextHopResult.Unreachable
+
+        // Pick the best route that doesn't go through a disreputable relay.
+        // Fall back to the lowest-cost route if all relays are disreputable.
+        val preferred = candidates.firstOrNull { route ->
+            val total = (nextHopFailures[route.nextHop] ?: 0) + (nextHopSuccesses[route.nextHop] ?: 0)
+            total < REPUTATION_MIN_SAMPLES || nextHopFailureRate(route.nextHop) < REPUTATION_THRESHOLD
+        } ?: candidates.first()
+
+        return NextHopResult.ViaRoute(preferred.nextHop)
     }
 
     // ── Link quality measurement ──────────────────────────────────
