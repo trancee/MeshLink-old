@@ -144,8 +144,8 @@ class AndroidBleTransport(
 
     /**
      * Tracks whether hardware scan filters produced at least one result.
-     * If no result arrives within [BleConstants.SCAN_FILTER_FALLBACK_MS],
-     * the scan restarts without hardware filters (software filtering only).
+     * If inbound GATT writes arrive from unscanned devices while hardware
+     * filters are active, the scan restarts without hardware filters.
      * This handles devices where firmware UUID matching is broken (OnePlus 6,
      * some Samsung devices) without penalising devices with working filters.
      */
@@ -339,8 +339,8 @@ class AndroidBleTransport(
 
     /**
      * Start scanning with hardware UUID filters for power efficiency.
-     * Schedules a fallback to software filtering if no results arrive
-     * within [BleConstants.SCAN_FILTER_FALLBACK_MS].
+     * If hardware filters are broken (no scan results but inbound GATT
+     * writes arrive), [checkScanFilterFallback] restarts without filters.
      */
     private fun startScanWithHardwareFilters(sc: android.bluetooth.le.BluetoothLeScanner) {
         val settings = ScanSettings.Builder()
@@ -371,19 +371,9 @@ class AndroidBleTransport(
             return
         }
 
-        // Schedule fallback: if no scan results arrive within the timeout,
-        // restart without hardware filters. This handles devices where
-        // firmware UUID matching is broken but inbound GATT connections work.
-        scope?.launch {
-            delay(BleConstants.SCAN_FILTER_FALLBACK_MS)
-            if (hardwareFilterScanActive && !anyScanResultReceived) {
-                logW {
-                    "⚠️ No scan results with hardware filters after " +
-                        "${BleConstants.SCAN_FILTER_FALLBACK_MS}ms — falling back to software filtering"
-                }
-                startScanWithSoftwareFilters(sc)
-            }
-        }
+        // Fallback is triggered by checkScanFilterFallback() when inbound
+        // GATT writes arrive from unscanned devices — not by a timer.
+        // This avoids false fallbacks when the mesh starts with no peers nearby.
     }
 
     /**
@@ -407,6 +397,22 @@ class AndroidBleTransport(
         } catch (e: Exception) {
             logW { "⚠️ startScan(unfiltered) threw: ${e::class.simpleName}: ${e.message}" }
         }
+    }
+
+    /**
+     * Check if hardware scan filters are broken and fall back to software
+     * filtering. Called when a GATT write arrives from a device not found
+     * by the scanner — the definitive signal that peers are nearby but
+     * hardware filters aren't matching their advertisements.
+     */
+    private fun checkScanFilterFallback() {
+        if (!hardwareFilterScanActive || anyScanResultReceived) return
+        val sc = scanner ?: return
+        logW {
+            "⚠️ Inbound GATT data from unscanned peer while hardware filters active " +
+                "— falling back to software filtering"
+        }
+        startScanWithSoftwareFilters(sc)
     }
 
     private fun stopScanning() {
@@ -694,6 +700,7 @@ class AndroidBleTransport(
                         // and replay it once handleScanResult registers the peer.
                         logD { "Buffering GATT write from unscanned device $address (${data.size}B)" }
                         pendingGattWrites.getOrPut(address) { mutableListOf() }.add(data.copyOf())
+                        checkScanFilterFallback()
                         return
                     }
 
