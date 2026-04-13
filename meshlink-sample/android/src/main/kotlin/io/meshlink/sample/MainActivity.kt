@@ -28,7 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -118,8 +118,40 @@ class MainActivity : ComponentActivity() {
         val missing = requiredPermissions.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
-        if (missing.isEmpty()) checkLocationServicesAndProceed()
-        else permissionLauncher.launch(missing.toTypedArray())
+        if (missing.isEmpty()) {
+            checkLocationServicesAndProceed()
+            return
+        }
+        // If the user previously denied with "Don't ask again", the system
+        // won't show the dialog. Detect this and send to app Settings.
+        val permanentlyDenied = missing.any { perm ->
+            !shouldShowRequestPermissionRationale(perm) &&
+                ContextCompat.checkSelfPermission(this, perm) != PackageManager.PERMISSION_GRANTED &&
+                getSharedPreferences("meshlink_prefs", MODE_PRIVATE)
+                    .getBoolean("permission_requested_$perm", false)
+        }
+        if (permanentlyDenied) {
+            Toast.makeText(
+                this,
+                "Bluetooth permissions permanently denied. Please enable in Settings.",
+                Toast.LENGTH_LONG,
+            ).show()
+            startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = android.net.Uri.fromParts("package", packageName, null)
+                }
+            )
+            onPermissionResult?.invoke(false)
+            onPermissionResult = null
+            return
+        }
+        // Record that we've requested these permissions at least once
+        val prefs = getSharedPreferences("meshlink_prefs", MODE_PRIVATE).edit()
+        for (perm in missing) {
+            prefs.putBoolean("permission_requested_$perm", true)
+        }
+        prefs.apply()
+        permissionLauncher.launch(missing.toTypedArray())
     }
 
     private fun checkLocationServicesAndProceed() {
@@ -301,7 +333,7 @@ fun ChatScreen(viewModel: MeshLinkViewModel) {
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                items(logs, key = { it.hashCode() }) { entry ->
+                itemsIndexed(logs, key = { index, _ -> index }) { _, entry ->
                     LogEntry(entry)
                 }
             }
