@@ -1,6 +1,9 @@
 import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
 import org.jetbrains.kotlin.gradle.plugin.mpp.apple.XCFramework
 
+val isMacOs = System.getProperty("os.name").lowercase().contains("mac")
+val isLinux = System.getProperty("os.name").lowercase().contains("linux")
+
 plugins {
     kotlin("multiplatform")
     kotlin("plugin.power-assert")
@@ -38,137 +41,140 @@ kotlin {
         }
     }
 
-    val xcf = XCFramework("MeshLink")
-    listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
-        target.binaries.framework {
-            baseName = "MeshLink"
-            isStatic = true
-            xcf.add(this)
+    // ── Apple targets (iOS + macOS) — only registered on macOS ─────
+    if (isMacOs) {
+        val xcf = XCFramework("MeshLink")
+        listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
+            target.binaries.framework {
+                baseName = "MeshLink"
+                isStatic = true
+                xcf.add(this)
+            }
         }
-    }
-    listOf(macosArm64()).forEach { target ->
-        target.binaries.framework {
-            baseName = "MeshLink"
-            isStatic = true
-            xcf.add(this)
-        }
-    }
-
-    // ── CryptoKit Swift bridge for Apple targets ────────────────
-    // Compile MeshLinkCrypto.swift into a per-target static library,
-    // then link it into every Apple binary via cinterop.
-    val swiftSourceFile = file("src/nativeInterop/swift/MeshLinkCrypto.swift")
-    val swiftBuildDir = layout.buildDirectory.dir("swift").get().asFile
-
-    fun appleTargetTriple(target: KotlinNativeTarget): String = when (target.name) {
-        "iosArm64" -> "arm64-apple-ios14.0"
-        "iosSimulatorArm64" -> "arm64-apple-ios14.0-simulator"
-        "macosArm64" -> "arm64-apple-macos11.0"
-        else -> error("Unknown Apple target: ${target.name}")
-    }
-
-    fun appleSdk(target: KotlinNativeTarget): String = when (target.name) {
-        "iosArm64" -> "iphoneos"
-        "iosSimulatorArm64" -> "iphonesimulator"
-        "macosArm64" -> "macosx"
-        else -> error("Unknown Apple target: ${target.name}")
-    }
-
-    fun appleSwiftPlatform(target: KotlinNativeTarget): String = when (target.name) {
-        "iosArm64" -> "iphoneos"
-        "iosSimulatorArm64" -> "iphonesimulator"
-        "macosArm64" -> "macosx"
-        else -> error("Unknown Apple target: ${target.name}")
-    }
-
-    val appleTargets = listOf(
-        kotlin.targets.getByName("iosArm64") as KotlinNativeTarget,
-        kotlin.targets.getByName("iosSimulatorArm64") as KotlinNativeTarget,
-        kotlin.targets.getByName("macosArm64") as KotlinNativeTarget,
-    )
-
-    for (target in appleTargets) {
-        val targetDir = File(swiftBuildDir, target.name)
-        val staticLib = File(targetDir, "libMeshLinkCrypto.a")
-
-        // Task: compile Swift → static library
-        val compileTask = tasks.register<Exec>("compileSwiftCrypto_${target.name}") {
-            group = "build"
-            description = "Compile CryptoKit Swift bridge for ${target.name}"
-            inputs.file(swiftSourceFile)
-            outputs.file(staticLib)
-            doFirst { targetDir.mkdirs() }
-            val sdkName = appleSdk(target)
-            val triple = appleTargetTriple(target)
-            val swiftSrc = swiftSourceFile.absolutePath
-            val libOut = staticLib.absolutePath
-            // Use shell command substitution so xcrun runs at execution
-            // time, not configuration time (configuration-cache safe).
-            commandLine(
-                "/bin/sh", "-c",
-                "xcrun --sdk $sdkName swiftc" +
-                    " -emit-library -static" +
-                    " -target $triple" +
-                    " -sdk \$(xcrun --sdk $sdkName --show-sdk-path)" +
-                    " -O" +
-                    " -module-name MeshLinkCrypto" +
-                    " -o $libOut" +
-                    " $swiftSrc",
-            )
-        }
-
-        // Add cinterop + linker configuration
-        target.compilations.getByName("main") {
-            cinterops {
-                val apple_crypto by creating {
-                    defFile("src/nativeInterop/cinterop/apple_crypto.def")
-                    // Ensure Swift library is compiled before cinterop runs
-                    tasks.named(interopProcessingTaskName) {
-                        dependsOn(compileTask)
-                    }
-                }
+        listOf(macosArm64()).forEach { target ->
+            target.binaries.framework {
+                baseName = "MeshLink"
+                isStatic = true
+                xcf.add(this)
             }
         }
 
-        // Link the static library and Swift runtime into all binaries for this target
-        val swiftPlatform = appleSwiftPlatform(target)
-        target.binaries.all {
-            linkerOpts(
-                "-L${targetDir.absolutePath}",
-                "-lMeshLinkCrypto",
-                // Swift toolchain compatibility libraries (required when
-                // linking a Swift static lib into a non-Swift binary).
-                "-L/usr/lib/swift",
-                "-L${System.getenv("DEVELOPER_DIR") ?: "/Applications/Xcode.app/Contents/Developer"}/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$swiftPlatform",
-            )
+        // ── CryptoKit Swift bridge for Apple targets ────────────────
+        // Compile MeshLinkCrypto.swift into a per-target static library,
+        // then link it into every Apple binary via cinterop.
+        val swiftSourceFile = file("src/nativeInterop/swift/MeshLinkCrypto.swift")
+        val swiftBuildDir = layout.buildDirectory.dir("swift").get().asFile
+
+        fun appleTargetTriple(target: KotlinNativeTarget): String = when (target.name) {
+            "iosArm64" -> "arm64-apple-ios14.0"
+            "iosSimulatorArm64" -> "arm64-apple-ios14.0-simulator"
+            "macosArm64" -> "arm64-apple-macos11.0"
+            else -> error("Unknown Apple target: ${target.name}")
         }
 
-        // Merge libMeshLinkCrypto.a INTO the static framework archive so
-        // consuming Xcode projects don't need to link it separately.
-        target.binaries.withType<org.jetbrains.kotlin.gradle.plugin.mpp.Framework>().configureEach {
-            val framework = this
-            val linkTaskName = framework.linkTaskProvider.name
-            val cryptoLib = staticLib
-            val cryptoDir = targetDir
-            tasks.named(linkTaskName) {
-                doLast {
-                    val frameworkBinary = framework.outputFile.resolve(framework.baseName)
-                    if (frameworkBinary.exists() && cryptoLib.exists()) {
-                        val merged = File(cryptoDir, "merged.a")
-                        val cmd = listOf(
-                            "libtool", "-static",
-                            "-o", merged.absolutePath,
-                            frameworkBinary.absolutePath,
-                            cryptoLib.absolutePath,
-                        )
-                        val proc = ProcessBuilder(cmd).redirectErrorStream(true).start()
-                        proc.waitFor()
-                        if (proc.exitValue() == 0) {
-                            merged.copyTo(frameworkBinary, overwrite = true)
-                            merged.delete()
-                            logger.lifecycle("Merged libMeshLinkCrypto.a into ${frameworkBinary.name}")
-                        } else {
-                            logger.warn("libtool merge failed: ${proc.inputStream.readBytes().decodeToString()}")
+        fun appleSdk(target: KotlinNativeTarget): String = when (target.name) {
+            "iosArm64" -> "iphoneos"
+            "iosSimulatorArm64" -> "iphonesimulator"
+            "macosArm64" -> "macosx"
+            else -> error("Unknown Apple target: ${target.name}")
+        }
+
+        fun appleSwiftPlatform(target: KotlinNativeTarget): String = when (target.name) {
+            "iosArm64" -> "iphoneos"
+            "iosSimulatorArm64" -> "iphonesimulator"
+            "macosArm64" -> "macosx"
+            else -> error("Unknown Apple target: ${target.name}")
+        }
+
+        val appleTargets = listOf(
+            kotlin.targets.getByName("iosArm64") as KotlinNativeTarget,
+            kotlin.targets.getByName("iosSimulatorArm64") as KotlinNativeTarget,
+            kotlin.targets.getByName("macosArm64") as KotlinNativeTarget,
+        )
+
+        for (target in appleTargets) {
+            val targetDir = File(swiftBuildDir, target.name)
+            val staticLib = File(targetDir, "libMeshLinkCrypto.a")
+
+            // Task: compile Swift → static library
+            val compileTask = tasks.register<Exec>("compileSwiftCrypto_${target.name}") {
+                group = "build"
+                description = "Compile CryptoKit Swift bridge for ${target.name}"
+                inputs.file(swiftSourceFile)
+                outputs.file(staticLib)
+                doFirst { targetDir.mkdirs() }
+                val sdkName = appleSdk(target)
+                val triple = appleTargetTriple(target)
+                val swiftSrc = swiftSourceFile.absolutePath
+                val libOut = staticLib.absolutePath
+                // Use shell command substitution so xcrun runs at execution
+                // time, not configuration time (configuration-cache safe).
+                commandLine(
+                    "/bin/sh", "-c",
+                    "xcrun --sdk $sdkName swiftc" +
+                        " -emit-library -static" +
+                        " -target $triple" +
+                        " -sdk \$(xcrun --sdk $sdkName --show-sdk-path)" +
+                        " -O" +
+                        " -module-name MeshLinkCrypto" +
+                        " -o $libOut" +
+                        " $swiftSrc",
+                )
+            }
+
+            // Add cinterop + linker configuration
+            target.compilations.getByName("main") {
+                cinterops {
+                    val apple_crypto by creating {
+                        defFile("src/nativeInterop/cinterop/apple_crypto.def")
+                        // Ensure Swift library is compiled before cinterop runs
+                        tasks.named(interopProcessingTaskName) {
+                            dependsOn(compileTask)
+                        }
+                    }
+                }
+            }
+
+            // Link the static library and Swift runtime into all binaries for this target
+            val swiftPlatform = appleSwiftPlatform(target)
+            target.binaries.all {
+                linkerOpts(
+                    "-L${targetDir.absolutePath}",
+                    "-lMeshLinkCrypto",
+                    // Swift toolchain compatibility libraries (required when
+                    // linking a Swift static lib into a non-Swift binary).
+                    "-L/usr/lib/swift",
+                    "-L${System.getenv("DEVELOPER_DIR") ?: "/Applications/Xcode.app/Contents/Developer"}/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$swiftPlatform",
+                )
+            }
+
+            // Merge libMeshLinkCrypto.a INTO the static framework archive so
+            // consuming Xcode projects don't need to link it separately.
+            target.binaries.withType<org.jetbrains.kotlin.gradle.plugin.mpp.Framework>().configureEach {
+                val framework = this
+                val linkTaskName = framework.linkTaskProvider.name
+                val cryptoLib = staticLib
+                val cryptoDir = targetDir
+                tasks.named(linkTaskName) {
+                    doLast {
+                        val frameworkBinary = framework.outputFile.resolve(framework.baseName)
+                        if (frameworkBinary.exists() && cryptoLib.exists()) {
+                            val merged = File(cryptoDir, "merged.a")
+                            val cmd = listOf(
+                                "libtool", "-static",
+                                "-o", merged.absolutePath,
+                                frameworkBinary.absolutePath,
+                                cryptoLib.absolutePath,
+                            )
+                            val proc = ProcessBuilder(cmd).redirectErrorStream(true).start()
+                            proc.waitFor()
+                            if (proc.exitValue() == 0) {
+                                merged.copyTo(frameworkBinary, overwrite = true)
+                                merged.delete()
+                                logger.lifecycle("Merged libMeshLinkCrypto.a into ${frameworkBinary.name}")
+                            } else {
+                                logger.warn("libtool merge failed: ${proc.inputStream.readBytes().decodeToString()}")
+                            }
                         }
                     }
                 }
@@ -176,26 +182,29 @@ kotlin {
         }
     }
 
-    linuxArm64 {
-        compilations.getByName("main") {
-            cinterops {
-                val bluetooth by creating {
-                    defFile("src/nativeInterop/cinterop/bluetooth.def")
-                }
-                val zlib by creating {
-                    defFile("src/nativeInterop/cinterop/zlib.def")
+    // ── Linux targets ────────────────────────────────────────────────
+    if (isLinux) {
+        linuxArm64 {
+            compilations.getByName("main") {
+                cinterops {
+                    val bluetooth by creating {
+                        defFile("src/nativeInterop/cinterop/bluetooth.def")
+                    }
+                    val zlib by creating {
+                        defFile("src/nativeInterop/cinterop/zlib.def")
+                    }
                 }
             }
         }
-    }
-    linuxX64 {
-        compilations.getByName("main") {
-            cinterops {
-                val bluetooth by creating {
-                    defFile("src/nativeInterop/cinterop/bluetooth.def")
-                }
-                val zlib by creating {
-                    defFile("src/nativeInterop/cinterop/zlib.def")
+        linuxX64 {
+            compilations.getByName("main") {
+                cinterops {
+                    val bluetooth by creating {
+                        defFile("src/nativeInterop/cinterop/bluetooth.def")
+                    }
+                    val zlib by creating {
+                        defFile("src/nativeInterop/cinterop/zlib.def")
+                    }
                 }
             }
         }
