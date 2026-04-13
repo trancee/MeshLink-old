@@ -241,7 +241,7 @@ packet
 
 Wraps a single step of the Noise XX handshake protocol.
 
-**Source:** `WireCodec.kt` · `HANDSHAKE_HEADER_SIZE = 2`
+**Source:** `ControlCodec.kt` · `HANDSHAKE_HEADER_SIZE = 2`
 
 ```mermaid
 ---
@@ -344,7 +344,7 @@ Fragment of a chunked (multi-part) message transfer. The first chunk
 (`sequenceNumber = 0`) carries the `totalChunks` field; subsequent chunks omit
 it, saving 2 bytes per chunk.
 
-**Source:** `WireCodec.kt` · `CHUNK_HEADER_SIZE_FIRST = 21`, `CHUNK_HEADER_SIZE_SUBSEQUENT = 19`
+**Source:** `ChunkCodec.kt` · `CHUNK_HEADER_SIZE_FIRST = 21`, `CHUNK_HEADER_SIZE_SUBSEQUENT = 19`
 
 ```mermaid
 ---
@@ -462,7 +462,7 @@ packet
 
 End-to-end delivery confirmation, optionally signed for non-repudiation.
 
-**Source:** `WireCodec.kt` · `DELIVERY_ACK_HEADER_SIZE = 30` (+ optional signature + TLV extension area)
+**Source:** `MessagingCodec.kt` · `DELIVERY_ACK_HEADER_SIZE = 30` (+ optional signature + TLV extension area)
 
 ```mermaid
 ---
@@ -497,7 +497,7 @@ packet
 Requests resumption of an interrupted chunked transfer, indicating how many
 bytes have already been received.
 
-**Source:** `WireCodec.kt` · `RESUME_REQUEST_SIZE = 21` (+ TLV extension area)
+**Source:** `ControlCodec.kt` · `RESUME_REQUEST_SIZE = 21` (+ TLV extension area)
 
 ```mermaid
 ---
@@ -526,7 +526,7 @@ packet
 
 Lightweight link liveness probe with a timestamp and optional flags.
 
-**Source:** `WireCodec.kt` · `KEEPALIVE_SIZE = 10` (+ TLV extension area)
+**Source:** `ControlCodec.kt` · `KEEPALIVE_SIZE = 10` (+ TLV extension area)
 
 ```mermaid
 ---
@@ -556,7 +556,7 @@ packet
 Negative acknowledgment indicating that a message could not be delivered or
 processed. Includes a reason code so the sender can distinguish failure modes.
 
-**Source:** `WireCodec.kt` · `NACK_SIZE = 18` (+ TLV extension area)
+**Source:** `ControlCodec.kt` · `NACK_SIZE = 18` (+ TLV extension area)
 
 ```mermaid
 ---

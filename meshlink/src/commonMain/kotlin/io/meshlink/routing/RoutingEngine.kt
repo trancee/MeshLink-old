@@ -27,7 +27,11 @@ class RoutingEngine(
     private val clock: () -> Long = { currentTimeMillis() },
     private val keepaliveIntervalMillis: Long = 15_000L,
 ) {
-    private val routingTable = RoutingTable(expiryMillis = routeCacheTtlMillis, clock = clock)
+    private val routingTable = RoutingTable(
+        expiryMillis = routeCacheTtlMillis,
+        clock = clock,
+        neighborCapFraction = 0.3,
+    )
     val presence: PresenceTracker = PresenceTracker()
     private val dedup = DedupSet(capacity = dedupCapacity, clock = clock)
     private val costCalculator = RouteCostCalculator(

@@ -1252,10 +1252,17 @@ before authentication.
 `TYPE_NACK` (0x07), `TYPE_RESUME_REQUEST` (0x08), `TYPE_DELIVERY_ACK` (0x0B).
 
 **Allowed pre-handshake:** `TYPE_HANDSHAKE` (0x00), `TYPE_KEEPALIVE` (0x01),
-`TYPE_ROTATION` (0x02), `TYPE_HELLO` (0x03), `TYPE_UPDATE` (0x04),
+`TYPE_ROTATION` (0x02),
 `TYPE_BROADCAST` (0x09), `TYPE_ROUTED_MESSAGE` (0x0A).
 
-**Design rationale:** Routed messages and broadcasts may arrive from relay
+**Blocked pre-handshake (including routing control):** `TYPE_HELLO` (0x03),
+`TYPE_UPDATE` (0x04), `TYPE_CHUNK` (0x05), `TYPE_CHUNK_ACK` (0x06),
+`TYPE_NACK` (0x07), `TYPE_RESUME_REQUEST` (0x08), `TYPE_DELIVERY_ACK` (0x0B).
+
+**Design rationale:** Hello and Update are hop-by-hop routing messages that
+should only be accepted from authenticated neighbors (FIND-NEW-02 mitigation).
+Allowing them pre-handshake enabled unauthenticated route injection.
+Routed messages and broadcasts may arrive from relay
 peers whose Noise XX session was established at a different hop. Direct
 transfer types (chunks, ACKs) require a direct BLE connection where the
 handshake has completed.
