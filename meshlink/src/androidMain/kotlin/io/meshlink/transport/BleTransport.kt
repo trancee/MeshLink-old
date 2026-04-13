@@ -472,7 +472,12 @@ class AndroidBleTransport(
     // =========================================================================
 
     private fun startGattServer() {
-        val server = bluetoothManager.openGattServer(context, gattServerCallback)
+        val server = try {
+            bluetoothManager.openGattServer(context, gattServerCallback)
+        } catch (e: SecurityException) {
+            logW { "⚠️ startGattServer() — missing BLUETOOTH_CONNECT permission: ${e.message}" }
+            return
+        }
         if (server == null) {
             logW { "⚠️ Failed to open GATT server" }
             return
@@ -535,11 +540,16 @@ class AndroidBleTransport(
         // AEAD decryption failures on the receiver (#55).
         val server = gattServer
         if (server != null) {
-            val connected = bluetoothManager.getConnectedDevices(BluetoothProfile.GATT_SERVER)
-            for (device in connected) {
-                server.cancelConnection(device)
+            try {
+                val connected = bluetoothManager.getConnectedDevices(BluetoothProfile.GATT_SERVER)
+                for (device in connected) {
+                    server.cancelConnection(device)
+                }
+                server.close()
+            } catch (e: SecurityException) {
+                logW { "⚠️ stopGattServer() — missing permission: ${e.message}" }
+                try { server.close() } catch (_: Exception) { /* best-effort */ }
             }
-            server.close()
         }
         gattServer = null
     }
