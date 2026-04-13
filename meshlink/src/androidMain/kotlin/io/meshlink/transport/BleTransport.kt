@@ -17,7 +17,6 @@ import android.bluetooth.le.AdvertiseSettings
 import android.bluetooth.le.BluetoothLeAdvertiser
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
-import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
@@ -330,19 +329,19 @@ class AndroidBleTransport(
             .build()
 
         val advertisementUuid = UUID.fromString(GattConstants.ADVERTISEMENT_UUID)
-        val filterAdvertisement = ScanFilter.Builder()
-            .setServiceUuid(ParcelUuid(advertisementUuid))
-            .build()
-        val filterService = ScanFilter.Builder()
-            .setServiceUuid(ParcelUuid(serviceUuid))
-            .build()
 
+        // Use an empty filter list (scan for all devices) and filter in
+        // handleScanResult by checking for MeshLink UUIDs. Hardware-level
+        // scan filters are unreliable on some Android devices (OnePlus,
+        // Samsung) where 32-bit Bluetooth Base UUID filters don't match
+        // 128-bit UUIDs advertised by iOS peers.
         try {
             logD {
-                "startScanning() — filters=[advertisementUUID:$advertisementUuid, " +
-                    "serviceUUID:$serviceUuid], mode=${BleConstants.SCAN_MODE}"
+                "startScanning() — no hardware filters (software filter for " +
+                    "advertisementUUID=$advertisementUuid, serviceUUID=$serviceUuid), " +
+                    "mode=${BleConstants.SCAN_MODE}"
             }
-            sc.startScan(listOf(filterAdvertisement, filterService), settings, scanCallback)
+            sc.startScan(emptyList(), settings, scanCallback)
             logD { "✅ Scan started" }
         } catch (e: Exception) {
             logW { "⚠️ startScan() threw: ${e::class.simpleName}: ${e.message}" }
@@ -383,13 +382,18 @@ class AndroidBleTransport(
 
         val scanRecord = result.scanRecord
 
+        // Software filter: skip devices that don't advertise a MeshLink UUID.
+        // This replaces hardware scan filters which are unreliable on some devices.
+        val advertisementUuid = UUID.fromString(GattConstants.ADVERTISEMENT_UUID)
+        val serviceUuids = scanRecord?.serviceUuids?.map { it.uuid } ?: emptyList()
+        val hasMeshLinkUuid = serviceUuids.any { it == advertisementUuid || it == serviceUuid }
+        if (!hasMeshLinkUuid) return
+
         // Extract advertisement payload from the second service UUID.
         // The 16-byte payload is encoded as a 128-bit UUID (see GattConstants.payloadToUuid).
-        // Skip the 16-bit advertisement UUID used for scan filtering.
-        val advertisementUuid = UUID.fromString(GattConstants.ADVERTISEMENT_UUID)
-        val payload = scanRecord?.serviceUuids
-            ?.map { it.uuid }
-            ?.firstOrNull { it != serviceUuid && it != advertisementUuid }
+        // Skip the advertisement UUID and service UUID.
+        val payload = serviceUuids
+            .firstOrNull { it != serviceUuid && it != advertisementUuid }
             ?.let { GattConstants.uuidToPayload(it.toString()) }
             ?: ByteArray(0)
 
