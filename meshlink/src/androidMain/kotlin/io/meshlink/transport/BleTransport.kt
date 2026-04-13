@@ -17,6 +17,7 @@ import android.bluetooth.le.AdvertiseSettings
 import android.bluetooth.le.BluetoothLeAdvertiser
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
@@ -140,6 +141,16 @@ class AndroidBleTransport(
 
     /** Buffered GATT writes from addresses not yet associated with a scanned peer. */
     private val pendingGattWrites = ConcurrentHashMap<String, MutableList<ByteArray>>()
+
+    /**
+     * Tracks whether hardware scan filters produced at least one result.
+     * If no result arrives within [BleConstants.SCAN_FILTER_FALLBACK_MS],
+     * the scan restarts without hardware filters (software filtering only).
+     * This handles devices where firmware UUID matching is broken (OnePlus 6,
+     * some Samsung devices) without penalising devices with working filters.
+     */
+    private var hardwareFilterScanActive = false
+    private var anyScanResultReceived = false
     private val connectionMutexes = ConcurrentHashMap<String, Mutex>()
     private val pendingWrites = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
 
@@ -323,33 +334,85 @@ class AndroidBleTransport(
         }
         scanner = sc
 
+        startScanWithHardwareFilters(sc)
+    }
+
+    /**
+     * Start scanning with hardware UUID filters for power efficiency.
+     * Schedules a fallback to software filtering if no results arrive
+     * within [BleConstants.SCAN_FILTER_FALLBACK_MS].
+     */
+    private fun startScanWithHardwareFilters(sc: android.bluetooth.le.BluetoothLeScanner) {
         val settings = ScanSettings.Builder()
             .setScanMode(BleConstants.SCAN_MODE)
             .setReportDelay(BleConstants.SCAN_REPORT_DELAY_MS)
             .build()
 
         val advertisementUuid = UUID.fromString(GattConstants.ADVERTISEMENT_UUID)
+        val filterAdvertisement = ScanFilter.Builder()
+            .setServiceUuid(ParcelUuid(advertisementUuid))
+            .build()
+        val filterService = ScanFilter.Builder()
+            .setServiceUuid(ParcelUuid(serviceUuid))
+            .build()
 
-        // Use an empty filter list (scan for all devices) and filter in
-        // handleScanResult by checking for MeshLink UUIDs. Hardware-level
-        // scan filters are unreliable on some Android devices (OnePlus,
-        // Samsung) where 32-bit Bluetooth Base UUID filters don't match
-        // 128-bit UUIDs advertised by iOS peers.
+        hardwareFilterScanActive = true
+        anyScanResultReceived = false
+
         try {
             logD {
-                "startScanning() — no hardware filters (software filter for " +
-                    "advertisementUUID=$advertisementUuid, serviceUUID=$serviceUuid), " +
-                    "mode=${BleConstants.SCAN_MODE}"
+                "startScanning() — hardware filters=[advertisementUUID:$advertisementUuid, " +
+                    "serviceUUID:$serviceUuid], mode=${BleConstants.SCAN_MODE}"
             }
-            sc.startScan(emptyList(), settings, scanCallback)
-            logD { "✅ Scan started" }
+            sc.startScan(listOf(filterAdvertisement, filterService), settings, scanCallback)
+            logD { "✅ Scan started (hardware-filtered)" }
         } catch (e: Exception) {
             logW { "⚠️ startScan() threw: ${e::class.simpleName}: ${e.message}" }
+            return
+        }
+
+        // Schedule fallback: if no scan results arrive within the timeout,
+        // restart without hardware filters. This handles devices where
+        // firmware UUID matching is broken but inbound GATT connections work.
+        scope?.launch {
+            delay(BleConstants.SCAN_FILTER_FALLBACK_MS)
+            if (hardwareFilterScanActive && !anyScanResultReceived) {
+                logW {
+                    "⚠️ No scan results with hardware filters after " +
+                        "${BleConstants.SCAN_FILTER_FALLBACK_MS}ms — falling back to software filtering"
+                }
+                startScanWithSoftwareFilters(sc)
+            }
+        }
+    }
+
+    /**
+     * Fallback: scan without hardware filters and filter in [handleScanResult].
+     * Used when hardware UUID filters are broken on the device.
+     */
+    private fun startScanWithSoftwareFilters(sc: android.bluetooth.le.BluetoothLeScanner) {
+        hardwareFilterScanActive = false
+        try {
+            sc.stopScan(scanCallback)
+        } catch (_: Exception) { /* best-effort */ }
+
+        val settings = ScanSettings.Builder()
+            .setScanMode(BleConstants.SCAN_MODE)
+            .setReportDelay(BleConstants.SCAN_REPORT_DELAY_MS)
+            .build()
+
+        try {
+            sc.startScan(emptyList(), settings, scanCallback)
+            logD { "✅ Scan restarted (software-filtered)" }
+        } catch (e: Exception) {
+            logW { "⚠️ startScan(unfiltered) threw: ${e::class.simpleName}: ${e.message}" }
         }
     }
 
     private fun stopScanning() {
         logD { "stopScanning()" }
+        hardwareFilterScanActive = false
+        anyScanResultReceived = false
         scanner?.stopScan(scanCallback)
         scanner = null
     }
@@ -383,11 +446,14 @@ class AndroidBleTransport(
         val scanRecord = result.scanRecord
 
         // Software filter: skip devices that don't advertise a MeshLink UUID.
-        // This replaces hardware scan filters which are unreliable on some devices.
+        // Always applied regardless of hardware/software scan mode.
         val advertisementUuid = UUID.fromString(GattConstants.ADVERTISEMENT_UUID)
         val serviceUuids = scanRecord?.serviceUuids?.map { it.uuid } ?: emptyList()
         val hasMeshLinkUuid = serviceUuids.any { it == advertisementUuid || it == serviceUuid }
         if (!hasMeshLinkUuid) return
+
+        // Mark that hardware filters are working (cancels fallback timer)
+        anyScanResultReceived = true
 
         // Extract advertisement payload from the second service UUID.
         // The 16-byte payload is encoded as a 128-bit UUID (see GattConstants.payloadToUuid).

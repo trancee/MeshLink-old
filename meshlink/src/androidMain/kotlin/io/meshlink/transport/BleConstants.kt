@@ -13,6 +13,15 @@ object BleConstants {
     /** Batch scan report delay in milliseconds (0 = immediate delivery) */
     const val SCAN_REPORT_DELAY_MS = 0L
 
+    /**
+     * Time in ms to wait for hardware-filtered scan results before falling
+     * back to unfiltered scanning with software UUID checks. Some devices
+     * (OnePlus 6, certain Samsung models) have broken firmware scan filters
+     * that silently return zero results for 32-bit Bluetooth Base UUIDs
+     * advertised as 128-bit by iOS peers.
+     */
+    const val SCAN_FILTER_FALLBACK_MS = 5_000L
+
     // --- Advertising ---
 
     /** AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY (highest frequency) */
