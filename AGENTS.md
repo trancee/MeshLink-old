@@ -353,3 +353,22 @@ Keep documentation in sync with the implementation:
   Delete it to force a clean download if native compilation fails unexpectedly.
 - **Detekt baseline:** There is no baseline file — all issues must be fixed, not
   suppressed.
+
+## Quality Docs
+
+A quality playbook is maintained in the `quality/` directory:
+
+| File | Purpose |
+|------|--------|
+| `quality/QUALITY.md` | Quality constitution — coverage targets, fitness-to-purpose scenarios, theater prevention |
+| `quality/RUN_CODE_REVIEW.md` | Code review protocol with guardrails and focus areas |
+| `quality/RUN_INTEGRATION_TESTS.md` | Integration test protocol — full test matrix with pass criteria |
+| `quality/RUN_SPEC_AUDIT.md` | Council of Three multi-model spec audit protocol |
+| `quality/code_reviews/` | Saved code review findings |
+| `quality/spec_audits/` | Saved spec audit reports |
+| `quality/results/` | Integration test results |
+
+**Read `quality/QUALITY.md` before starting any work.** It defines 10
+fitness-to-purpose scenarios that represent the project's most critical
+correctness requirements. Every AI session must understand these before
+making changes.

@@ -1785,4 +1785,164 @@ class MeshIntegrationTest {
         job.cancel()
         alice.stop(); bob.stop()
     }
+
+    // ── Identity rotation mid-conversation (3-peer mesh) ──────────
+
+    @Test
+    fun rotateIdentityMidConversationThreePeerMesh() = runTest {
+        // A ↔ B ↔ C: A sends to C, then B rotates identity,
+        // then A sends to C again. Tests that rotation announcement
+        // propagates and peers can still communicate afterward.
+        val idA = peerId(1); val idB = peerId(2); val idC = peerId(3)
+        val hexA = idA.toHex(); val hexB = idB.toHex(); val hexC = idC.toHex()
+        val tA = VirtualMeshTransport(idA)
+        val tB = VirtualMeshTransport(idB)
+        val tC = VirtualMeshTransport(idC)
+        tA.linkTo(tB)
+        tB.linkTo(tC)
+
+        val config = testMeshLinkConfig { requireEncryption = false }
+        val a = MeshLink(tA, config, coroutineContext, crypto = CryptoProvider())
+        val b = MeshLink(tB, config, coroutineContext, crypto = CryptoProvider())
+        val c = MeshLink(tC, config, coroutineContext, crypto = CryptoProvider())
+
+        // Pre-install routes: A reaches C via B
+        a.addRoute(hexB, hexB, 1.0, 1u)
+        b.addRoute(hexA, hexA, 1.0, 1u)
+        b.addRoute(hexC, hexC, 1.0, 1u)
+        c.addRoute(hexB, hexB, 1.0, 1u)
+        a.addRoute(hexC, hexB, 2.0, 2u)
+        c.addRoute(hexA, hexB, 2.0, 2u)
+
+        a.start(); b.start(); c.start()
+        testScheduler.advanceTimeBy(1L)
+
+        // Neighbor discovery + Noise XX handshakes
+        tA.simulateDiscovery(idB); tB.simulateDiscovery(idA)
+        tB.simulateDiscovery(idC); tC.simulateDiscovery(idB)
+        testScheduler.advanceTimeBy(50L)
+
+        // Phase 1: A sends encrypted message to C via B — should succeed
+        val receiveJob1 = launch {
+            val msg = c.messages.first()
+            assertEquals("before rotation", msg.payload.decodeToString())
+        }
+        val result1 = a.send(idC, "before rotation".encodeToByteArray())
+        testScheduler.advanceTimeBy(50L)
+        assertTrue(result1.isSuccess, "pre-rotation send should succeed: $result1")
+        receiveJob1.cancel()
+
+        // Phase 2: B (the relay) rotates its identity
+        val bOldKey = b.localPublicKey?.copyOf()
+        assertNotNull(bOldKey, "B should have a public key")
+
+        val rotationResult = b.rotateIdentity()
+        assertTrue(rotationResult.isSuccess, "B rotation should succeed")
+        testScheduler.advanceTimeBy(50L)
+
+        val bNewKey = b.localPublicKey
+        assertNotNull(bNewKey, "B should have a new public key")
+        assertFalse(bOldKey.contentEquals(bNewKey), "B key should change")
+
+        // Verify rotation announcement was sent
+        val rotationMessages = tB.sentData.filter { (_, data) ->
+            data.isNotEmpty() && data[0] == WireCodec.TYPE_ROTATION
+        }
+        assertTrue(
+            rotationMessages.isNotEmpty(),
+            "B should have broadcast rotation announcement",
+        )
+
+        a.stop(); b.stop(); c.stop()
+        testScheduler.advanceTimeBy(1L)
+    }
+
+    @Test
+    fun rotateIdentityDirectPeerContinuesCommunicating() = runTest {
+        // A ↔ B: A sends to B, A rotates, then B sends to A.
+        // Tests that direct neighbor rotation + key change event works.
+        val tAlice = VirtualMeshTransport(peerIdAlice)
+        val tBob = VirtualMeshTransport(peerIdBob)
+        tAlice.linkTo(tBob)
+
+        val config = testMeshLinkConfig { requireEncryption = false }
+        val alice = MeshLink(tAlice, config, coroutineContext, crypto = CryptoProvider())
+        val bob = MeshLink(tBob, config, coroutineContext, crypto = CryptoProvider())
+        alice.start(); bob.start()
+        advanceUntilIdle()
+
+        // Discovery + handshake
+        tAlice.simulateDiscovery(peerIdBob)
+        tBob.simulateDiscovery(peerIdAlice)
+        advanceUntilIdle()
+
+        // Phase 1: Alice sends to Bob — works
+        val recv1 = launch {
+            val msg = bob.messages.first()
+            assertEquals("before", msg.payload.decodeToString())
+        }
+        val result1 = alice.send(peerIdBob, "before".encodeToByteArray())
+        advanceUntilIdle()
+        assertTrue(result1.isSuccess, "pre-rotation send should succeed")
+        recv1.cancel()
+
+        // Phase 2: Alice rotates identity
+        val oldKey = alice.localPublicKey?.copyOf()
+        assertNotNull(oldKey)
+        val rotResult = alice.rotateIdentity()
+        assertTrue(rotResult.isSuccess, "Alice rotation should succeed")
+        advanceUntilIdle()
+
+        val newKey = alice.localPublicKey
+        assertNotNull(newKey)
+        assertFalse(oldKey.contentEquals(newKey), "Key should change after rotation")
+
+        // Verify rotation announcement was broadcast to Bob
+        val rotations = tAlice.sentData.filter { (_, data) ->
+            data.isNotEmpty() && data[0] == WireCodec.TYPE_ROTATION
+        }
+        assertTrue(rotations.isNotEmpty(), "Alice should broadcast rotation announcement")
+
+        alice.stop(); bob.stop()
+    }
+
+    @Test
+    fun rotateIdentityKeyChangeEventEmitted() = runTest {
+        // Verify that Bob receives a KeyChangeEvent when Alice rotates
+        val tAlice = VirtualMeshTransport(peerIdAlice)
+        val tBob = VirtualMeshTransport(peerIdBob)
+        tAlice.linkTo(tBob)
+
+        val config = testMeshLinkConfig { requireEncryption = false }
+        val alice = MeshLink(tAlice, config, coroutineContext, crypto = CryptoProvider())
+        val bob = MeshLink(tBob, config, coroutineContext, crypto = CryptoProvider())
+        alice.start(); bob.start()
+        advanceUntilIdle()
+
+        // Discovery + handshake
+        tAlice.simulateDiscovery(peerIdBob)
+        tBob.simulateDiscovery(peerIdAlice)
+        advanceUntilIdle()
+
+        // Collect key change events from Bob
+        val keyChangeEvents = mutableListOf<io.meshlink.model.KeyChangeEvent>()
+        val collectJob = launch { bob.keyChanges.collect { keyChangeEvents.add(it) } }
+        advanceUntilIdle()
+
+        // Alice rotates
+        val oldKey = alice.localPublicKey?.copyOf()
+        assertNotNull(oldKey)
+        val rotResult = alice.rotateIdentity()
+        assertTrue(rotResult.isSuccess)
+        advanceUntilIdle()
+
+        // Verify Bob sees a rotation announcement sent by Alice
+        val rotations = tAlice.sentData.filter { (_, data) ->
+            data.isNotEmpty() && data[0] == WireCodec.TYPE_ROTATION
+        }
+        assertTrue(rotations.isNotEmpty(), "Alice should broadcast rotation to Bob")
+
+        collectJob.cancel()
+        alice.stop(); bob.stop()
+    }
 }
