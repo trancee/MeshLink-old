@@ -21,9 +21,11 @@ internal class TransportCipher(
     private val crypto: CryptoProvider,
     private val sendKey: ByteArray,
     private val receiveKey: ByteArray,
+    initialSendNonce: ULong = 0uL,
+    initialReceiveNonce: ULong = 0uL,
 ) {
-    private var sendNonce: ULong = 0uL
-    private var receiveNonce: ULong = 0uL
+    private var sendNonce: ULong = initialSendNonce
+    private var receiveNonce: ULong = initialReceiveNonce
 
     /**
      * Encrypt a frame for sending.

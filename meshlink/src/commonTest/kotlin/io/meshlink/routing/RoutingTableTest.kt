@@ -5,6 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class RoutingTableTest {
 
@@ -206,5 +207,25 @@ class RoutingTableTest {
 
         table.addRoute(key("F"), key("A"), cost = RoutingTable.MAX_ROUTE_COST, sequenceNumber = 1u)
         assertNotNull(table.bestRoute(key("F")), "Cost exactly at MAX_ROUTE_COST should be accepted")
+    }
+
+    @Test
+    fun routesForDestinationReturnsSortedCandidates() {
+        val table = RoutingTable()
+        table.addRoute(key("D"), key("A"), cost = 5.0, sequenceNumber = 1u)
+        table.addRoute(key("D"), key("B"), cost = 2.0, sequenceNumber = 1u)
+        table.addRoute(key("D"), key("C"), cost = 8.0, sequenceNumber = 1u)
+
+        val routes = table.routesForDestination(key("D"))
+        assertEquals(3, routes.size, "Should return all routes")
+        assertEquals(key("B"), routes[0].nextHop, "Lowest cost first")
+        assertEquals(key("A"), routes[1].nextHop, "Medium cost second")
+        assertEquals(key("C"), routes[2].nextHop, "Highest cost last")
+    }
+
+    @Test
+    fun routesForDestinationReturnsEmptyForUnknown() {
+        val table = RoutingTable()
+        assertTrue(table.routesForDestination(key("unknown")).isEmpty())
     }
 }

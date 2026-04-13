@@ -467,4 +467,69 @@ class RoutingEngineTest {
         val hello3 = WireCodec.decodeHello(re.buildHello())
         assertEquals(3u.toUShort(), hello3.seqNo)
     }
+
+    // ── Relay reputation in resolveNextHop ───────────────────────
+
+    @Test
+    fun resolveNextHopSkipsDisreputableRelay() {
+        val re = engine()
+        val dest = peerId(5)
+        val goodRelay = peerId(2)
+        val badRelay = peerId(3)
+
+        // Install two routes to dest: one via badRelay (lower cost), one via goodRelay (higher cost)
+        re.addRoute(dest, badRelay, 1.0, 1u)
+        re.addRoute(dest, goodRelay, 3.0, 1u)
+
+        // Before reputation data, resolveNextHop picks lowest cost (badRelay)
+        val before = re.resolveNextHop(dest)
+        assertIs<NextHopResult.ViaRoute>(before)
+        assertEquals(badRelay, before.nextHop, "Should pick lowest cost before reputation data")
+
+        // Record enough failures to exceed threshold (>50% failure rate, 10+ samples)
+        repeat(12) { re.recordNextHopFailure(badRelay) }
+        repeat(2) { re.recordNextHopSuccess(badRelay) }
+        // badRelay failure rate = 12/14 = 85.7%
+
+        // Now resolveNextHop should skip badRelay and use goodRelay
+        val after = re.resolveNextHop(dest)
+        assertIs<NextHopResult.ViaRoute>(after)
+        assertEquals(goodRelay, after.nextHop, "Should skip disreputable relay (85% failure rate)")
+    }
+
+    @Test
+    fun resolveNextHopFallsBackToLowestCostWhenAllDisreputable() {
+        val re = engine()
+        val dest = peerId(5)
+        val relay1 = peerId(2)
+        val relay2 = peerId(3)
+
+        re.addRoute(dest, relay1, 1.0, 1u)
+        re.addRoute(dest, relay2, 3.0, 1u)
+
+        // Both relays disreputable
+        repeat(12) { re.recordNextHopFailure(relay1) }
+        repeat(12) { re.recordNextHopFailure(relay2) }
+
+        // Falls back to lowest cost
+        val result = re.resolveNextHop(dest)
+        assertIs<NextHopResult.ViaRoute>(result)
+        assertEquals(relay1, result.nextHop, "Should fall back to lowest cost when all are disreputable")
+    }
+
+    @Test
+    fun resolveNextHopIgnoresReputationBelowMinSamples() {
+        val re = engine()
+        val dest = peerId(5)
+        val relay = peerId(2)
+
+        re.addRoute(dest, relay, 1.0, 1u)
+
+        // 5 failures, 0 successes = 100% failure rate but only 5 samples (below threshold of 10)
+        repeat(5) { re.recordNextHopFailure(relay) }
+
+        val result = re.resolveNextHop(dest)
+        assertIs<NextHopResult.ViaRoute>(result)
+        assertEquals(relay, result.nextHop, "Should not penalize with <10 samples")
+    }
 }

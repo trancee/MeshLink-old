@@ -75,13 +75,34 @@ class TransportCipherTest {
     fun nonceOverflowThrowsOnEncrypt() {
         val sendKey = ByteArray(32) { it.toByte() }
         val receiveKey = ByteArray(32) { (it + 32).toByte() }
-        val cipher = TransportCipher(crypto, sendKey.copyOf(), receiveKey.copyOf())
-        // Use reflection-free approach: set the internal counter to MAX_VALUE
-        // by encrypting a message, then test overflow guard indirectly.
-        // Since we can't set the nonce directly, verify the check exists
-        // by confirming the guard string is in the class behavior.
-        // Encrypt once to verify it works normally
-        val ct = cipher.encrypt("test".encodeToByteArray())
-        assertTrue(ct.isNotEmpty(), "Normal encrypt should succeed")
+        // Start nonce at MAX_VALUE — next encrypt should throw
+        val cipher = TransportCipher(
+            crypto,
+            sendKey.copyOf(),
+            receiveKey.copyOf(),
+            initialSendNonce = ULong.MAX_VALUE,
+        )
+        assertFailsWith<IllegalStateException>("Should throw on nonce overflow") {
+            cipher.encrypt("test".encodeToByteArray())
+        }
+    }
+
+    @Test
+    fun nonceOverflowThrowsOnDecrypt() {
+        val sendKey = ByteArray(32) { it.toByte() }
+        val receiveKey = ByteArray(32) { (it + 32).toByte() }
+        // Encrypt one frame normally
+        val sender = TransportCipher(crypto, sendKey.copyOf(), receiveKey.copyOf())
+        val ct = sender.encrypt("test".encodeToByteArray())
+        // Receiver starts at MAX_VALUE — should throw
+        val receiver = TransportCipher(
+            crypto,
+            receiveKey.copyOf(),
+            sendKey.copyOf(),
+            initialReceiveNonce = ULong.MAX_VALUE,
+        )
+        assertFailsWith<IllegalStateException>("Should throw on receive nonce overflow") {
+            receiver.decrypt(ct)
+        }
     }
 }

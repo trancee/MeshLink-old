@@ -1,5 +1,7 @@
 package io.meshlink.power
 
+import io.meshlink.util.currentTimeMillis
+
 /**
  * Connection limiter with LRU eviction and active-transfer protection.
  *
@@ -19,6 +21,7 @@ class ConnectionLimiter(
     ),
     private val hasActiveTransfer: (peerId: String) -> Boolean = { false },
     private val routeCost: (peerId: String) -> Double = { 0.0 },
+    private val clock: () -> Long = { currentTimeMillis() },
 ) {
     private var currentLimit = limits[PowerMode.PERFORMANCE] ?: 8
 
@@ -27,7 +30,7 @@ class ConnectionLimiter(
 
     /** Record activity for a peer (updates LRU position). */
     fun touch(peerId: String) {
-        peers[peerId] = System.currentTimeMillis()
+        peers[peerId] = clock()
     }
 
     /** Change power mode. Returns list of evicted peer IDs if limit decreased. */
@@ -38,7 +41,7 @@ class ConnectionLimiter(
 
     fun tryAdd(peerId: String): Boolean {
         if (peers.size >= currentLimit) return false
-        peers[peerId] = System.currentTimeMillis()
+        peers[peerId] = clock()
         return true
     }
 
