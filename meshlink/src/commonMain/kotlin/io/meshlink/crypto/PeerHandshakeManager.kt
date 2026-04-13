@@ -95,12 +95,17 @@ class PeerHandshakeManager(
                 return null
             }
             // They have the higher ID — yield to responder.
+            // Drop our initiator state. The winning peer (B) will drive the
+            // handshake from their side. We process B's msg1 as a fresh
+            // responder below. Any stale messages from B responding to our
+            // old msg1 will fail readMessage and be dropped by the catch.
             diagnosticSink?.emit(
                 DiagnosticCode.HANDSHAKE_EVENT,
                 Severity.INFO,
                 "⚠ handshake collision — yielding to responder role (peer=$peerLabel…)",
             )
-            handshakes[key] = NoiseXXHandshake.responder(crypto, localStaticKeyPair)
+            handshakes.remove(key)
+            // Fall through to create a fresh responder below
         }
 
         val isNewResponder = key !in handshakes
