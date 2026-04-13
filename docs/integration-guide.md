@@ -557,7 +557,22 @@ for the full 6-state lifecycle and transition rules.
   the 128-bit UUID carries version, power mode, mesh hash, and key hash.
 - **Permissions:** Android 12+ requires `BLUETOOTH_SCAN`, `BLUETOOTH_CONNECT`,
   `BLUETOOTH_ADVERTISE`, and `ACCESS_FINE_LOCATION` runtime permissions.
-  Pre-grant these in CI via `adb shell pm grant`.
+  Android 8–11 (API 26–30) requires `BLUETOOTH`, `BLUETOOTH_ADMIN`, and
+  `ACCESS_FINE_LOCATION`. Declare all in `AndroidManifest.xml` with
+  `maxSdkVersion="30"` on legacy permissions. Pre-grant in CI via
+  `adb shell pm grant`.
+- **Scan filter fallback:** BLE scanning starts with hardware UUID filters for
+  power efficiency. If inbound GATT connections arrive from peers the scanner
+  hasn't found (broken firmware UUID matching on OnePlus 6, some Samsung
+  models), the scanner restarts without hardware filters and applies software
+  UUID filtering. This is transparent to the consuming app.
+- **GATT write retry:** Write failures are retried up to 3 times with
+  exponential backoff (100ms, 200ms, 400ms) before emitting `SEND_FAILED`.
+- **GATT server permissions:** `openGattServer()` and `getConnectedDevices()`
+  can throw `SecurityException` if `BLUETOOTH_CONNECT` is not granted. The
+  transport catches these and logs a warning — the mesh starts in a degraded
+  state (no GATT server) and recovers when permissions are granted and the
+  mesh is restarted.
 - **GATT write type:** The transport uses write-with-response (ATT Write
   Request) for reliable cross-platform delivery. Write-without-response caused
   silent data loss on iOS receivers.

@@ -317,6 +317,8 @@ Protocol version, mesh network hash, and key hash are bit-packed into the BLE ad
 
 **Advertisement encoding:** The 16-byte payload is carried as a **second 128-bit service UUID** alongside the 32-bit advertisement UUID (`0x4d455348` = `"MESH"`). Both fit in a single 27-byte ad packet (flags 3B + 32-bit UUID 6B + 128-bit data UUID 18B). No scan response is used. On the receiver, the data UUID is decoded back to 16 bytes via `GattConstants.uuidToPayload()`. The 32-bit UUID is used for scan filtering; the 128-bit UUID carries the payload.
 
+**Scan filter strategy (Android):** BLE scanning starts with **hardware UUID filters** (offloaded to the BLE chip firmware) for power efficiency. If the hardware filters fail to produce results while inbound GATT connections arrive from peers (evidence that peers are nearby but the firmware isn't matching their UUIDs), the scanner restarts with an empty filter list and applies **software UUID filtering** in the scan callback. This handles devices with broken firmware UUID matching (OnePlus 6, some Samsung models on Android 11) where 32-bit Bluetooth Base UUID filters don't match 128-bit UUIDs advertised by iOS peers. The fallback triggers only on evidence (buffered GATT writes from unscanned devices), never on a timer — so it never activates when the mesh starts with no peers nearby.
+
 > **Unified peer ID:** The 12-byte key hash in the BLE advertisement is identical to the 12-byte wire protocol peer ID (first 12 bytes of SHA-256 of the X25519 public key). No dual-ID mapping is needed.
 
 **Mesh network isolation:** The advertisement includes a **16-bit FNV-1a hash of the `appId`** string. Scanning peers skip connections to devices with non-matching mesh hashes, isolating different apps at the BLE scan level - before any GATT connection or handshake occurs. When `appId` is null, the hash is `0x0000`, which matches all peers (backward compatible). As a second layer, inbound messages with a non-matching `appId` hash are silently dropped at the recipient.
@@ -379,7 +381,7 @@ Since every device operates as both BLE central and peripheral, two devices disc
 - **One side doesn't see the other's advertisement:** The device that sees the ad connects regardless of the tie-breaking rule. Duplicate connections are rejected at the GATT level.
 - **On-demand connections** bypass tie-breaking - the sender initiates regardless. Tie-breaking only governs mutual-discovery races.
 
-**Simultaneous connection race:** If both peers complete connections simultaneously (including Noise XX), the peer in the wrong role (per tie-breaking) closes its outbound connection.
+**Simultaneous connection race:** If both peers initiate a Noise XX handshake simultaneously, a deterministic tie-break resolves the collision: ephemeral public keys are compared as unsigned byte arrays, and the peer with the higher key stays as initiator. The losing peer drops its initiator state and creates a fresh responder handshake. Stale messages from the old initiator path (still in flight on the GATT client connection) fail `readMessage` and are silently dropped. The winning peer drives the handshake to completion.
 
 ### Payload Constraints
 
@@ -1124,7 +1126,7 @@ An attacker with physical access to multiple devices can generate many valid Ed2
 
 Babel route signing prevents key forgery in Update messages but does not prevent relay nodes from manipulating mutable routing fields (metric inflation, Update suppression). MeshLink mitigates routing manipulation via a **hybrid reputation system**:
 
-**Statistical correlation (normal/low priority messages):** Each peer maintains a **local-only reputation score** per relay, tracking delivery success rates across all paths through that relay over time. If a relay appears disproportionately on failed routes vs. successful routes, it is deprioritized in path selection. Reputation scores are never shared - this prevents reputation poisoning attacks where a malicious peer broadcasts false scores to isolate a legitimate relay. Detection requires sufficient data points (~20-50 messages through a relay), so convergence time is ~10-30 minutes at typical messaging rates.
+**Relay reputation (implemented):** Each peer maintains **local-only** per-relay failure and success counters, tracked via `RoutingEngine.recordNextHopFailure()` / `recordNextHopSuccess()`. When `resolveNextHop()` selects a route, it skips relays whose failure rate exceeds 50% with 10+ delivery samples, preferring alternative routes via different next-hops. If all candidate relays are disreputable, the lowest-cost route is used as a fallback. Reputation scores are never shared — this prevents reputation poisoning attacks where a malicious peer broadcasts false scores to isolate a legitimate relay.
 
 **Routing accountability:** Local-only reputation tracking per relay based on delivery success rates (SACK completion, delivery ACK receipt). No per-hop signed ACKs in v1 - the BLE proximity requirement limits attack surface. Post-v1: signed forwarding ACKs for adversarial environments.
 
@@ -1217,6 +1219,7 @@ feature work.
 | R5 | **Log decryption failures** - emit `DECRYPTION_FAILED` diagnostic on all passthrough code paths | Silent passthrough masks injection attacks and makes debugging impossible. |
 | R6 | **HMAC-protect persisted trust store index** - rebuild from individual pins if digest fails | Detects tampering of the CSV peer ID index in `SecureStorage`. |
 | R7 | **Redact peer IDs in diagnostics** when `diagnosticRedactPeerIds = true` - use `diagnosticPeerId()` | Prevents traffic analysis from log output. Short SHA-256 hashes are useful for correlation but not linkable to actual peers. |
+| R8 | **Guard transport cipher nonce overflow** - check `nonce < ULong.MAX_VALUE` before each encrypt/decrypt | Nonce reuse under ChaCha20-Poly1305 breaks confidentiality and authenticity. Not practically reachable at BLE throughput (~48 billion years), but the Noise spec recommends aborting on overflow. |
 ### Security Hardening (STRIDE-A Audit, 2026-04)
 
 A STRIDE-A threat model analysis identified 40 threats across 18 components
@@ -1295,9 +1298,14 @@ the attacker's ability to game the metric.
 #### H5: Key Material Zeroization
 
 `SecurityEngine.clear()` **MUST** zeroize all sensitive key material before
-removing references - not just session secrets but also peer public keys,
+removing references — not just session secrets but also peer public keys,
 local private keys, and broadcast private keys. This extends R3 (Zeroize
 Key Material After Use) from the Cryptographic Implementation Requirements.
+
+`JvmFileSecureStorage` and `LinuxFileSecureStorage` **MUST** zeroize raw
+master key bytes after wrapping them in the platform key object
+(`SecretKeySpec` on JVM, byte array copy on Linux). The raw bytes must not
+linger in heap memory after the master key is loaded.
 
 #### H6: Safety Number Verification API
 
@@ -1628,6 +1636,11 @@ Connection limit budgets cover both inbound and outbound connections.
 - **Reactive connection limit discovery:** When BLE connection attempts
   fail, the effective slot budget is reduced and persisted per device
   model (`manufacturer|model → maxConnections`).
+- **Scan filter fallback:** Hardware BLE scan filters are unreliable on
+  some devices (OnePlus 6, certain Samsung models). The transport starts
+  with hardware UUID filters and falls back to software filtering when
+  inbound GATT connections arrive from peers the scanner hasn't found.
+  See §3 Protocol Versioning & Advertisement Layout.
 
 ### iOS
 
@@ -1675,9 +1688,11 @@ for the module interaction diagram.
 | **Coordinators** | PowerManager, RouteCoordinator, PeerLifecycleManager | Orchestrate multi-step workflows |
 | **Policy Chains** | SendPolicyChain, BroadcastPolicyChain, MessageDispatcher | Apply rules, produce decisions |
 
-All mutable state is confined to a single coroutine scope per engine -
-no locks, no shared mutable state between modules. CPU-intensive crypto
-operations can be offloaded via the `cryptoDispatcher` constructor parameter.
+All mutable state is confined to a single coroutine scope per engine —
+no locks, no shared mutable state between modules. The `lifecycleState`
+field is `@kotlin.concurrent.Volatile` for cross-thread visibility.
+CPU-intensive crypto operations can be offloaded via the `cryptoDispatcher`
+constructor parameter.
 
 ## 11. Testing Strategy
 
