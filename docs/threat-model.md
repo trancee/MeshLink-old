@@ -62,7 +62,7 @@ RFC-validated).
 | **MessageDispatcher** | Policy chain | `dispatch/MessageDispatcher.kt` | Inbound frame decode, type dispatch, validation |
 | **SendPolicyChain** | Policy chain | `send/SendPolicyChain.kt` | Outbound pre-flight checks (buffer, rate, circuit breaker) |
 | **RouteCoordinator** | Orchestrator | `routing/RouteCoordinator.kt` | Keepalive, route maintenance |
-| **PeerConnectionCoordinator** | Orchestrator | `peer/PeerConnectionCoordinator.kt` | BLE discovery, handshake initiation |
+| **PeerLifecycleManager** | Orchestrator | `peer/PeerLifecycleManager.kt` | BLE discovery, handshake initiation, connection eviction |
 | **BleTransport** | Platform I/O | `transport/BleTransport.kt` | BLE GATT + L2CAP I/O (Android/iOS implementations) |
 | **SecureStorage** | Platform I/O | `storage/SecureStorage.kt` | Keychain (iOS) / Keystore (Android) key persistence |
 
@@ -169,7 +169,7 @@ flowchart TD
 | Surface | How reached | Trust boundary | Notes | Evidence |
 |---------|------------|---------------|-------|----------|
 | **BLE GATT write** | Any BLE device writes to GATT characteristic | Untrusted → Transport | No auth before accept | `BleTransport.kt` (Android:496, Apple:393) |
-| **BLE advertisement** | Any device advertises matching UUID | Untrusted → Transport | 10-byte payload parsed without auth | `PeerConnectionCoordinator.kt` |
+| **BLE advertisement** | Any device advertises matching UUID | Untrusted → Transport | 16-byte payload parsed without auth | `PeerLifecycleManager.kt` |
 | **Chunk ingestion** | First byte = 0x06 in GATT write | Transport → TransferEngine | Creates reassembly state, no rate limit | `MessageDispatcher.kt:123` |
 | **Broadcast relay** | First byte = 0x0A in GATT write | Transport → all peers | Signature checked but relayed to all neighbors | `MessageDispatcher.kt:185` |
 | **Handshake initiation** | First byte = 0x00 in GATT write | Transport → SecurityEngine | Rate limited (1/sec) but no peer pre-auth | `MessageDispatcher.kt:83` |
