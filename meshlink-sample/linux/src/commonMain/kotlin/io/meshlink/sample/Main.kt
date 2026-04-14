@@ -47,6 +47,29 @@ fun main() {
 
     print(CLEAR_SCREEN)
     printBanner()
+
+    // Pre-flight BLE permissions check
+    val perms = transport.checkPermissions()
+    if (!perms.allOk) {
+        println("  ${RED}${BOLD}BLE Permission Check Failed$RESET\n")
+        for (err in perms.errors) {
+            println("  ${RED}\u2718$RESET $err")
+        }
+        println()
+        println("  ${DIM}Grant capabilities without root:$RESET")
+        println("  ${GREEN}sudo setcap 'cap_net_raw,cap_net_admin+eip' <binary>$RESET")
+        println()
+        println("  ${DIM}Or run with sudo:$RESET")
+        println("  ${GREEN}sudo ./meshlink-sample-linux$RESET")
+        println()
+        return
+    }
+    println("  ${GREEN}\u2714$RESET BLE permissions OK")
+    for (warn in perms.warnings) {
+        println("  ${YELLOW}\u26A0$RESET $warn")
+    }
+    println()
+
     transport.startAdapterMonitoring()
 
     runBlocking {
@@ -194,11 +217,11 @@ private fun renderEvent(event: MeshEvent) {
 
 private fun printBanner() {
     println()
-    println("  $BG_BLUE$BRIGHT_WHITE$BOLD                                                $RESET")
-    println("  $BG_BLUE$BRIGHT_WHITE$BOLD   ╔═══════════════════════════════════════╗     $RESET")
-    println("  $BG_BLUE$BRIGHT_WHITE$BOLD   ║         MeshLink  ·  Linux TUI        ║     $RESET")
-    println("  $BG_BLUE$BRIGHT_WHITE$BOLD   ╚═══════════════════════════════════════╝     $RESET")
-    println("  $BG_BLUE$BRIGHT_WHITE$BOLD                                                $RESET")
+    println("  $BG_BLUE$BRIGHT_WHITE$BOLD                                               $RESET")
+    println("  $BG_BLUE$BRIGHT_WHITE$BOLD   ╔═══════════════════════════════════════╗   $RESET")
+    println("  $BG_BLUE$BRIGHT_WHITE$BOLD   ║         MeshLink  ·  Linux TUI        ║   $RESET")
+    println("  $BG_BLUE$BRIGHT_WHITE$BOLD   ╚═══════════════════════════════════════╝   $RESET")
+    println("  $BG_BLUE$BRIGHT_WHITE$BOLD                                               $RESET")
     println()
     println("  ${DIM}BLE mesh messaging — encrypted, serverless, multi-hop$RESET")
     println("  ${DIM}Type ${BOLD}start$RESET${DIM} to begin.$RESET")
