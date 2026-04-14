@@ -17,7 +17,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -56,10 +59,16 @@ class LinuxBleTransport(
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.Default),
 ) : BleTransport {
 
+    // ========================
+    // Bluetooth adapter monitoring
+    // ========================
+
     companion object {
         private const val TAG = "LinuxBle"
         private const val PEER_TIMEOUT_MS = 10_000L
         private const val PEER_SWEEP_INTERVAL_MS = 3_000L
+        private const val ADAPTER_POLL_INTERVAL_MS = 2_000L
+        private const val MGMT_HDR_SIZE = 6 // sizeof(mgmt_hdr): opcode(2) + index(2) + len(2)
 
         // LE scan parameters: 100ms interval, 50ms window (50% duty)
         private const val SCAN_INTERVAL: UShort = 0x00A0u // 100ms in 0.625ms units
@@ -83,6 +92,13 @@ class LinuxBleTransport(
 
     private var hciSocket: Int = -1
 
+    // -- Adapter state --
+
+    private val _adapterEnabled = MutableStateFlow(false)
+
+    /** Observable adapter state: `true` when hci device is UP and BLE is active. */
+    val adapterEnabled: StateFlow<Boolean> = _adapterEnabled.asStateFlow()
+
     // -- Event flows --
 
     private val _advertisementEvents = MutableSharedFlow<AdvertisementEvent>(extraBufferCapacity = 64)
@@ -98,6 +114,9 @@ class LinuxBleTransport(
 
     private var scanJob: Job? = null
     private var peerSweepJob: Job? = null
+    private var adapterMonitorJob: Job? = null
+    private var mgmtSocket: Int = -1
+    private var bleRequested = false // true between start and stop
 
     // -- Peer tracking --
 
@@ -126,41 +145,43 @@ class LinuxBleTransport(
 
     override suspend fun startAdvertisingAndScanning() = withContext(Dispatchers.IO) {
         log("Starting BLE on hci$hciDeviceId")
+        bleRequested = true
 
-        hciSocket = openHciSocket()
-        if (hciSocket < 0) {
-            log("Failed to open HCI socket (need CAP_NET_RAW or root)")
+        // Start the adapter monitor if not already running.
+        // It persists across start/stop cycles.
+        startAdapterMonitoring()
+
+        if (!isBluetoothAvailable()) {
+            log("Bluetooth adapter hci$hciDeviceId is not available or not enabled")
             return@withContext
         }
 
-        configureHciFilter()
-        startLeAdvertising()
-        startLeScanning()
-
-        scanJob = scope.launch(Dispatchers.IO) { scanLoop() }
-        peerSweepJob = scope.launch { peerSweepLoop() }
+        startBle()
     }
 
     override suspend fun stopAll() = withContext(Dispatchers.IO) {
         log("Stopping all BLE activity")
+        bleRequested = false
+        tearDownBle()
+    }
 
-        scanJob?.cancel()
-        scanJob = null
-        peerSweepJob?.cancel()
-        peerSweepJob = null
+    /**
+     * Start monitoring the HCI adapter state independently of [startAdvertisingAndScanning].
+     * Call once at app startup so [adapterEnabled] reflects the adapter state
+     * even before the mesh is started. Safe to call multiple times.
+     */
+    fun startAdapterMonitoring() {
+        if (adapterMonitorJob != null) return
+        adapterMonitorJob = scope.launch(Dispatchers.IO) { adapterMonitorLoop() }
+    }
 
-        if (hciSocket >= 0) {
-            stopLeScanning()
-            stopLeAdvertising()
-            close(hciSocket)
-            hciSocket = -1
-        }
-
-        for ((_, conn) in gattConnections) {
-            if (conn != null) close(conn.fd)
-        }
-        gattConnections.clear()
-        knownPeers.clear()
+    /**
+     * Stop the adapter monitor. Call during app shutdown.
+     */
+    fun stopAdapterMonitoring() {
+        adapterMonitorJob?.cancel()
+        adapterMonitorJob = null
+        closeMgmtSocket()
     }
 
     override suspend fun sendToPeer(peerId: ByteArray, data: ByteArray) = withContext(Dispatchers.IO) {
@@ -196,6 +217,303 @@ class LinuxBleTransport(
                 gattConnections.remove(peerHex)
             }
         }
+    }
+
+    // ========================
+    // Bluetooth availability check
+    // ========================
+
+    /**
+     * Check whether the HCI adapter exists and is UP before opening
+     * a raw socket. Uses the HCIGETDEVINFO ioctl to read device flags.
+     *
+     * If the adapter exists but is DOWN, attempts to bring it up via
+     * HCIDEVUP (requires CAP_NET_ADMIN or root).
+     *
+     * @return `true` if the adapter is available and UP.
+     */
+    private fun isBluetoothAvailable(): Boolean = memScoped {
+        val ctlSocket = socket(AF_BLUETOOTH, SOCK_RAW, BTPROTO_HCI)
+        if (ctlSocket < 0) {
+            log("Cannot open HCI control socket — Bluetooth may not be supported on this kernel")
+            return false
+        }
+
+        val up = isAdapterUp(ctlSocket)
+        if (!up) {
+            log("hci$hciDeviceId is DOWN — attempting to bring it up...")
+            val upResult = platform.posix.ioctl(ctlSocket, HCIDEVUP, hciDeviceId)
+            if (upResult < 0) {
+                log(
+                    "Failed to bring up hci$hciDeviceId (errno=${platform.posix.errno}). " +
+                        "Try: sudo hciconfig hci$hciDeviceId up"
+                )
+                close(ctlSocket)
+                return false
+            }
+            log("hci$hciDeviceId brought UP successfully")
+        } else {
+            log("hci$hciDeviceId is UP and available")
+        }
+
+        close(ctlSocket)
+        true
+    }
+
+    /**
+     * Query the HCI_UP flag for hci[hciDeviceId] via an existing socket.
+     *
+     * @return `true` if the adapter is UP, `false` if DOWN or the ioctl fails.
+     */
+    private fun isAdapterUp(fd: Int): Boolean = memScoped {
+        val devInfo = alloc<hci_dev_info>()
+        memset(devInfo.ptr, 0, sizeOf<hci_dev_info>().toULong())
+        devInfo.dev_id = hciDeviceId.toUShort()
+
+        val result = platform.posix.ioctl(fd, HCIGETDEVINFO, devInfo.ptr)
+        if (result < 0) return false
+
+        (devInfo.flags.toInt() and (1 shl HCI_UP)) != 0
+    }
+
+    /**
+     * Listen for adapter state changes via the Linux Bluetooth Management
+     * API (mgmt). This is event-driven — no polling.
+     *
+     * Opens an `HCI_CHANNEL_CONTROL` socket bound to `HCI_DEV_NONE` and
+     * blocks on `read()`. The kernel delivers events when any adapter
+     * changes state:
+     * - `MGMT_EV_INDEX_REMOVED` — adapter physically removed
+     * - `MGMT_EV_INDEX_ADDED` — adapter (re)appeared
+     * - `MGMT_EV_NEW_SETTINGS` — settings changed (powered off/on)
+     *
+     * When the adapter loses power or is removed, tears down BLE and
+     * emits [PeerLostEvent] for all peers. When the adapter comes back,
+     * automatically restarts scanning and advertising.
+     *
+     * Falls back to polling if the mgmt socket cannot be opened
+     * (e.g. insufficient privileges).
+     */
+    private suspend fun adapterMonitorLoop() {
+        mgmtSocket = openMgmtSocket()
+        if (mgmtSocket < 0) {
+            log("Cannot open mgmt socket — falling back to polling adapter state")
+            adapterMonitorPollFallback()
+            return
+        }
+
+        log("Monitoring adapter state via mgmt events")
+        val buf = ByteArray(MGMT_HDR_SIZE + 256)
+        var bleActive = hciSocket >= 0 // track actual BLE state
+
+        // Set initial adapter state
+        _adapterEnabled.value = memScoped {
+            val probe = socket(AF_BLUETOOTH, SOCK_RAW, BTPROTO_HCI)
+            if (probe < 0) {
+                false
+            } else {
+                val up = isAdapterUp(probe)
+                close(probe)
+                up
+            }
+        }
+
+        while (scope.isActive && mgmtSocket >= 0) {
+            val bytesRead = buf.usePinned { pinned ->
+                read(mgmtSocket, pinned.addressOf(0), buf.size.toULong())
+            }
+            if (bytesRead < MGMT_HDR_SIZE) continue
+
+            val opcode = (buf[0].toInt() and 0xFF) or ((buf[1].toInt() and 0xFF) shl 8)
+            val index = (buf[2].toInt() and 0xFF) or ((buf[3].toInt() and 0xFF) shl 8)
+
+            // Only react to events for our adapter
+            if (index != hciDeviceId) continue
+
+            when (opcode) {
+                MGMT_EV_INDEX_REMOVED -> {
+                    _adapterEnabled.value = false
+                    if (bleActive) {
+                        log("hci$hciDeviceId removed — tearing down BLE")
+                        emitLostEventsForAllPeers()
+                        tearDownBle()
+                        bleActive = false
+                    }
+                }
+                MGMT_EV_INDEX_ADDED -> {
+                    _adapterEnabled.value = true
+                    if (!bleActive) {
+                        log("hci$hciDeviceId re-added")
+                        restartBle()
+                        bleActive = hciSocket >= 0
+                    }
+                }
+                MGMT_EV_NEW_SETTINGS -> {
+                    if (bytesRead >= MGMT_HDR_SIZE + 4) {
+                        val settings = (buf[6].toInt() and 0xFF) or
+                            ((buf[7].toInt() and 0xFF) shl 8) or
+                            ((buf[8].toInt() and 0xFF) shl 16) or
+                            ((buf[9].toInt() and 0xFF) shl 24)
+                        val powered = (settings and MGMT_SETTING_POWERED) != 0
+                        _adapterEnabled.value = powered
+                        if (!powered && bleActive) {
+                            log("hci$hciDeviceId powered off — tearing down BLE")
+                            emitLostEventsForAllPeers()
+                            tearDownBle()
+                            bleActive = false
+                        } else if (powered && !bleActive) {
+                            log("hci$hciDeviceId powered on")
+                            restartBle()
+                            bleActive = hciSocket >= 0
+                        }
+                    }
+                }
+            }
+        }
+
+        closeMgmtSocket()
+    }
+
+    /**
+     * Open an HCI management socket for receiving adapter state events.
+     * Binds to HCI_DEV_NONE on HCI_CHANNEL_CONTROL.
+     */
+    private fun openMgmtSocket(): Int = memScoped {
+        val fd = socket(AF_BLUETOOTH, SOCK_RAW, BTPROTO_HCI)
+        if (fd < 0) return -1
+
+        val addr = alloc<sockaddr_hci>()
+        memset(addr.ptr, 0, sizeOf<sockaddr_hci>().toULong())
+        addr.hci_family = AF_BLUETOOTH.toUShort()
+        addr.hci_dev = HCI_DEV_NONE.toUShort()
+        addr.hci_channel = HCI_CHANNEL_CONTROL.toUShort()
+
+        val result = bind(fd, addr.ptr.reinterpret(), sizeOf<sockaddr_hci>().toUInt())
+        if (result < 0) {
+            close(fd)
+            return -1
+        }
+        fd
+    }
+
+    private fun closeMgmtSocket() {
+        if (mgmtSocket >= 0) {
+            close(mgmtSocket)
+            mgmtSocket = -1
+        }
+    }
+
+    /**
+     * Fallback: poll adapter state when the mgmt socket is unavailable.
+     * Handles both power-off (teardown) and power-on (restart).
+     */
+    private suspend fun adapterMonitorPollFallback() {
+        var bleActive = hciSocket >= 0
+
+        // Set initial adapter state
+        _adapterEnabled.value = memScoped {
+            val probe = socket(AF_BLUETOOTH, SOCK_RAW, BTPROTO_HCI)
+            if (probe < 0) {
+                false
+            } else {
+                val up = isAdapterUp(probe)
+                close(probe)
+                up
+            }
+        }
+
+        while (scope.isActive) {
+            delay(ADAPTER_POLL_INTERVAL_MS)
+            val isUp = memScoped {
+                val probe = socket(AF_BLUETOOTH, SOCK_RAW, BTPROTO_HCI)
+                if (probe < 0) {
+                    false
+                } else {
+                    val up = isAdapterUp(probe)
+                    close(probe)
+                    up
+                }
+            }
+            if (!isUp && bleActive) {
+                _adapterEnabled.value = false
+                log("hci$hciDeviceId went DOWN — tearing down BLE activity")
+                emitLostEventsForAllPeers()
+                tearDownBle()
+                bleActive = false
+            } else if (isUp && !bleActive) {
+                _adapterEnabled.value = true
+                log("hci$hciDeviceId is back UP")
+                restartBle()
+                bleActive = hciSocket >= 0
+            }
+        }
+    }
+
+    /**
+     * Emit [PeerLostEvent] for every currently tracked peer so the upper
+     * layer treats them as disconnected.
+     */
+    private fun emitLostEventsForAllPeers() {
+        for ((_, peer) in knownPeers) {
+            _peerLostEvents.tryEmit(PeerLostEvent(peer.peerId))
+        }
+    }
+
+    /**
+     * Close the HCI socket, all GATT connections, and clear peer state.
+     * Called from the adapter monitor when Bluetooth goes down, and
+     * also reused by [stopAll].
+     */
+    private fun tearDownBle() {
+        scanJob?.cancel()
+        scanJob = null
+        peerSweepJob?.cancel()
+        peerSweepJob = null
+        // Don't cancel adapterMonitorJob here — it calls this method
+        // and will return after teardown.
+
+        if (hciSocket >= 0) {
+            stopLeScanning()
+            stopLeAdvertising()
+            close(hciSocket)
+            hciSocket = -1
+        }
+
+        for ((_, conn) in gattConnections) {
+            if (conn != null) close(conn.fd)
+        }
+        gattConnections.clear()
+        knownPeers.clear()
+    }
+
+    /**
+     * Re-open the HCI socket and restart scanning, advertising, and
+     * background jobs after the adapter comes back online.
+     */
+    private fun restartBle() {
+        if (!bleRequested) return
+        startBle()
+    }
+
+    /**
+     * Open the HCI socket, configure it, and launch scan/sweep jobs.
+     * Shared by [startAdvertisingAndScanning] and [restartBle].
+     */
+    private fun startBle() {
+        hciSocket = openHciSocket()
+        if (hciSocket < 0) {
+            log("Failed to open HCI socket")
+            return
+        }
+
+        configureHciFilter()
+        startLeAdvertising()
+        startLeScanning()
+
+        scanJob = scope.launch(Dispatchers.IO) { scanLoop() }
+        peerSweepJob = scope.launch { peerSweepLoop() }
+        _adapterEnabled.value = true
+        log("BLE active")
     }
 
     // ========================
@@ -310,24 +628,25 @@ class LinuxBleTransport(
             advParams.ptr,
         )
 
-        // Set advertising data: flags + MeshLink service UUID
-        // Build as raw bytes — cinterop maps C arrays as CArrayPointer.
-        val serviceUuidBytes = GattConstants.SERVICE_UUID
-            .replace("-", "")
-            .chunked(2)
-            .map { it.toInt(16).toByte() }
-            .reversed()
-            .toByteArray()
+        // Set advertising data: flags + MeshLink advertisement UUID.
+        // Must use ADVERTISEMENT_UUID (the 32-bit Bluetooth Base UUID form)
+        // to match Android's BLE scanner hardware filters.
+        val advUuidBytes = uuidToLittleEndianBytes(GattConstants.ADVERTISEMENT_UUID)
 
-        // AD structure: Flags (3 bytes) + Complete 128-bit Service UUIDs (18 bytes)
+        // AD structure: Flags (3B) + 128-bit Service UUID (18B) = 21B
+        // If we have a 16-byte payload, encode it as a second 128-bit UUID
+        // (matching Android's payloadToUuid encoding): + 18B = 39B total,
+        // which exceeds a single 31B ad packet. Split across ad + scan rsp.
         val advBytes = ByteArray(32) // 1 byte length + 31 bytes data
         var pos = 1 // skip length byte at [0]
         advBytes[pos++] = 0x02 // AD length
         advBytes[pos++] = 0x01 // AD type: Flags
         advBytes[pos++] = 0x06 // LE General Discoverable + BR/EDR Not Supported
+
+        // Primary ad packet: advertisement UUID only
         advBytes[pos++] = 0x11 // AD length (17 = 1 type + 16 UUID)
         advBytes[pos++] = 0x07 // AD type: Complete List of 128-bit Service UUIDs
-        for (b in serviceUuidBytes) {
+        for (b in advUuidBytes) {
             advBytes[pos++] = b
         }
         advBytes[0] = (pos - 1).toByte() // total data length
@@ -341,18 +660,17 @@ class LinuxBleTransport(
             )
         }
 
-        // Set scan response data with service data (AdvertisementCodec payload)
-        if (advertisementServiceData.isNotEmpty()) {
+        // Scan response: payload encoded as a second 128-bit service UUID
+        // (same encoding Android uses via GattConstants.payloadToUuid).
+        if (advertisementServiceData.size == 16) {
+            val payloadUuidStr = GattConstants.payloadToUuid(advertisementServiceData)
+            val payloadUuidBytes = uuidToLittleEndianBytes(payloadUuidStr)
+
             val scanRspBytes = ByteArray(32)
             var spos = 1
-            // AD type 0x21 = Service Data - 128-bit UUID
-            val adLen = (1 + 16 + advertisementServiceData.size).toByte()
-            scanRspBytes[spos++] = adLen
-            scanRspBytes[spos++] = 0x21 // type
-            for (b in serviceUuidBytes) {
-                scanRspBytes[spos++] = b
-            }
-            for (b in advertisementServiceData) {
+            scanRspBytes[spos++] = 0x11 // AD length (17 = 1 type + 16 UUID)
+            scanRspBytes[spos++] = 0x07 // AD type: Complete List of 128-bit Service UUIDs
+            for (b in payloadUuidBytes) {
                 scanRspBytes[spos++] = b
             }
             scanRspBytes[0] = (spos - 1).toByte()
@@ -439,8 +757,11 @@ class LinuxBleTransport(
 
             offset += 10 + dataLen
 
-            // Check if the advertisement contains the MeshLink service UUID
-            if (!containsMeshLinkServiceUuid(advPayload)) continue
+            // Check if the advertisement contains the MeshLink advertisement UUID
+            if (!containsMeshLinkAdvertisementUuid(advPayload)) continue
+
+            // Extract the 16-byte payload from the second service UUID
+            val extractedPayload = extractPayloadFromServiceUuids(advPayload) ?: advPayload
 
             val bdaddrHex = bdaddr.reversed().toByteArray().toHexString()
             val now = io.meshlink.util.currentTimeMillis()
@@ -450,34 +771,29 @@ class LinuxBleTransport(
             val existing = knownPeers[bdaddrHex]
             if (existing != null) {
                 existing.lastSeenMillis = now
-                existing.advertisementPayload = advPayload
+                existing.advertisementPayload = extractedPayload
             } else {
                 knownPeers[bdaddrHex] = TrackedPeer(
                     peerId = peerId,
                     bdaddr = bdaddr,
                     bdaddrType = bdaddrType,
                     lastSeenMillis = now,
-                    advertisementPayload = advPayload,
+                    advertisementPayload = extractedPayload,
                 )
             }
 
             _advertisementEvents.tryEmit(
                 AdvertisementEvent(
                     peerId = peerId,
-                    advertisementPayload = advPayload,
+                    advertisementPayload = extractedPayload,
                 ),
             )
         }
     }
 
-    /** Check if an AD payload contains the MeshLink 128-bit service UUID. */
-    private fun containsMeshLinkServiceUuid(payload: ByteArray): Boolean {
-        val targetUuid = GattConstants.SERVICE_UUID
-            .replace("-", "")
-            .chunked(2)
-            .map { it.toInt(16).toByte() }
-            .reversed()
-            .toByteArray()
+    /** Check if an AD payload contains the MeshLink advertisement UUID. */
+    private fun containsMeshLinkAdvertisementUuid(payload: ByteArray): Boolean {
+        val targetUuid = uuidToLittleEndianBytes(GattConstants.ADVERTISEMENT_UUID)
 
         var pos = 0
         while (pos < payload.size - 1) {
@@ -499,6 +815,40 @@ class LinuxBleTransport(
             pos += 1 + adLen
         }
         return false
+    }
+
+    /**
+     * Extract the 16-byte advertisement payload from an AD structure.
+     *
+     * Android encodes the payload as a second 128-bit service UUID via
+     * [GattConstants.payloadToUuid]. This method finds the first 128-bit
+     * service UUID that is NOT the advertisement UUID and decodes it
+     * back to the 16-byte payload.
+     */
+    private fun extractPayloadFromServiceUuids(payload: ByteArray): ByteArray? {
+        val advUuid = uuidToLittleEndianBytes(GattConstants.ADVERTISEMENT_UUID)
+
+        var pos = 0
+        while (pos < payload.size - 1) {
+            val adLen = payload[pos].toInt() and 0xFF
+            if (adLen == 0 || pos + adLen >= payload.size) break
+            val adType = payload[pos + 1].toInt() and 0xFF
+
+            if (adType == 0x07 || adType == 0x06) {
+                val uuidData = payload.copyOfRange(pos + 2, pos + 1 + adLen)
+                for (j in 0..uuidData.size - 16 step 16) {
+                    val uuid = uuidData.copyOfRange(j, j + 16)
+                    if (!uuid.contentEquals(advUuid)) {
+                        // Convert from little-endian BLE wire format to big-endian UUID string,
+                        // then decode via GattConstants.uuidToPayload.
+                        val uuidStr = littleEndianBytesToUuid(uuid)
+                        return GattConstants.uuidToPayload(uuidStr)
+                    }
+                }
+            }
+            pos += 1 + adLen
+        }
+        return null
     }
 
     // ========================
@@ -609,3 +959,30 @@ class LinuxBleTransport(
 
 private fun ByteArray.toHexString(): String =
     joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
+
+/**
+ * Convert a UUID string (e.g. "4d455348-0000-1000-8000-00805f9b34fb")
+ * to a 16-byte little-endian BLE wire format array.
+ *
+ * BLE transmits 128-bit UUIDs in little-endian byte order (LSB first),
+ * which is the reverse of the big-endian hex representation in the
+ * standard UUID string format.
+ */
+private fun uuidToLittleEndianBytes(uuid: String): ByteArray =
+    uuid.replace("-", "")
+        .chunked(2)
+        .map { it.toInt(16).toByte() }
+        .reversed()
+        .toByteArray()
+
+/**
+ * Convert a 16-byte little-endian BLE wire format array back to a
+ * standard UUID string (8-4-4-4-12 hex format).
+ */
+private fun littleEndianBytesToUuid(bytes: ByteArray): String {
+    val hex = bytes.reversed().joinToString("") {
+        (it.toInt() and 0xFF).toString(16).padStart(2, '0')
+    }
+    return "${hex.substring(0, 8)}-${hex.substring(8, 12)}-" +
+        "${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20, 32)}"
+}

@@ -194,3 +194,61 @@ static inline int bt_hci_send_cmd(int fd, uint16_t opcode, uint8_t plen, const v
 #define ATT_OP_WRITE_RESP           0x13
 #define ATT_OP_WRITE_CMD            0x52
 #define ATT_OP_HANDLE_NOTIFY        0x1B
+
+/* ---------- HCI device info (ioctl) ---------- */
+
+/* HCI device flags — bit positions in hci_dev_info.flags */
+#define HCI_UP       0
+#define HCI_RUNNING  1
+
+#define HCIGETDEVINFO  _IOR('H', 211, int)
+#define HCIDEVUP       _IOW('H', 201, int)
+
+struct hci_dev_info {
+    uint16_t dev_id;
+    char     name[8];
+    bdaddr_t bdaddr;
+    uint32_t flags;
+    uint8_t  type;
+    uint8_t  features[8];
+    uint32_t pkt_type;
+    uint32_t link_policy;
+    uint32_t link_mode;
+    uint16_t acl_mtu;
+    uint16_t acl_pkts;
+    uint16_t sco_mtu;
+    uint16_t sco_pkts;
+    /* stat counters */
+    uint32_t err_rx;
+    uint32_t err_tx;
+    uint32_t cmd_tx;
+    uint32_t evt_rx;
+    uint32_t acl_tx;
+    uint32_t acl_rx;
+    uint32_t sco_tx;
+    uint32_t sco_rx;
+    uint32_t byte_rx;
+    uint32_t byte_tx;
+} __attribute__((packed));
+
+/* ---------- Bluetooth Management API (mgmt) ---------- */
+
+/* HCI socket channel for the kernel management interface.
+ * Bind with hci_dev = HCI_DEV_NONE to receive global adapter events. */
+#define HCI_CHANNEL_CONTROL  3
+#define HCI_DEV_NONE         0xFFFF
+
+/* Management event header (little-endian) */
+struct mgmt_hdr {
+    uint16_t opcode;
+    uint16_t index;
+    uint16_t len;
+} __attribute__((packed));
+
+/* Management events relevant to adapter state monitoring */
+#define MGMT_EV_INDEX_ADDED      0x0004
+#define MGMT_EV_INDEX_REMOVED    0x0005
+#define MGMT_EV_NEW_SETTINGS     0x0006
+
+/* Bit 0 of the settings bitmask = POWERED */
+#define MGMT_SETTING_POWERED     0x00000001

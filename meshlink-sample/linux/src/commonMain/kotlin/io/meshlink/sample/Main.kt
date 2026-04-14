@@ -58,10 +58,14 @@ private class MeshTui {
     private var lastHealth: MeshHealthSnapshot? = null
     private var meshStarted = false
     private var meshPaused = false
+    private var bluetoothEnabled = false
 
     private lateinit var mesh: MeshLink
     private lateinit var transport: LinuxBleTransport
     private lateinit var config: MeshLinkConfig
+
+    private var collectorJobs: List<Job> = emptyList()
+    private var refreshJob: Job? = null
 
     fun run() {
         config = MeshLinkConfig.smallPayloadLowLatency { diagnosticsEnabled = true }
@@ -71,26 +75,45 @@ private class MeshTui {
         print(CLEAR_SCREEN)
         printBanner()
 
-        runBlocking {
-            val collectors = launchCollectors(this)
-            val refreshJob = launchStatusRefresh(this)
+        // Start adapter monitoring before the command loop so the TUI
+        // can show Bluetooth state even before the mesh is started.
+        transport.startAdapterMonitoring()
 
-            mesh.start()
-                .onSuccess {
-                    meshStarted = true
-                    logEvent("${GREEN}STARTED", "Mesh active — local peer: ${formatPeerId(transport.localPeerId)}")
+        runBlocking {
+            val adapterJob = launch(Dispatchers.IO) {
+                transport.adapterEnabled.collect { enabled ->
+                    val was = bluetoothEnabled
+                    bluetoothEnabled = enabled
+                    if (!enabled && was) {
+                        if (meshStarted) {
+                            mesh.stop()
+                            meshStarted = false
+                            meshPaused = false
+                            refreshJob?.cancel()
+                            refreshJob = null
+                            collectorJobs.forEach { it.cancel() }
+                            collectorJobs = emptyList()
+                            lastHealth = null
+                        }
+                        logEvent("${RED}BLUETOOTH", "Adapter offline \u2014 mesh stopped")
+                    } else if (enabled && !was) {
+                        logEvent("${GREEN}BLUETOOTH", "Adapter back online")
+                    }
                 }
-                .onFailure { logEvent("${RED}ERROR", "Start failed: ${it.message}") }
+            }
 
             printHelp()
-            commandLoop()
+            commandLoop(this)
 
-            refreshJob.cancelAndJoin()
-            collectors.forEach { it.cancelAndJoin() }
+            adapterJob.cancelAndJoin()
+            refreshJob?.cancelAndJoin()
+            collectorJobs.forEach { it.cancelAndJoin() }
         }
+
+        transport.stopAdapterMonitoring()
     }
 
-    private fun commandLoop() {
+    private fun commandLoop(scope: CoroutineScope) {
         while (true) {
             printPrompt()
             val line = readlnOrNull()?.trim() ?: break
@@ -101,6 +124,8 @@ private class MeshTui {
             val arg = parts.getOrNull(1)?.trim().orEmpty()
 
             when (cmd) {
+                "start" -> cmdStart(scope)
+                "stop" -> cmdStop()
                 "send", "s" -> cmdSend(arg)
                 "broadcast", "bc" -> cmdBroadcast(arg)
                 "peers", "p" -> cmdPeers()
@@ -116,10 +141,8 @@ private class MeshTui {
                 "help", "?" -> printHelp()
                 "clear" -> { print(CLEAR_SCREEN); printBanner() }
                 "quit", "q", "exit" -> {
-                    logEvent("${YELLOW}SHUTDOWN", "Stopping mesh...")
-                    mesh.stop()
-                    meshStarted = false
-                    println("\n  ${DIM}Mesh stopped. Goodbye.$RESET\n")
+                    if (meshStarted) cmdStop()
+                    println("\n  ${DIM}Goodbye.$RESET\n")
                     return
                 }
                 else -> println("  ${RED}Unknown command: $cmd$RESET — type ${BOLD}help$RESET for commands")
@@ -129,7 +152,51 @@ private class MeshTui {
 
     // ── Commands ──────────────────────────────────────────────────────
 
+    private fun cmdStart(scope: CoroutineScope) {
+        if (meshStarted) {
+            println("  ${DIM}Mesh is already running.$RESET")
+            return
+        }
+        if (!transport.adapterEnabled.value) {
+            println("  ${RED}Bluetooth is not available.$RESET Enable it and try again.")
+            return
+        }
+        mesh.start()
+            .onSuccess {
+                meshStarted = true
+                collectorJobs = launchCollectors(scope)
+                refreshJob = launchStatusRefresh(scope)
+                logEvent("${GREEN}STARTED", "Mesh active \u2014 local peer: ${formatPeerId(transport.localPeerId)}")
+            }
+            .onFailure { logEvent("${RED}ERROR", "Start failed: ${it.message}") }
+    }
+
+    private fun cmdStop() {
+        if (!meshStarted) {
+            println("  ${DIM}Mesh is not running.$RESET")
+            return
+        }
+        mesh.stop()
+        meshStarted = false
+        meshPaused = false
+        refreshJob?.cancel()
+        refreshJob = null
+        collectorJobs.forEach { it.cancel() }
+        collectorJobs = emptyList()
+        lastHealth = null
+        logEvent("${YELLOW}STOPPED", "Mesh stopped")
+    }
+
+    private fun requireRunning(): Boolean {
+        if (!meshStarted) {
+            println("  ${RED}Mesh is not running.$RESET Type ${BOLD}start$RESET first.")
+            return false
+        }
+        return true
+    }
+
     private fun cmdSend(arg: String) {
+        if (!requireRunning()) return
         val parts = arg.split(" ", limit = 2)
         if (parts.size < 2 || parts[0].length != 24) {
             println("  ${YELLOW}Usage:$RESET send <24-hex-char-peer-id> <message>")
@@ -159,6 +226,7 @@ private class MeshTui {
     }
 
     private fun cmdBroadcast(arg: String) {
+        if (!requireRunning()) return
         if (arg.isBlank()) {
             println("  ${YELLOW}Usage:$RESET broadcast <message>")
             return
@@ -169,6 +237,7 @@ private class MeshTui {
     }
 
     private fun cmdPeers() {
+        if (!requireRunning()) return
         val peers = mesh.allPeerDetails()
         if (peers.isEmpty()) {
             println("  ${DIM}No peers discovered yet.$RESET")
@@ -203,6 +272,7 @@ private class MeshTui {
     }
 
     private fun cmdPeerDetail(arg: String) {
+        if (!requireRunning()) return
         if (arg.isBlank()) {
             println("  ${YELLOW}Usage:$RESET peer <peer-id-hex-prefix>")
             return
@@ -228,6 +298,7 @@ private class MeshTui {
     }
 
     private fun cmdHealth() {
+        if (!requireRunning()) return
         val h = mesh.meshHealth()
         println("\n  ${BOLD}${UNDERLINE}Mesh Health$RESET")
         field("Connected Peers", colorCount(h.connectedPeers))
@@ -243,6 +314,7 @@ private class MeshTui {
     }
 
     private fun cmdDiagnostics() {
+        if (!requireRunning()) return
         val events = mesh.drainDiagnostics()
         if (events.isEmpty()) {
             println("  ${DIM}No buffered diagnostic events.$RESET")
@@ -293,6 +365,7 @@ private class MeshTui {
     }
 
     private fun cmdPause() {
+        if (!requireRunning()) return
         if (meshPaused) { println("  ${DIM}Already paused.$RESET"); return }
         mesh.pause()
         meshPaused = true
@@ -300,6 +373,7 @@ private class MeshTui {
     }
 
     private fun cmdResume() {
+        if (!requireRunning()) return
         if (!meshPaused) { println("  ${DIM}Not paused.$RESET"); return }
         mesh.resume()
         meshPaused = false
@@ -307,12 +381,14 @@ private class MeshTui {
     }
 
     private fun cmdRotateIdentity() {
+        if (!requireRunning()) return
         mesh.rotateIdentity()
             .onSuccess { logEvent("${CYAN}IDENTITY", "Key rotated successfully") }
             .onFailure { logEvent("${RED}ROTATE FAIL", it.message ?: "unknown error") }
     }
 
     private fun cmdSweep() {
+        if (!requireRunning()) return
         val t = mesh.sweepStaleTransfers(30_000L)
         val r = mesh.sweepStaleReassemblies(30_000L)
         val p = mesh.sweepExpiredPendingMessages()
@@ -389,12 +465,14 @@ private class MeshTui {
         println("  $BG_BLUE$BRIGHT_WHITE$BOLD                                                $RESET")
         println()
         println("  ${DIM}BLE mesh messaging — encrypted, serverless, multi-hop$RESET")
-        println("  ${DIM}Local peer: ${formatPeerId(transport.localPeerId)}$RESET")
+        println("  ${DIM}Type ${BOLD}start$RESET${DIM} to begin.$RESET")
         println()
     }
 
     private fun printHelp() {
         println("  ${BOLD}${UNDERLINE}Commands$RESET\n")
+        cmd("start", "", "Start the mesh (BLE scanning + advertising)")
+        cmd("stop", "", "Stop the mesh")
         cmd("send", "<peer-id> <msg>", "Send a direct message")
         cmd("broadcast", "<msg>", "Broadcast to all reachable peers")
         cmd("peers", "", "List discovered peers")
@@ -420,6 +498,7 @@ private class MeshTui {
 
     private fun printPrompt() {
         val indicator = when {
+            meshStarted && !bluetoothEnabled -> "${DIM}●$RESET"
             !meshStarted -> "${RED}●$RESET"
             meshPaused -> "${YELLOW}●$RESET"
             else -> "${GREEN}●$RESET"
