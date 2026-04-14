@@ -118,8 +118,6 @@ fun main() {
     }
 }
 
-private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
-
 /** No-op BLE transport for JVM demonstration. */
 private class DemoTransport : BleTransport {
     override val localPeerId: ByteArray = ByteArray(12) { it.toByte() }
