@@ -190,10 +190,16 @@ kotlin {
                     val bluetooth by creating {
                         defFile("src/nativeInterop/cinterop/bluetooth.def")
                     }
+                    val sdbus by creating {
+                        defFile("src/nativeInterop/cinterop/sdbus.def")
+                    }
                     val zlib by creating {
                         defFile("src/nativeInterop/cinterop/zlib.def")
                     }
                 }
+            }
+            binaries.all {
+                linkerOpts("-L/usr/lib/aarch64-linux-gnu", "-L/lib/aarch64-linux-gnu")
             }
         }
         linuxX64 {
@@ -202,10 +208,16 @@ kotlin {
                     val bluetooth by creating {
                         defFile("src/nativeInterop/cinterop/bluetooth.def")
                     }
+                    val sdbus by creating {
+                        defFile("src/nativeInterop/cinterop/sdbus.def")
+                    }
                     val zlib by creating {
                         defFile("src/nativeInterop/cinterop/zlib.def")
                     }
                 }
+            }
+            binaries.all {
+                linkerOpts("-L/lib64", "-L/usr/lib64", "-L/usr/lib/x86_64-linux-gnu")
             }
         }
     }

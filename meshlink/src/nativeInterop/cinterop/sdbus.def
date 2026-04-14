@@ -1,0 +1,199 @@
+// Minimal sd-bus declarations for BlueZ D-Bus integration.
+// Only non-varargs functions are declared. Varargs calls (sd_bus_call_method,
+// sd_bus_message_append, sd_bus_message_read) are avoided in favour of
+// sd_bus_message_new_method_call + sd_bus_message_append_basic + sd_bus_call.
+//
+// Links against libsystemd at runtime (-lsystemd).
+// Cross-compilation from macOS works because all types are either opaque
+// pointers or declared inline below — no system headers required.
+
+package = sdbus
+linkerOpts = -lsystemd
+
+---
+
+#include <stdint.h>
+#include <stddef.h>
+
+/* ── Opaque types ──────────────────────────────────────────────── */
+
+typedef struct sd_bus sd_bus;
+typedef struct sd_bus_message sd_bus_message;
+typedef struct sd_bus_slot sd_bus_slot;
+
+/* ── Error struct ──────────────────────────────────────────────── */
+
+typedef struct {
+    const char *name;
+    const char *message;
+    int _need_free;
+} sd_bus_error;
+
+#define SD_BUS_ERROR_NULL {NULL, NULL, 0}
+
+/* ── Callback type ─────────────────────────────────────────────── */
+
+typedef int (*sd_bus_message_handler_t)(
+    sd_bus_message *m, void *userdata, sd_bus_error *ret_error);
+
+/* ── D-Bus type codes ──────────────────────────────────────────── */
+
+#define SD_BUS_TYPE_BYTE            'y'
+#define SD_BUS_TYPE_BOOLEAN         'b'
+#define SD_BUS_TYPE_INT16           'n'
+#define SD_BUS_TYPE_UINT16          'q'
+#define SD_BUS_TYPE_INT32           'i'
+#define SD_BUS_TYPE_UINT32          'u'
+#define SD_BUS_TYPE_INT64           'x'
+#define SD_BUS_TYPE_UINT64          't'
+#define SD_BUS_TYPE_STRING          's'
+#define SD_BUS_TYPE_OBJECT_PATH     'o'
+#define SD_BUS_TYPE_SIGNATURE       'g'
+#define SD_BUS_TYPE_VARIANT         'v'
+#define SD_BUS_TYPE_ARRAY           'a'
+#define SD_BUS_TYPE_STRUCT_BEGIN     '('
+#define SD_BUS_TYPE_STRUCT_END       ')'
+#define SD_BUS_TYPE_DICT_ENTRY       'e'
+#define SD_BUS_TYPE_DICT_ENTRY_BEGIN '{'
+#define SD_BUS_TYPE_DICT_ENTRY_END   '}'
+
+/* ── Connection lifecycle ──────────────────────────────────────── */
+
+extern int sd_bus_open_system(sd_bus **ret);
+extern sd_bus* sd_bus_flush_close_unref(sd_bus *bus);
+extern sd_bus* sd_bus_unref(sd_bus *bus);
+extern int sd_bus_flush(sd_bus *bus);
+extern int sd_bus_get_fd(sd_bus *bus);
+extern const char* sd_bus_get_unique_name(sd_bus *bus, const char **name);
+
+/* ── Event processing ──────────────────────────────────────────── */
+
+extern int sd_bus_process(sd_bus *bus, sd_bus_message **r);
+extern int sd_bus_wait(sd_bus *bus, uint64_t usec);
+
+/* ── Message creation ──────────────────────────────────────────── */
+
+extern int sd_bus_message_new_method_call(
+    sd_bus *bus, sd_bus_message **m,
+    const char *destination, const char *path,
+    const char *interface, const char *member);
+
+extern int sd_bus_message_new_method_return(
+    sd_bus_message *call, sd_bus_message **m);
+
+extern int sd_bus_message_new_method_error(
+    sd_bus_message *call, sd_bus_message **m,
+    const sd_bus_error *e);
+
+extern sd_bus_message* sd_bus_message_ref(sd_bus_message *m);
+extern sd_bus_message* sd_bus_message_unref(sd_bus_message *m);
+
+/* ── Calling ───────────────────────────────────────────────────── */
+
+extern int sd_bus_call(
+    sd_bus *bus, sd_bus_message *m, uint64_t usec,
+    sd_bus_error *error, sd_bus_message **reply);
+
+extern int sd_bus_send(sd_bus *bus, sd_bus_message *m, uint64_t *cookie);
+
+/* ── Message writing (building outgoing messages) ──────────────── */
+
+extern int sd_bus_message_append_basic(
+    sd_bus_message *m, char type, const void *p);
+
+extern int sd_bus_message_open_container(
+    sd_bus_message *m, char type, const char *contents);
+
+extern int sd_bus_message_close_container(sd_bus_message *m);
+
+extern int sd_bus_message_append_array(
+    sd_bus_message *m, char type, const void *ptr, size_t size);
+
+/* ── Message reading (parsing incoming messages) ───────────────── */
+
+extern int sd_bus_message_read_basic(
+    sd_bus_message *m, char type, void *p);
+
+extern int sd_bus_message_enter_container(
+    sd_bus_message *m, char type, const char *contents);
+
+extern int sd_bus_message_exit_container(sd_bus_message *m);
+
+extern int sd_bus_message_peek_type(
+    sd_bus_message *m, char *type, const char **contents);
+
+extern int sd_bus_message_skip(sd_bus_message *m, const char *types);
+extern int sd_bus_message_at_end(sd_bus_message *m, int complete);
+extern int sd_bus_message_rewind(sd_bus_message *m, int complete);
+
+extern const char* sd_bus_message_get_path(sd_bus_message *m);
+extern const char* sd_bus_message_get_interface(sd_bus_message *m);
+extern const char* sd_bus_message_get_member(sd_bus_message *m);
+extern const char* sd_bus_message_get_sender(sd_bus_message *m);
+extern const char* sd_bus_message_get_signature(sd_bus_message *m, int complete);
+extern int sd_bus_message_is_method_call(
+    sd_bus_message *m, const char *interface, const char *member);
+
+/* ── Signal matching ───────────────────────────────────────────── */
+
+extern int sd_bus_match_signal(
+    sd_bus *bus, sd_bus_slot **slot,
+    const char *sender, const char *path,
+    const char *interface, const char *member,
+    sd_bus_message_handler_t callback, void *userdata);
+
+extern int sd_bus_add_match(
+    sd_bus *bus, sd_bus_slot **slot,
+    const char *match,
+    sd_bus_message_handler_t callback, void *userdata);
+
+/* ── Object export ─────────────────────────────────────────────── */
+
+extern int sd_bus_add_object(
+    sd_bus *bus, sd_bus_slot **slot, const char *path,
+    sd_bus_message_handler_t callback, void *userdata);
+
+extern int sd_bus_add_fallback(
+    sd_bus *bus, sd_bus_slot **slot, const char *prefix,
+    sd_bus_message_handler_t callback, void *userdata);
+
+extern int sd_bus_add_object_manager(
+    sd_bus *bus, sd_bus_slot **slot, const char *path);
+
+extern int sd_bus_emit_interfaces_added_strv(
+    sd_bus *bus, const char *path, char **interfaces);
+
+extern int sd_bus_emit_interfaces_removed_strv(
+    sd_bus *bus, const char *path, char **interfaces);
+
+extern int sd_bus_emit_properties_changed_strv(
+    sd_bus *bus, const char *path, const char *interface, char **names);
+
+/* ── Slot management ───────────────────────────────────────────── */
+
+extern sd_bus_slot* sd_bus_slot_unref(sd_bus_slot *slot);
+
+/* ── Error handling ────────────────────────────────────────────── */
+
+extern void sd_bus_error_free(sd_bus_error *e);
+extern int sd_bus_error_set_const(
+    sd_bus_error *e, const char *name, const char *message);
+extern int sd_bus_error_set_errno(sd_bus_error *e, int error);
+extern int sd_bus_error_has_name(const sd_bus_error *e, const char *name);
+
+/* ── Request name (for well-known names) ───────────────────────── */
+
+extern int sd_bus_request_name(sd_bus *bus, const char *name, uint64_t flags);
+extern int sd_bus_release_name(sd_bus *bus, const char *name);
+
+/* ── Convenience: get property without varargs ─────────────────── */
+
+extern int sd_bus_get_property_string(
+    sd_bus *bus, const char *destination, const char *path,
+    const char *interface, const char *member,
+    sd_bus_error *error, char **ret);
+
+extern int sd_bus_get_property_trivial(
+    sd_bus *bus, const char *destination, const char *path,
+    const char *interface, const char *member,
+    sd_bus_error *error, char type, void *ret);
