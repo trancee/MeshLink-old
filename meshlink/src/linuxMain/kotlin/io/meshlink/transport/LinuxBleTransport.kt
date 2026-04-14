@@ -37,6 +37,19 @@ import platform.posix.write
 import kotlin.random.Random
 
 /**
+ * Result of a pre-flight BLE permission and capability check.
+ *
+ * @property allOk `true` if all required capabilities are present.
+ * @property errors Fatal issues that prevent BLE from working.
+ * @property warnings Non-fatal issues that may affect functionality.
+ */
+data class BlePermissionCheck(
+    val allOk: Boolean,
+    val errors: List<String>,
+    val warnings: List<String>
+)
+
+/**
  * Linux BLE transport using raw HCI and L2CAP sockets.
  *
  * Communicates directly with the Linux kernel Bluetooth subsystem,
@@ -163,6 +176,42 @@ class LinuxBleTransport(
         log("Stopping all BLE activity")
         bleRequested = false
         tearDownBle()
+    }
+
+    /**
+     * Check whether the process has the necessary permissions and capabilities
+     * to use BLE. Returns a [BlePermissionCheck] with errors (fatal) and
+     * warnings (non-fatal).
+     *
+     * Checks:
+     * - Can open a raw HCI socket (`CAP_NET_RAW` or root)
+     * - HCI adapter exists
+     * - HCI adapter is UP
+     */
+    fun checkPermissions(): BlePermissionCheck {
+        val errors = mutableListOf<String>()
+        val warnings = mutableListOf<String>()
+
+        val fd = socket(AF_BLUETOOTH, SOCK_RAW, BTPROTO_HCI)
+        if (fd < 0) {
+            errors.add(
+                "Cannot open raw HCI socket — missing CAP_NET_RAW capability. " +
+                    "Grant with: sudo setcap 'cap_net_raw,cap_net_admin+eip' <binary>"
+            )
+            return BlePermissionCheck(allOk = false, errors = errors, warnings = warnings)
+        }
+
+        val adapterUp = memScoped { isAdapterUp(fd) }
+        close(fd)
+
+        if (!adapterUp) {
+            warnings.add(
+                "hci$hciDeviceId is DOWN — will attempt to bring it up on start. " +
+                    "If that fails, try: sudo hciconfig hci$hciDeviceId up"
+            )
+        }
+
+        return BlePermissionCheck(allOk = errors.isEmpty(), errors = errors, warnings = warnings)
     }
 
     /**
