@@ -40,7 +40,7 @@ import sdbus.sd_bus_slot_unref
  */
 internal class BluezGattServer(
     private val dbus: BluezDBus,
-    private val onDataReceived: (peerId: ByteArray, data: ByteArray) -> Unit
+    private val onDataReceived: (devicePath: String?, data: ByteArray) -> Unit
 ) {
 
     companion object {
@@ -314,9 +314,9 @@ internal class BluezGattServer(
         }
         sd_bus_message_exit_container(call)
         val data = bytes.toByteArray()
-        val peerId = extractPeerIdFromDevice(call)
+        val devicePath = extractDevicePathFromOptions(call)
         if (data.isNotEmpty()) {
-            onDataReceived(peerId ?: ByteArray(12), data)
+            onDataReceived(devicePath, data)
         }
         sendEmptyReply(call)
     }
@@ -422,7 +422,7 @@ internal class BluezGattServer(
         else -> emptyList()
     }
 
-    private fun extractPeerIdFromDevice(msg: CPointer<sd_bus_message>): ByteArray? {
+    private fun extractDevicePathFromOptions(msg: CPointer<sd_bus_message>): String? {
         val enterOk = sd_bus_message_enter_container(
             msg,
             SD_BUS_TYPE_ARRAY.toByte(),
@@ -443,7 +443,7 @@ internal class BluezGattServer(
             sd_bus_message_exit_container(msg)
         }
         sd_bus_message_exit_container(msg)
-        return devicePath?.let { derivePeerIdFromDevicePath(it) }
+        return devicePath
     }
 }
 
@@ -458,13 +458,4 @@ private val gattServerCallback = staticCFunction {
     } else {
         0
     }
-}
-
-/** Derive a 12-byte peer ID from a BlueZ device object path. */
-internal fun derivePeerIdFromDevicePath(path: String): ByteArray {
-    val addrPart = path.substringAfterLast("/dev_", "")
-    val bytes = addrPart.split("_").mapNotNull { it.toIntOrNull(16)?.toByte() }
-    val peerId = ByteArray(12)
-    bytes.toByteArray().copyInto(peerId, 0, 0, minOf(bytes.size, 12))
-    return peerId
 }

@@ -101,12 +101,14 @@ class MeshController(
                 _state.update { s ->
                     s.copy(
                         isRunning = true,
-                        localPeerIdHex = transport.localPeerId.toHex(),
+                        localPeerIdHex = mesh.localPublicKey?.let {
+                            crypto.sha256(it).copyOfRange(0, 12).toHex()
+                        } ?: transport.localPeerId.toHex(),
                         localPublicKeyHex = mesh.localPublicKey?.toHex()
                     )
                 }
-                addLog("STARTED", "Mesh active — local peer: ${transport.localPeerId.toHex()}")
-                CommandResult.Success("Mesh started")
+                addLog("STARTED", "Mesh active — peer ID: ${_state.value.localPeerIdHex}")
+                CommandResult.Success("Mesh started — peer ID: ${_state.value.localPeerIdHex}")
             },
             onFailure = {
                 addLog("ERROR", "Start failed: ${it.message}")

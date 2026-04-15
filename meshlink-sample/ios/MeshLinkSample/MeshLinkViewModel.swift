@@ -2,6 +2,7 @@
 // MeshLink iOS Sample — ViewModel managing MeshLink lifecycle and state
 
 import Foundation
+import CryptoKit
 import MeshLink
 import os.log
 
@@ -156,8 +157,10 @@ final class MeshLinkViewModel: ObservableObject {
     private var meshLink: MeshLink
 
     var localPeerId: String {
-        // Peer ID is derived from the public key — show first 24 hex chars
-        localPublicKey?.prefix(24).map { String($0) }.joined() ?? "unknown"
+        // Peer ID = sha256(publicKey)[0..<12] — matches what other devices discover
+        guard let key = meshLink.localPublicKey else { return "unknown" }
+        let hash = SHA256.hash(data: kotlinByteArrayToData(key))
+        return hash.prefix(12).map { String(format: "%02x", $0) }.joined()
     }
 
     var localPublicKey: String? {
@@ -559,6 +562,10 @@ private func stringToKotlinByteArray(_ string: String) -> KotlinByteArray {
 
 func kotlinByteArrayToHex(_ bytes: KotlinByteArray) -> String {
     (0..<bytes.size).map { String(format: "%02x", UInt8(bitPattern: bytes.get(index: $0))) }.joined()
+}
+
+func kotlinByteArrayToData(_ bytes: KotlinByteArray) -> Data {
+    Data((0..<bytes.size).map { UInt8(bitPattern: bytes.get(index: $0)) })
 }
 
 private func kotlinByteArrayToString(_ bytes: KotlinByteArray) -> String {

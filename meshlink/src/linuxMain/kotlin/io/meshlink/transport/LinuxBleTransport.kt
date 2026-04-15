@@ -589,6 +589,22 @@ class LinuxBleTransport(
 
     // ── GATT client operations ───────────────────────────────────
 
+    /**
+     * Resolve a BlueZ device path to the payload-derived peer ID.
+     * Matches the device path against knownPeers (discovered via advertisement),
+     * or checks the parent path for GATT characteristic writes where the
+     * device path includes service/char subpaths.
+     */
+    private fun resolvePeerIdFromDevicePath(devicePath: String?): ByteArray? {
+        if (devicePath == null) return null
+        // Direct match
+        knownPeers[devicePath]?.let { return it.peerId }
+        // Match parent path (e.g., /org/bluez/hci0/dev_XX/serviceXX → /org/bluez/hci0/dev_XX)
+        val devPath = knownPeers.keys.firstOrNull { devicePath.startsWith(it) }
+        if (devPath != null) return knownPeers[devPath]?.peerId
+        return null
+    }
+
     private fun resolveDevicePath(peerHex: String): String? {
         val direct = connectedDevices[peerHex]
         if (direct != null) return direct
@@ -815,19 +831,14 @@ class LinuxBleTransport(
             return null
         }
         var payload: ByteArray? = null
-        val advUuid = GattConstants.ADVERTISEMENT_UUID.lowercase()
-        val svcUuid = GattConstants.SERVICE_UUID.lowercase()
         while (true) {
             val uuid = msg.readString() ?: break
             val lower = uuid.lowercase()
-            if (lower == advUuid || lower == svcUuid) continue
-            if (lower.length != 36) continue
-            // Skip standard Bluetooth SIG UUIDs (GAP, GATT, etc.) which share
-            // the Base UUID suffix. Only MeshLink payload UUIDs should pass.
-            if (lower.endsWith(BT_BASE_UUID_SUFFIX)) continue
-            try {
-                payload = GattConstants.uuidToPayload(lower)
-            } catch (_: Exception) { /* not a valid payload UUID */ }
+            if (isMeshLinkPayloadUuid(lower)) {
+                try {
+                    payload = GattConstants.uuidToPayload(lower)
+                } catch (_: Exception) { /* not a valid payload UUID */ }
+            }
         }
         msg.exitContainer() // array
         msg.exitContainer() // variant
@@ -862,7 +873,7 @@ class LinuxBleTransport(
 
     private fun sweepTimedOutPeers() {
         val now = io.meshlink.util.currentTimeMillis()
-        val timedOut = knownPeers.entries.filter { (_, peer) ->
+        val timedOut = knownPeers.entries.toList().filter { (_, peer) ->
             now - peer.lastSeenMillis > PEER_TIMEOUT_MS
         }
         for ((key, peer) in timedOut) {
@@ -882,6 +893,17 @@ class LinuxBleTransport(
         }
         knownPeers.clear()
         connectedDevices.clear()
+    }
+
+    /** Check if a UUID is a MeshLink payload UUID (not a standard Bluetooth or MeshLink service UUID). */
+    private fun isMeshLinkPayloadUuid(uuid: String): Boolean {
+        if (uuid.length != 36) return false
+        val advUuid = GattConstants.ADVERTISEMENT_UUID.lowercase()
+        val svcUuid = GattConstants.SERVICE_UUID.lowercase()
+        if (uuid == advUuid || uuid == svcUuid) return false
+        // Exclude standard Bluetooth Base UUIDs (xxxx-0000-1000-8000-00805f9b34fb)
+        if (uuid.endsWith("-0000-1000-8000-00805f9b34fb")) return false
+        return true
     }
 
     private fun log(msg: String) {

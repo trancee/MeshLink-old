@@ -98,7 +98,9 @@ class MeshLinkViewModel(application: Application) : AndroidViewModel(application
 
     // ── Identity ────────────────────────────────────────────────
 
-    val localPeerId: String get() = transport.localPeerId.toHex()
+    val localPeerId: String get() = controller.state.value.localPeerIdHex.ifEmpty {
+        transport.localPeerId.toHex()
+    }
     val localPublicKey: String? get() = controller.state.value.localPublicKeyHex
 
     fun peerDetail(peerIdHex: String): PeerDetail? {
@@ -121,7 +123,7 @@ class MeshLinkViewModel(application: Application) : AndroidViewModel(application
         AndroidBleTransport.debugLogging = true
         controller.attachScope(viewModelScope)
         controller.updateBluetoothState(true) // Android manages BT permissions separately
-        log("🔧 Transport: AndroidBleTransport (peer: ${transport.localPeerId.toHex()})")
+        log("🔧 Transport: AndroidBleTransport")
         syncStateFromController()
         collectControllerEvents()
     }
@@ -210,7 +212,7 @@ class MeshLinkViewModel(application: Application) : AndroidViewModel(application
         val result = controller.execute(MeshCommand.Start)
         if (result is CommandResult.Success) {
             _startTime.value = System.currentTimeMillis()
-            log("🟢 Mesh started")
+            log("🟢 Mesh started — peer ID: ${controller.state.value.localPeerIdHex}")
         } else if (result is CommandResult.Error) {
             log("❌ Start failed: ${result.message}")
         }
