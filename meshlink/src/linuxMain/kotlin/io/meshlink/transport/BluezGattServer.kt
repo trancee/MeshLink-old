@@ -5,6 +5,7 @@ package io.meshlink.transport
 import cnames.structs.sd_bus
 import cnames.structs.sd_bus_message
 import cnames.structs.sd_bus_slot
+import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.CPointerVar
 import kotlinx.cinterop.StableRef
@@ -18,7 +19,6 @@ import kotlinx.cinterop.value
 import sdbus.SD_BUS_TYPE_ARRAY
 import sdbus.SD_BUS_TYPE_BYTE
 import sdbus.sd_bus_add_fallback
-import sdbus.sd_bus_add_object_manager
 import sdbus.sd_bus_error
 import sdbus.sd_bus_message_enter_container
 import sdbus.sd_bus_message_exit_container
@@ -54,13 +54,11 @@ internal class BluezGattServer(
 
     private var selfRef: StableRef<BluezGattServer>? = null
     private var fallbackSlot: CPointer<sd_bus_slot>? = null
-    private var omSlot: CPointer<sd_bus_slot>? = null
     private var registered = false
 
     /** Register the GATT application with BlueZ on the given adapter. */
     fun register(adapterPath: String): Boolean {
         val bus = dbus.rawBus() ?: return false
-        if (!registerObjectManager(bus)) return false
         if (!registerFallbackHandler(bus)) return false
         return registerWithGattManager(adapterPath)
     }
@@ -78,17 +76,8 @@ internal class BluezGattServer(
         }
         fallbackSlot?.let { sd_bus_slot_unref(it) }
         fallbackSlot = null
-        omSlot?.let { sd_bus_slot_unref(it) }
-        omSlot = null
         selfRef?.dispose()
         selfRef = null
-    }
-
-    private fun registerObjectManager(bus: CPointer<sd_bus>): Boolean = memScoped {
-        val slotPtr = alloc<CPointerVar<sd_bus_slot>>()
-        if (sd_bus_add_object_manager(bus, slotPtr.ptr, APP_ROOT) < 0) return false
-        omSlot = slotPtr.value
-        true
     }
 
     private fun registerFallbackHandler(bus: CPointer<sd_bus>): Boolean {
@@ -114,7 +103,7 @@ internal class BluezGattServer(
     }
 
     private fun registerWithGattManager(adapterPath: String): Boolean {
-        val ok = dbus.callMethodNoReply(
+        val ok = dbus.callMethodWithCallbacks(
             BluezConstants.BLUEZ_SERVICE,
             adapterPath,
             BluezConstants.GATT_MANAGER_IFACE,
@@ -319,7 +308,7 @@ internal class BluezGattServer(
     private fun handleWriteValue(call: CPointer<sd_bus_message>): Int = memScoped {
         if (sd_bus_message_enter_container(call, SD_BUS_TYPE_ARRAY.toByte(), "y") < 0) return 0
         val bytes = mutableListOf<Byte>()
-        val byteVal = alloc<kotlinx.cinterop.ByteVar>()
+        val byteVal = alloc<ByteVar>()
         while (sd_bus_message_read_basic(call, SD_BUS_TYPE_BYTE.toByte(), byteVal.ptr) > 0) {
             bytes.add(byteVal.value)
         }

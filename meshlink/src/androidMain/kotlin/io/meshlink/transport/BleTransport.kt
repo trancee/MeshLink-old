@@ -345,6 +345,7 @@ class AndroidBleTransport(
     private fun startScanWithHardwareFilters(sc: android.bluetooth.le.BluetoothLeScanner) {
         val settings = ScanSettings.Builder()
             .setScanMode(BleConstants.SCAN_MODE)
+            .setLegacy(false)
             .setReportDelay(BleConstants.SCAN_REPORT_DELAY_MS)
             .build()
 
@@ -362,10 +363,10 @@ class AndroidBleTransport(
         try {
             logD {
                 "startScanning() — hardware filters=[advertisementUUID:$advertisementUuid, " +
-                    "serviceUUID:$serviceUuid], mode=${BleConstants.SCAN_MODE}"
+                    "serviceUUID:$serviceUuid], mode=${BleConstants.SCAN_MODE}, legacy=false"
             }
             sc.startScan(listOf(filterAdvertisement, filterService), settings, scanCallback)
-            logD { "✅ Scan started (hardware-filtered)" }
+            logD { "✅ Scan started (hardware-filtered, legacy+extended)" }
         } catch (e: Exception) {
             logW { "⚠️ startScan() threw: ${e::class.simpleName}: ${e.message}" }
             return
@@ -388,6 +389,7 @@ class AndroidBleTransport(
 
         val settings = ScanSettings.Builder()
             .setScanMode(BleConstants.SCAN_MODE)
+            .setLegacy(false)
             .setReportDelay(BleConstants.SCAN_REPORT_DELAY_MS)
             .build()
 
@@ -636,7 +638,16 @@ class AndroidBleTransport(
             logD { "GATT server: connection state change device=${device.address}, status=$status, newState=$newState" }
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
-                    // Device tracked via knownPeers when discovered via scan
+                    // If an unknown device connects to our GATT, a MeshLink peer
+                    // is nearby but wasn't found by the scanner. Trigger scan
+                    // filter fallback so we can discover it via software filtering.
+                    val address = device.address
+                    val isKnown = knownPeers.values.any {
+                        it.address == address || it.gattAddress == address
+                    }
+                    if (!isKnown) {
+                        checkScanFilterFallback()
+                    }
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     val address = device.address

@@ -27,8 +27,6 @@ import sdbus.SD_BUS_TYPE_BYTE
 import sdbus.sd_bus_error_free
 import sdbus.sd_bus_get_property_trivial
 import sdbus.sd_bus_message_enter_container
-import sdbus.sd_bus_message_exit_container
-import sdbus.sd_bus_message_read_basic
 import sdbus.sd_bus_message_unref
 import kotlin.random.Random
 /** Result of a pre-flight BLE permission and capability check. */
@@ -104,8 +102,16 @@ class LinuxBleTransport(
         if (!ensureAdapter()) return
         startAdapterMonitoring()
         if (!ensurePowered()) return
-        registerGattServer()
-        registerAdvertiser()
+        setAdapterDiscoverable(true)
+        if (!registerGattServer()) {
+            log("GATT registration failed — reconnecting bus and retrying")
+            dbus.close()
+            if (!ensureConnected()) return
+            if (!registerGattServer()) return
+        }
+        if (!registerAdvertiser()) {
+            log("Advertisement registration failed — continuing without advertising")
+        }
         subscribeToDeviceSignals()
         startDiscovery()
         peerSweepJob = scope.launch { peerSweepLoop() }
@@ -217,27 +223,29 @@ class LinuxBleTransport(
         return true
     }
 
-    private fun registerGattServer() {
+    private fun registerGattServer(): Boolean {
         val server = BluezGattServer(dbus) { peerId, data ->
             _incomingData.tryEmit(IncomingData(peerId, data))
         }
         if (server.register(adapterPath!!)) {
             gattServer = server
             log("GATT server registered")
-        } else {
-            log("Failed to register GATT server")
+            return true
         }
+        log("Failed to register GATT server")
+        return false
     }
 
-    private fun registerAdvertiser() {
+    private fun registerAdvertiser(): Boolean {
         val adv = BluezAdvertiser(dbus)
         adv.updateServiceData(advertisementServiceData)
         if (adv.register(adapterPath!!)) {
             advertiser = adv
             log("LE advertisement registered")
-        } else {
-            log("Failed to register LE advertisement")
+            return true
         }
+        log("Failed to register LE advertisement")
+        return false
     }
 
     // ── Adapter discovery (ObjectManager) ────────────────────────
@@ -338,6 +346,22 @@ class LinuxBleTransport(
         }
     }
 
+    private fun setAdapterDiscoverable(discoverable: Boolean) {
+        val ap = adapterPath ?: return
+        dbus.callMethodNoReply(
+            BluezConstants.BLUEZ_SERVICE,
+            ap,
+            BluezConstants.PROPERTIES_IFACE,
+            "Set"
+        ) { msg ->
+            msg.appendString(BluezConstants.ADAPTER_IFACE)
+            msg.appendString("Discoverable")
+            msg.openVariant("b")
+            msg.appendBoolean(discoverable)
+            msg.closeContainer()
+        }
+    }
+
     // ── Discovery ────────────────────────────────────────────────
 
     private fun startDiscovery() {
@@ -426,19 +450,19 @@ class LinuxBleTransport(
     private fun handleInterfacesAdded(msg: CPointer<sd_bus_message>) {
         val objPath = msg.readObjectPath() ?: return
         if (!msg.enterArray("{sa{sv}}")) return
-        var serviceDataPayload: ByteArray? = null
+        var payload: ByteArray? = null
         while (msg.enterDictEntry("sa{sv}")) {
             val ifaceName = msg.readString()
             if (ifaceName == BluezConstants.DEVICE_IFACE) {
-                serviceDataPayload = extractServiceDataFromProperties(msg)
+                payload = extractPayloadFromProperties(msg)
             } else {
                 sdbus.sd_bus_message_skip(msg, "a{sv}")
             }
             msg.exitContainer()
         }
         msg.exitContainer()
-        if (serviceDataPayload != null) {
-            handleDeviceDiscovered(objPath, serviceDataPayload)
+        if (payload != null) {
+            handleDeviceDiscovered(objPath, payload)
         }
     }
 
@@ -486,8 +510,8 @@ class LinuxBleTransport(
         if (!msg.enterArray("{sv}")) return
         while (msg.enterDictEntry("sv")) {
             val propName = msg.readString()
-            if (propName == "ServiceData") {
-                val payload = extractServiceDataVariant(msg)
+            if (propName == "UUIDs") {
+                val payload = extractPayloadFromUuidsVariant(msg)
                 if (payload != null) {
                     handleDeviceDiscovered(path, payload)
                 } else {
@@ -501,25 +525,30 @@ class LinuxBleTransport(
         msg.exitContainer()
     }
 
-    private fun handleDeviceDiscovered(devicePath: String, serviceData: ByteArray) {
+    private fun handleDeviceDiscovered(devicePath: String, advertisementPayload: ByteArray) {
+        if (advertisementPayload.size < 16) {
+            log("Ignoring device $devicePath — payload too small (${advertisementPayload.size}B)")
+            return
+        }
         val now = io.meshlink.util.currentTimeMillis()
-        val peerId = derivePeerIdFromDevicePath(devicePath)
+        val peerId = advertisementPayload.copyOfRange(4, 16)
         val existing = knownPeers[devicePath]
         if (existing != null) {
             existing.lastSeenMillis = now
-            existing.advertisementPayload = serviceData
+            existing.advertisementPayload = advertisementPayload
         } else {
+            log("Peer discovered: ${peerId.toHexString()} at $devicePath")
             knownPeers[devicePath] = TrackedPeer(
                 peerId = peerId,
                 devicePath = devicePath,
                 lastSeenMillis = now,
-                advertisementPayload = serviceData
+                advertisementPayload = advertisementPayload
             )
         }
         _advertisementEvents.tryEmit(
             AdvertisementEvent(
                 peerId = peerId,
-                advertisementPayload = serviceData
+                advertisementPayload = advertisementPayload
             )
         )
     }
@@ -702,13 +731,21 @@ class LinuxBleTransport(
 
     // ── Service data extraction ──────────────────────────────────
 
-    private fun extractServiceDataFromProperties(msg: CPointer<sd_bus_message>): ByteArray? {
+    /**
+     * Extract the advertisement payload from the Device1 properties.
+     *
+     * Matches Android's format: the payload is encoded as a second service
+     * UUID in the `UUIDs` property (see [GattConstants.payloadToUuid]).
+     * Looks for a UUID that is NOT the advertisement UUID and NOT the
+     * service UUID, then decodes it to the 16-byte payload.
+     */
+    private fun extractPayloadFromProperties(msg: CPointer<sd_bus_message>): ByteArray? {
         if (!msg.enterArray("{sv}")) return null
         var result: ByteArray? = null
         while (msg.enterDictEntry("sv")) {
             val propName = msg.readString()
-            if (propName == "ServiceData") {
-                result = extractServiceDataVariant(msg)
+            if (propName == "UUIDs") {
+                result = extractPayloadFromUuidsVariant(msg)
             } else {
                 sdbus.sd_bus_message_skip(msg, "v")
             }
@@ -718,35 +755,31 @@ class LinuxBleTransport(
         return result
     }
 
-    private fun extractServiceDataVariant(msg: CPointer<sd_bus_message>): ByteArray? {
+    /**
+     * Extract the payload-encoded UUID from a variant containing `as` (array of strings).
+     * Matches Android's scanning logic: find the UUID that isn't the advertisement or service UUID,
+     * then decode it to the 16-byte payload via [GattConstants.uuidToPayload].
+     */
+    private fun extractPayloadFromUuidsVariant(msg: CPointer<sd_bus_message>): ByteArray? {
         if (!msg.enterVariant()) return null
-        val payload = tryParseServiceDataDict(msg, "{sv}") ?: tryParseServiceDataDict(msg, "{say}")
-        msg.exitContainer()
-        return payload
-    }
-
-    private fun tryParseServiceDataDict(
-        msg: CPointer<sd_bus_message>,
-        sig: String
-    ): ByteArray? {
-        if (sd_bus_message_enter_container(msg, SD_BUS_TYPE_ARRAY.toByte(), sig) < 0) return null
-        var payload: ByteArray? = null
-        while (msg.enterDictEntry(sig.removeSurrounding("{", "}"))) {
-            val key = msg.readString()
-            val isMeshLink = key?.equals(GattConstants.ADVERTISEMENT_UUID, ignoreCase = true) == true
-            if (isMeshLink && sig == "{sv}") {
-                if (msg.enterVariant()) {
-                    payload = readByteArray(msg)
-                    msg.exitContainer()
-                }
-            } else if (isMeshLink) {
-                payload = readByteArray(msg)
-            } else {
-                sdbus.sd_bus_message_skip(msg, if (sig == "{sv}") "v" else "ay")
-            }
+        if (sd_bus_message_enter_container(msg, SD_BUS_TYPE_ARRAY.toByte(), "s") < 0) {
             msg.exitContainer()
+            return null
         }
-        msg.exitContainer()
+        var payload: ByteArray? = null
+        val advUuid = GattConstants.ADVERTISEMENT_UUID.lowercase()
+        val svcUuid = GattConstants.SERVICE_UUID.lowercase()
+        while (true) {
+            val uuid = msg.readString() ?: break
+            val lower = uuid.lowercase()
+            if (lower != advUuid && lower != svcUuid && lower.length == 36) {
+                try {
+                    payload = GattConstants.uuidToPayload(lower)
+                } catch (_: Exception) { /* not a valid payload UUID */ }
+            }
+        }
+        msg.exitContainer() // array
+        msg.exitContainer() // variant
         return payload
     }
 
@@ -765,19 +798,6 @@ class LinuxBleTransport(
         }
         msg.exitContainer()
         return uuid
-    }
-
-    private fun readByteArray(msg: CPointer<sd_bus_message>): ByteArray? {
-        if (sd_bus_message_enter_container(msg, SD_BUS_TYPE_ARRAY.toByte(), "y") < 0) return null
-        val bytes = mutableListOf<Byte>()
-        memScoped {
-            val byteVal = alloc<kotlinx.cinterop.ByteVar>()
-            while (sd_bus_message_read_basic(msg, SD_BUS_TYPE_BYTE.toByte(), byteVal.ptr) > 0) {
-                bytes.add(byteVal.value)
-            }
-        }
-        sd_bus_message_exit_container(msg)
-        return bytes.toByteArray()
     }
 
     // ── Peer sweep ───────────────────────────────────────────────

@@ -94,6 +94,11 @@ extern int sd_bus_call(
     sd_bus *bus, sd_bus_message *m, uint64_t usec,
     sd_bus_error *error, sd_bus_message **reply);
 
+extern int sd_bus_call_async(
+    sd_bus *bus, sd_bus_slot **slot, sd_bus_message *m,
+    sd_bus_message_handler_t callback, void *userdata,
+    uint64_t usec);
+
 extern int sd_bus_send(sd_bus *bus, sd_bus_message *m, uint64_t *cookie);
 
 /* ── Message writing (building outgoing messages) ──────────────── */
@@ -133,6 +138,12 @@ extern const char* sd_bus_message_get_sender(sd_bus_message *m);
 extern const char* sd_bus_message_get_signature(sd_bus_message *m, int complete);
 extern int sd_bus_message_is_method_call(
     sd_bus_message *m, const char *interface, const char *member);
+
+extern int sd_bus_message_is_method_error(
+    sd_bus_message *m, const char *name);
+
+extern const sd_bus_error* sd_bus_message_get_error(
+    sd_bus_message *m);
 
 /* ── Signal matching ───────────────────────────────────────────── */
 

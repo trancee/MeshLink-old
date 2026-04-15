@@ -1,4 +1,4 @@
-@file:JvmName("JvmTime")
+@file:JvmName("MeshLinkTime")
 
 package io.meshlink.util
 

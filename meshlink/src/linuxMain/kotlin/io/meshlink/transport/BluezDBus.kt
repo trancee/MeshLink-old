@@ -15,6 +15,7 @@ import kotlinx.cinterop.alloc
 import kotlinx.cinterop.asStableRef
 import kotlinx.cinterop.cstr
 import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.pointed
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.toKString
@@ -33,6 +34,7 @@ import sdbus.SD_BUS_TYPE_STRING
 import sdbus.SD_BUS_TYPE_VARIANT
 import sdbus.sd_bus_add_match
 import sdbus.sd_bus_call
+import sdbus.sd_bus_call_async
 import sdbus.sd_bus_error
 import sdbus.sd_bus_error_free
 import sdbus.sd_bus_flush_close_unref
@@ -172,6 +174,9 @@ internal class BluezDBus(private val scope: CoroutineScope) {
                     val errMsg = err.message?.toKString() ?: ""
                     log("sd_bus_call failed: $errName: $errMsg ($destination $iface.$member)")
                     sd_bus_error_free(err.ptr)
+                    if (isConnectionError(errName)) {
+                        markDisconnected()
+                    }
                     return null
                 }
                 sd_bus_error_free(err.ptr)
@@ -219,9 +224,114 @@ internal class BluezDBus(private val scope: CoroutineScope) {
                     val errName = err.name?.toKString() ?: "unknown"
                     val errMsg = err.message?.toKString() ?: ""
                     log("sd_bus_call failed: $errName: $errMsg ($destination $iface.$member)")
+                    if (isConnectionError(errName)) {
+                        markDisconnected()
+                    }
                 }
                 sd_bus_error_free(err.ptr)
                 rc >= 0
+            }
+        } finally {
+            busLock.unlock()
+        }
+    }
+
+    /**
+     * Call a D-Bus method that may trigger callbacks before replying.
+     *
+     * Sends the method call, then runs a [sd_bus_process] + [sd_bus_wait]
+     * loop under the bus lock until the reply (or an error) arrives.
+     * This handles the BlueZ pattern where `RegisterApplication` calls
+     * `GetManagedObjects` back before sending its reply: the inline loop
+     * dispatches our fallback handler for the callback, sends the reply,
+     * and then receives the RegisterApplication response.
+     *
+     * Returns `true` on success, `false` on error.
+     */
+    fun callMethodWithCallbacks(
+        destination: String,
+        path: String,
+        iface: String,
+        member: String,
+        builder: ((CPointer<sd_bus_message>) -> Unit)? = null
+    ): Boolean {
+        busLock.lock()
+        try {
+            return memScoped {
+                val b = bus ?: return false
+                val msgPtr = alloc<CPointerVar<sd_bus_message>>()
+                var rc = sd_bus_message_new_method_call(
+                    b,
+                    msgPtr.ptr,
+                    destination,
+                    path,
+                    iface,
+                    member
+                )
+                if (rc < 0) {
+                    log("new_method_call failed: rc=$rc ($destination $iface.$member)")
+                    return false
+                }
+                val msg = msgPtr.value ?: return false
+                builder?.invoke(msg)
+                val result = alloc<IntVar>()
+                result.value = -1 // pending
+                val ctx = CallbackCallContext(result.ptr, destination, iface, member)
+                val ref = StableRef.create(ctx)
+                signalRefs.add(ref)
+                val slotPtr = alloc<CPointerVar<sd_bus_slot>>()
+                rc = sd_bus_call_async(
+                    b,
+                    slotPtr.ptr,
+                    msg,
+                    callbackReplyHandler,
+                    ref.asCPointer(),
+                    0u
+                )
+                sd_bus_message_unref(msg)
+                if (rc < 0) {
+                    log("sd_bus_call_async failed: rc=$rc ($destination $iface.$member)")
+                    signalRefs.remove(ref)
+                    ref.dispose()
+                    return false
+                }
+                slotPtr.value?.let { slots.add(it) }
+                // Drain pending messages before the inline loop
+                var drainRc = sd_bus_process(b, null)
+                while (drainRc > 0) {
+                    drainRc = sd_bus_process(b, null)
+                }
+                if (drainRc < 0) {
+                    log("Bus broken before inline loop: rc=$drainRc")
+                    return false
+                }
+                // Inline processing loop: process + wait until reply arrives
+                var iterations = 0
+                while (result.value == -1 && iterations < 200) {
+                    rc = sd_bus_process(b, null)
+                    if (rc < 0) {
+                        log("sd_bus_process error during inline loop: rc=$rc")
+                        break
+                    }
+                    if (rc == 0) {
+                        // No pending work — wait for data on the socket
+                        val wr = sdbus.sd_bus_wait(b, 100_000u) // 100ms
+                        if (wr < 0) {
+                            log("sd_bus_wait error during inline loop: rc=$wr")
+                            break
+                        }
+                    }
+                    iterations++
+                }
+                if (result.value == -1) {
+                    log("Timed out waiting for reply ($iface.$member)")
+                    return false
+                }
+                val ok = result.value == 1
+                if (!ok) {
+                    log("$iface.$member rejected by remote")
+                }
+                ok
             }
         } finally {
             busLock.unlock()
@@ -310,17 +420,22 @@ internal class BluezDBus(private val scope: CoroutineScope) {
     // ── Event loop ───────────────────────────────────────────────
 
     /**
-     * Process pending D-Bus events under the bus lock, then yield
-     * so synchronous callers can acquire the lock.
+     * Process pending D-Bus events under the bus lock, then wait
+     * for new data on the bus fd.
      *
-     * Unlike a blocking `sd_bus_wait` loop, this uses coroutine
-     * `delay` between cycles — no fd is held while sleeping.
+     * Uses [sd_bus_wait] between process cycles — the standard sd-bus
+     * pattern — so incoming method calls (like BlueZ's GetManagedObjects
+     * callback) are dispatched promptly instead of polling every 50ms.
+     *
+     * The lock is released during [sd_bus_wait] so synchronous callers
+     * can acquire it. [sd_bus_wait] only blocks the thread waiting on
+     * the socket fd; it does not access bus state.
      */
     private suspend fun eventLoop() {
         while (scope.isActive && bus != null) {
             val more = processOnce()
             if (!more) {
-                delay(50) // yield — let method calls proceed
+                waitForBusData()
             }
         }
     }
@@ -334,19 +449,91 @@ internal class BluezDBus(private val scope: CoroutineScope) {
         try {
             val b = bus ?: return false
             val r = sd_bus_process(b, null)
+            if (r < 0) {
+                log("sd_bus_process error: rc=$r")
+            }
             return r > 0
         } finally {
             busLock.unlock()
         }
     }
 
+    /**
+     * Wait for data on the bus fd without holding the bus lock.
+     *
+     * [sdbus.sd_bus_wait] blocks on the socket fd (via `ppoll`) until
+     * data is available or the timeout expires. It does NOT access bus
+     * state, so it is safe to call without the lock — and we MUST
+     * release the lock so synchronous callers can proceed.
+     *
+     * Falls back to coroutine [delay] if the bus is disconnected.
+     */
+    private suspend fun waitForBusData() {
+        val b = bus ?: run {
+            delay(50)
+            return
+        }
+        val r = sdbus.sd_bus_wait(b, 100_000u) // 100ms max
+        if (r < 0) {
+            delay(50)
+        }
+    }
+
     companion object {
         private const val TAG = "BluezDBus"
+
+        private val connectionErrors = setOf(
+            "org.freedesktop.DBus.Error.Disconnected",
+            "System.Error.ENOTCONN",
+            "System.Error.ECONNRESET"
+        )
+    }
+
+    private fun isConnectionError(errName: String): Boolean =
+        connectionErrors.any { errName.contains(it) }
+
+    private fun markDisconnected() {
+        log("Bus connection lost — marking as disconnected")
+        bus = null
     }
 
     private fun log(msg: String) {
         println("[$TAG] $msg")
     }
+}
+
+/** Context for an inline callback call, using a shared IntVar for the result. */
+private class CallbackCallContext(
+    val resultPtr: CPointer<IntVar>,
+    val destination: String,
+    val iface: String,
+    val member: String
+)
+
+/** Static callback for inline callback call replies. Sets the result IntVar. */
+private val callbackReplyHandler = staticCFunction {
+        msg: CPointer<sd_bus_message>?,
+        userdata: kotlinx.cinterop.COpaquePointer?,
+        _: CPointer<sd_bus_error>?
+    ->
+    if (userdata != null) {
+        val ctx = userdata.asStableRef<CallbackCallContext>().get()
+        if (msg == null) {
+            ctx.resultPtr.pointed.value = 0
+        } else {
+            val isError = sdbus.sd_bus_message_is_method_error(msg, null) > 0
+            if (isError) {
+                val errInfo = sdbus.sd_bus_message_get_error(msg)
+                val name = errInfo?.pointed?.name?.toKString() ?: "unknown"
+                val errMsg = errInfo?.pointed?.message?.toKString() ?: ""
+                println("[BluezDBus] $name: $errMsg (${ctx.iface}.${ctx.member})")
+                ctx.resultPtr.pointed.value = 0
+            } else {
+                ctx.resultPtr.pointed.value = 1
+            }
+        }
+    }
+    0
 }
 
 /** Static callback that dispatches D-Bus signals to Kotlin lambdas via StableRef. */
@@ -424,33 +611,26 @@ internal fun CPointer<sd_bus_message>.atEnd(): Boolean {
 /**
  * Append a string value to a D-Bus message.
  *
- * `sd_bus_message_append_basic` for type 's' expects `const char**`
- * (a pointer TO a string pointer). We must allocate a `CPointerVar`
- * holding the string address and pass its `.ptr`.
+ * `sd_bus_message_append_basic` for type 's' expects `const char *p`
+ * (a direct pointer to the NUL-terminated string data) on systemd v252+.
  */
 internal fun CPointer<sd_bus_message>.appendString(value: String) = memScoped {
-    val strBytes = value.cstr.ptr
-    val strPtrVar = alloc<CPointerVar<ByteVar>>()
-    strPtrVar.value = strBytes
-    sd_bus_message_append_basic(this@appendString, SD_BUS_TYPE_STRING.toByte(), strPtrVar.ptr)
+    sd_bus_message_append_basic(this@appendString, SD_BUS_TYPE_STRING.toByte(), value.cstr.ptr)
 }
 
 /**
  * Append an object path to a D-Bus message.
- * Same `const char**` convention as [appendString].
+ * Same `const char *` convention as [appendString].
  */
 internal fun CPointer<sd_bus_message>.appendObjectPath(value: String) = memScoped {
-    val strBytes = value.cstr.ptr
-    val strPtrVar = alloc<CPointerVar<ByteVar>>()
-    strPtrVar.value = strBytes
     sd_bus_message_append_basic(
         this@appendObjectPath,
         SD_BUS_TYPE_OBJECT_PATH.toByte(),
-        strPtrVar.ptr
+        value.cstr.ptr
     )
 }
 
-/** Append a boolean to a D-Bus message (`int*` — pointer to 0 or 1). */
+/** Append a boolean to a D-Bus message (`const int *p` — pointer to 0 or 1). */
 internal fun CPointer<sd_bus_message>.appendBoolean(value: Boolean) = memScoped {
     val intVal = alloc<IntVar>()
     intVal.value = if (value) 1 else 0

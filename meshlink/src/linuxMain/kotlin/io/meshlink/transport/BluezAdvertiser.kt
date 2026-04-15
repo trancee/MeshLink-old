@@ -7,19 +7,15 @@ import cnames.structs.sd_bus_slot
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.CPointerVar
 import kotlinx.cinterop.StableRef
-import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.asStableRef
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.toKString
-import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
-import sdbus.SD_BUS_TYPE_BYTE
 import sdbus.sd_bus_add_object
 import sdbus.sd_bus_error
-import sdbus.sd_bus_message_append_array
 import sdbus.sd_bus_message_get_interface
 import sdbus.sd_bus_message_get_member
 import sdbus.sd_bus_message_new_method_return
@@ -31,7 +27,12 @@ import sdbus.sd_bus_slot_unref
  *
  * Implements `org.bluez.LEAdvertisement1` on a D-Bus object, then calls
  * `LEAdvertisingManager1.RegisterAdvertisement`. Advertisement type is
- * "peripheral" (connectable) with the MeshLink UUID and service data.
+ * "peripheral" (connectable) with the MeshLink UUID.
+ *
+ * The advertisement payload is encoded as a **second service UUID** using
+ * [GattConstants.payloadToUuid], matching the Android transport's format.
+ * This allows cross-platform discovery: Android and Linux both advertise
+ * and scan for payload-encoded UUIDs in the ServiceUUIDs list.
  */
 internal class BluezAdvertiser(private val dbus: BluezDBus) {
 
@@ -93,7 +94,7 @@ internal class BluezAdvertiser(private val dbus: BluezDBus) {
     }
 
     private fun registerWithManager(adapterPath: String): Boolean {
-        val ok = dbus.callMethodNoReply(
+        val ok = dbus.callMethodWithCallbacks(
             BluezConstants.BLUEZ_SERVICE,
             adapterPath,
             BluezConstants.LE_ADV_MANAGER_IFACE,
@@ -130,9 +131,6 @@ internal class BluezAdvertiser(private val dbus: BluezDBus) {
         reply.openArray("{sv}")
         appendTypeProp(reply)
         appendServiceUuidsProp(reply)
-        if (serviceData.isNotEmpty()) {
-            appendServiceDataProp(reply)
-        }
         reply.closeContainer()
         sd_bus_send(dbus.rawBus(), reply, null)
         sd_bus_message_unref(reply)
@@ -149,20 +147,7 @@ internal class BluezAdvertiser(private val dbus: BluezDBus) {
                 reply.appendString("peripheral")
                 reply.closeContainer()
             }
-            "ServiceUUIDs" -> {
-                reply.openVariant("as")
-                reply.openArray("s")
-                reply.appendString(GattConstants.ADVERTISEMENT_UUID)
-                reply.closeContainer()
-                reply.closeContainer()
-            }
-            "ServiceData" -> {
-                if (serviceData.isEmpty()) {
-                    sd_bus_message_unref(reply)
-                    return 0
-                }
-                appendServiceDataVariant(reply)
-            }
+            "ServiceUUIDs" -> appendServiceUuidsVariant(reply)
             else -> {
                 sd_bus_message_unref(reply)
                 return 0
@@ -198,42 +183,24 @@ internal class BluezAdvertiser(private val dbus: BluezDBus) {
         msg.closeContainer()
     }
 
+    /**
+     * Build the ServiceUUIDs property: the MeshLink advertisement UUID
+     * plus an optional payload-encoded UUID (matching Android's format).
+     */
     private fun appendServiceUuidsProp(msg: CPointer<sd_bus_message>) {
         msg.openDictEntry("sv")
         msg.appendString("ServiceUUIDs")
+        appendServiceUuidsVariant(msg)
+        msg.closeContainer()
+    }
+
+    private fun appendServiceUuidsVariant(msg: CPointer<sd_bus_message>) {
         msg.openVariant("as")
         msg.openArray("s")
         msg.appendString(GattConstants.ADVERTISEMENT_UUID)
-        msg.closeContainer()
-        msg.closeContainer()
-        msg.closeContainer()
-    }
-
-    private fun appendServiceDataProp(msg: CPointer<sd_bus_message>) {
-        msg.openDictEntry("sv")
-        msg.appendString("ServiceData")
-        appendServiceDataVariant(msg)
-        msg.closeContainer()
-    }
-
-    private fun appendServiceDataVariant(msg: CPointer<sd_bus_message>) {
-        msg.openVariant("a{sv}")
-        msg.openArray("{sv}")
-        msg.openDictEntry("sv")
-        msg.appendString(GattConstants.ADVERTISEMENT_UUID)
-        msg.openVariant("ay")
-        if (serviceData.isNotEmpty()) {
-            serviceData.usePinned { pinned ->
-                sd_bus_message_append_array(
-                    msg,
-                    SD_BUS_TYPE_BYTE.toByte(),
-                    pinned.addressOf(0),
-                    serviceData.size.toULong()
-                )
-            }
+        if (serviceData.size == 16) {
+            msg.appendString(GattConstants.payloadToUuid(serviceData))
         }
-        msg.closeContainer()
-        msg.closeContainer()
         msg.closeContainer()
         msg.closeContainer()
     }
