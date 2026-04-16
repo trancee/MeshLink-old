@@ -212,7 +212,7 @@ The data plane uses **L2CAP Connection-Oriented Channels** when both peers suppo
 - **Android:** `AndroidL2capChannel.connect(device, psm, scope)` — wraps `BluetoothSocket`.
 - **iOS:** `IosBleTransport.openL2capChannel(peerId, psm)` — bridges `CBPeripheral.openL2CAPChannel` to a Kotlin coroutine via `CompletableDeferred`; `MeshLinkFactory` wires this automatically.
 - **Linux:** `LinuxL2capChannel.connect(bdaddr, psm, scope)` — kernel `BTPROTO_L2CAP` socket.
-- **JVM:** Not yet implemented (GATT-only via BlueZ D-Bus).
+- **JVM:** `JvmL2capChannel.connect(bdaddr, psm, scope)` — kernel `BTPROTO_L2CAP` socket via Java 21 Panama FFI. **Linux-only** — returns `null` on macOS/Windows (GATT fallback). BlueZ's D-Bus API does not expose BLE L2CAP CoC; kernel sockets are required.
 
 See [integration-guide.md § L2CAP Wiring](integration-guide.md#l2cap-wiring-all-platforms) for setup code per platform.
 

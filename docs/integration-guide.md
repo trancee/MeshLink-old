@@ -650,3 +650,29 @@ val mesh = MeshLink(
 
 When `l2capChannelFactory` is `null` (the default), all data is sent over GATT
 characteristics. GATT always works as a fallback even when L2CAP is enabled.
+
+**JVM (Linux, via Panama FFI):**
+```kotlin
+val transport = JvmBleTransport()
+val mesh = MeshLink(
+    transport = transport,
+    config = config,
+    crypto = CryptoProvider(),
+    l2capChannelFactory = { peerId, psm ->
+        val addr = transport.resolveBleAddress(peerId) ?: return@MeshLink null
+        JvmL2capChannel.connect(bdaddr = addr, psm = psm, scope = scope)
+    }
+)
+```
+
+The JVM L2CAP channel uses Java 21's Foreign Function & Memory API (Panama FFI)
+to call Linux kernel `socket()`/`connect()`/`read()`/`write()` with
+`AF_BLUETOOTH`/`BTPROTO_L2CAP`. Requires `--enable-native-access=ALL-UNNAMED`
+JVM flag. **Linux-only** — on macOS/Windows, `JvmL2capChannel.connect()` returns
+`null` and MeshLink uses GATT automatically.
+
+> **Why not BlueZ D-Bus?** BlueZ's D-Bus API does not expose BLE L2CAP CoC
+> channels. The D-Bus API covers GATT, advertising, and device management,
+> but L2CAP CoC requires direct kernel sockets (`BTPROTO_L2CAP` +
+> `SOCK_SEQPACKET`). This applies to both the native Linux transport and
+> the JVM transport.

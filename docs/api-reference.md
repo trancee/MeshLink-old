@@ -151,7 +151,7 @@ class MeshLink(
 | `trustStore`       | `TrustStore?`       | `null`                 | Enables key pinning when non-null. When `null` and `crypto` is provided, a `TrustStore` is created using `config.trustMode`. |
 | `cryptoDispatcher` | `CoroutineContext?` | `null` (= `coroutineContext`) | Dispatcher for CPU-intensive crypto operations (Noise K seal/unseal). Defaults to the `coroutineContext` parameter. In production, pass `Dispatchers.Default` to offload crypto to a background thread pool and prevent blocking the main mesh scope. |
 | `secureStorage`    | `SecureStorage?`    | `null`                 | Platform-specific secure storage for persisting identity keys, trust pins, and replay counters across app restarts. When non-null and `crypto` is provided, enables `PersistedTrustStore` (TOFU pins survive restarts) and `PersistedReplayGuard` (outbound counter persisted on every advance). When `null`, all security state is in-memory only and lost on restart. |
-| `l2capChannelFactory` | `(suspend (ByteArray, Int) -> L2capChannel?)?` | `null` | Platform-specific factory for opening L2CAP CoC channels. Receives `(peerId, psm)`. When `null`, all data goes over GATT. Android: use `AndroidL2capChannel.connect()`. iOS: use `IosBleTransport.openL2capChannel()`. Linux: use `LinuxL2capChannel.connect()`. |
+| `l2capChannelFactory` | `(suspend (ByteArray, Int) -> L2capChannel?)?` | `null` | Platform-specific factory for opening L2CAP CoC channels. Receives `(peerId, psm)`. When `null`, all data goes over GATT. Android: `AndroidL2capChannel.connect()`. iOS: `IosBleTransport.openL2capChannel()`. Linux: `LinuxL2capChannel.connect()`. JVM: `JvmL2capChannel.connect()` (Panama FFI, Linux-only — returns `null` on macOS). |
 
 ### Lifecycle States
 

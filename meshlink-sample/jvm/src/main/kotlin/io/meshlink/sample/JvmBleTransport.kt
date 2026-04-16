@@ -625,6 +625,18 @@ class JvmBleTransport(
         return null
     }
 
+    /**
+     * Resolve a peer ID to a BLE MAC address extracted from the BlueZ device path.
+     * Returns "AA:BB:CC:DD:EE:FF" format, or null if the peer is unknown.
+     */
+    fun resolveBleAddress(peerId: ByteArray): String? {
+        val peerHex = peerId.toHexString()
+        val path = resolveDevicePath(peerHex) ?: return null
+        val addrPart = path.substringAfterLast("/dev_", "")
+        if (addrPart.isEmpty()) return null
+        return addrPart.replace('_', ':')
+    }
+
     private fun ensureDeviceConnected(peerHex: String, devicePath: String) {
         if (connectedDevices.containsKey(peerHex)) return
         val conn = connection ?: return

@@ -40,7 +40,15 @@ fun main() {
     val controller = MeshController(
         transportFactory = { transport },
         initialConfig = config,
-        crypto = CryptoProvider()
+        crypto = CryptoProvider(),
+        l2capChannelFactory = { peerId, psm ->
+            val addr = transport.resolveBleAddress(peerId) ?: return@MeshController null
+            JvmL2capChannel.connect(
+                bdaddr = addr,
+                psm = psm,
+                scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO)
+            )
+        }
     )
 
     print(CLEAR_SCREEN)

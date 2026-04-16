@@ -15,6 +15,7 @@ kotlin {
 
 tasks.named<JavaExec>("run") {
     standardInput = System.`in`
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
 
 dependencies {
