@@ -601,3 +601,52 @@ for the full 6-state lifecycle and transition rules.
 - **GATT write characteristics:** Data write characteristics must include
   `CBCharacteristicPropertyWrite` (not just `WriteWithoutResponse`) for the
   `didReceiveWriteRequests` delegate to fire on incoming writes.
+
+### L2CAP Wiring (All Platforms)
+
+L2CAP Connection-Oriented Channels provide higher throughput than GATT
+(1024–8192 byte chunks vs 244–512 byte GATT MTU). MeshLink negotiates L2CAP
+during the Noise XX handshake — both peers exchange capability flags and a PSM
+(Protocol/Service Multiplexer). After the handshake, the data plane upgrades
+to L2CAP automatically if both peers support it.
+
+To enable L2CAP, pass an `l2capChannelFactory` when constructing `MeshLink`:
+
+**Android:**
+```kotlin
+val transport = AndroidBleTransport(context)
+val mesh = MeshLink(
+    transport = transport,
+    config = config,
+    crypto = CryptoProvider(),
+    l2capChannelFactory = { peerId, psm ->
+        val device = transport.resolveBluetoothDevice(peerId) ?: return@MeshLink null
+        AndroidL2capChannel.connect(device, psm, scope)
+    }
+)
+```
+
+**iOS (via MeshLinkFactory — wired automatically):**
+```swift
+// MeshLinkFactory.shared.create() wires L2CAP automatically.
+// It calls IosBleTransport.openL2capChannel(peerId, psm) which
+// bridges CBPeripheral.openL2CAPChannel to a Kotlin coroutine.
+let meshLink = MeshLinkFactory.shared.create(config: config)
+```
+
+**Linux (native):**
+```kotlin
+val transport = LinuxBleTransport()
+val mesh = MeshLink(
+    transport = transport,
+    config = config,
+    crypto = CryptoProvider(),
+    l2capChannelFactory = { peerId, psm ->
+        val addr = transport.resolveBleAddress(peerId) ?: return@MeshLink null
+        LinuxL2capChannel.connect(bdaddr = addr, psm = psm, scope = scope)
+    }
+)
+```
+
+When `l2capChannelFactory` is `null` (the default), all data is sent over GATT
+characteristics. GATT always works as a fallback even when L2CAP is enabled.

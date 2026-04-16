@@ -187,8 +187,12 @@ layout. Key points for agents:
 | `RoutingEngine.kt` | Babel routing: Hello/Update propagation, feasibility condition, route cache |
 | `PowerManager.kt` | Battery-adaptive power modes with hysteresis |
 | `Compressor.kt` | Payload compression expect/actual (raw DEFLATE RFC 1951) |
-| `IosBleTransport.kt` | iOS BLE transport — CoreBluetooth central + peripheral |
+| `IosBleTransport.kt` | iOS BLE transport — CoreBluetooth central + peripheral + L2CAP |
 | `BleTransport.kt` | Android BLE transport — GATT client/server + scanner/advertiser |
+| `LinuxBleTransport.kt` | Linux BLE transport — BlueZ D-Bus + L2CAP sockets |
+| `GattPeerIdFraming.kt` | 12-byte sender peer ID prefix on every GATT write (BLE address rotation) |
+| `L2capManager.kt` | L2CAP CoC channel lifecycle with retry + circuit breaker |
+| `MeshLinkFactory.kt` | iOS Swift-friendly factory — wires transport + L2CAP automatically |
 
 ### Expect/Actual Pattern
 

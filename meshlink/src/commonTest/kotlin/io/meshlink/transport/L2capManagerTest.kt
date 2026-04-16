@@ -104,6 +104,17 @@ class L2capManagerTest {
     }
 
     @Test
+    fun openChannelPassesPsmToFactory() = runTest {
+        var receivedPsm = -1
+        val fake = FakeL2capChannel()
+        val manager = L2capManager(
+            channelFactory = { _, psm -> receivedPsm = psm; fake },
+        )
+        manager.openChannel(peerId(1), psm = 0x25)
+        assertEquals(0x25, receivedPsm, "PSM should be forwarded to the channel factory")
+    }
+
+    @Test
     fun openChannelReturnsNullWhenFactoryReturnsNull() = runTest {
         val manager = L2capManager(
             channelFactory = { _, _ -> null },

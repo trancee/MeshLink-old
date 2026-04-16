@@ -137,6 +137,7 @@ class MeshLink(
     trustStore: TrustStore? = null,
     cryptoDispatcher: CoroutineContext? = null,
     secureStorage: SecureStorage? = null,
+    l2capChannelFactory: (suspend (peerId: ByteArray, psm: Int) -> L2capChannel?)? = null
 ) : MeshLinkApi
 ```
 
@@ -150,6 +151,7 @@ class MeshLink(
 | `trustStore`       | `TrustStore?`       | `null`                 | Enables key pinning when non-null. When `null` and `crypto` is provided, a `TrustStore` is created using `config.trustMode`. |
 | `cryptoDispatcher` | `CoroutineContext?` | `null` (= `coroutineContext`) | Dispatcher for CPU-intensive crypto operations (Noise K seal/unseal). Defaults to the `coroutineContext` parameter. In production, pass `Dispatchers.Default` to offload crypto to a background thread pool and prevent blocking the main mesh scope. |
 | `secureStorage`    | `SecureStorage?`    | `null`                 | Platform-specific secure storage for persisting identity keys, trust pins, and replay counters across app restarts. When non-null and `crypto` is provided, enables `PersistedTrustStore` (TOFU pins survive restarts) and `PersistedReplayGuard` (outbound counter persisted on every advance). When `null`, all security state is in-memory only and lost on restart. |
+| `l2capChannelFactory` | `(suspend (ByteArray, Int) -> L2capChannel?)?` | `null` | Platform-specific factory for opening L2CAP CoC channels. Receives `(peerId, psm)`. When `null`, all data goes over GATT. Android: use `AndroidL2capChannel.connect()`. iOS: use `IosBleTransport.openL2capChannel()`. Linux: use `LinuxL2capChannel.connect()`. |
 
 ### Lifecycle States
 
@@ -744,8 +746,10 @@ data class PeerLostEvent(val peerId: ByteArray)
 ```
 
 **Implementations:**
-- **Android:** `AndroidBleTransport` (production)
-- **iOS:** `IosBleTransport` (production)
+- **Android:** `AndroidBleTransport` (production) — `resolveBluetoothDevice(peerId)` resolves a peer ID to a `BluetoothDevice` for L2CAP.
+- **iOS:** `IosBleTransport` (production) — `resolvePeripheral(peerId)` resolves to `CBPeripheral`; `openL2capChannel(peerId, psm)` opens an L2CAP channel asynchronously.
+- **Linux:** `LinuxBleTransport` (production) — `resolveBleAddress(peerId)` resolves to a BLE MAC address string.
+- **JVM:** `JvmBleTransport` (sample app, not library) — BlueZ D-Bus via dbus-java.
 - **Tests:** `VirtualMeshTransport` (in-memory simulation)
 
 ### CryptoProvider

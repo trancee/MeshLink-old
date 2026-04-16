@@ -206,6 +206,15 @@ The data plane uses **L2CAP Connection-Oriented Channels** when both peers suppo
 |----------|--------------|-----------------|
 | iOS | `CBL2CAPChannel` / `CBPeripheralManager.publishL2CAPChannel(withEncryption:)` | iOS 11 (2017) |
 | Android | `BluetoothDevice.createInsecureL2capChannel(psm)` | API 29 / Android 10 (2019) |
+| Linux | `BTPROTO_L2CAP` kernel socket (`SOCK_SEQPACKET`) | BlueZ 5.x |
+
+**Platform wiring:** L2CAP channel creation is platform-specific. The `MeshLink` constructor accepts an optional `l2capChannelFactory: (suspend (peerId: ByteArray, psm: Int) -> L2capChannel?)` parameter. Platform implementations:
+- **Android:** `AndroidL2capChannel.connect(device, psm, scope)` — wraps `BluetoothSocket`.
+- **iOS:** `IosBleTransport.openL2capChannel(peerId, psm)` — bridges `CBPeripheral.openL2CAPChannel` to a Kotlin coroutine via `CompletableDeferred`; `MeshLinkFactory` wires this automatically.
+- **Linux:** `LinuxL2capChannel.connect(bdaddr, psm, scope)` — kernel `BTPROTO_L2CAP` socket.
+- **JVM:** Not yet implemented (GATT-only via BlueZ D-Bus).
+
+See [integration-guide.md § L2CAP Wiring](integration-guide.md#l2cap-wiring-all-platforms) for setup code per platform.
 
 **Capability negotiation:** During the Noise XX handshake (see §5 Hop-by-Hop Layer: Noise XX), peers exchange a **capability byte**:
 
