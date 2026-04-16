@@ -2,22 +2,13 @@ package io.meshlink
 
 import io.meshlink.config.MeshLinkConfig
 import io.meshlink.crypto.CryptoProvider
-import io.meshlink.crypto.HandshakePayload
-import io.meshlink.crypto.PersistedReplayGuard
-import io.meshlink.crypto.ReplayGuard
-import io.meshlink.crypto.SecurityEngine
 import io.meshlink.crypto.TrustStore
-import io.meshlink.delivery.DeliveryPipeline
 import io.meshlink.diagnostics.DiagnosticCode
 import io.meshlink.diagnostics.DiagnosticEvent
-import io.meshlink.diagnostics.DiagnosticSink
-import io.meshlink.diagnostics.MeshEngines
 import io.meshlink.diagnostics.MeshHealthSnapshot
-import io.meshlink.diagnostics.MeshStateManager
 import io.meshlink.diagnostics.Severity
-import io.meshlink.engine.IdentityManager
-import io.meshlink.engine.MeshEngine
-import io.meshlink.engine.TransportSender
+import io.meshlink.engine.MeshLinkComponents
+import io.meshlink.engine.createComponents
 import io.meshlink.model.KeyChangeEvent
 import io.meshlink.model.Message
 import io.meshlink.model.MessageId
@@ -26,33 +17,18 @@ import io.meshlink.model.PeerEvent
 import io.meshlink.model.SendResult
 import io.meshlink.model.TransferFailure
 import io.meshlink.model.TransferProgress
-import io.meshlink.peer.PeerLifecycleManager
-import io.meshlink.peer.PeerQueryService
-import io.meshlink.power.ConnectionLimiter
 import io.meshlink.power.ModeChangeResult
-import io.meshlink.power.PowerManager
 import io.meshlink.power.PowerMode
-import io.meshlink.routing.RouteCoordinator
-import io.meshlink.routing.RoutingEngine
 import io.meshlink.storage.SecureStorage
-import io.meshlink.transfer.TransferEngine
-import io.meshlink.transfer.TransferUpdate
 import io.meshlink.transport.BleTransport
 import io.meshlink.transport.L2capChannel
-import io.meshlink.transport.L2capManager
-import io.meshlink.transport.ScanDutyCycleController
 import io.meshlink.util.ByteArrayKey
-import io.meshlink.util.Compressor
 import io.meshlink.util.DeliveryOutcome
-import io.meshlink.util.PauseManager
 import io.meshlink.util.PlatformLock
-import io.meshlink.util.RateLimitPolicy
 import io.meshlink.util.currentTimeMillis
 import io.meshlink.util.toBytes
-import io.meshlink.util.toHex
 import io.meshlink.util.toKey
 import io.meshlink.util.withLock
-import io.meshlink.wire.AdvertisementCodec
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -81,10 +57,7 @@ class MeshLink(
     private val localL2capPsm: () -> Int = { 0 }
 ) : MeshLinkApi {
 
-    private val effectiveCryptoDispatcher: CoroutineContext = cryptoDispatcher ?: coroutineContext
     private val sendLock = PlatformLock()
-
-    private val rateLimitPolicy = RateLimitPolicy(config, clock)
 
     companion object {
         /** Maximum time to wait for transport shutdown during [stop]. */
@@ -93,20 +66,11 @@ class MeshLink(
 
     private val _peers = MutableSharedFlow<PeerEvent>(replay = 64)
 
-    override val peers: Flow<PeerEvent> = _peers.asSharedFlow()
-    override val messages: Flow<Message> get() = meshEngine.messages
-    override val deliveryConfirmations: Flow<MessageId> get() = meshEngine.deliveryConfirmations
-    override val transferFailures: Flow<TransferFailure> get() = meshEngine.transferFailures
-    override val transferProgress: Flow<TransferProgress> get() = meshEngine.transferProgress
-    override val keyChanges: Flow<KeyChangeEvent> get() = meshEngine.keyChanges
-
-    // Callback isolation: catch exceptions from downstream collectors to prevent
-    // a misbehaving subscriber from crashing the mesh engine.
     private suspend fun <T> safeEmit(flow: MutableSharedFlow<T>, value: T, label: String) {
         try {
             flow.emit(value)
         } catch (e: Exception) {
-            diagnosticSink.emit(
+            c.diagnosticSink.emit(
                 DiagnosticCode.SEND_FAILED,
                 Severity.WARN,
                 "callback exception in $label: ${e.message}"
@@ -114,32 +78,25 @@ class MeshLink(
         }
     }
 
-    private fun flushPendingMessages(peerId: ByteArrayKey, s: CoroutineScope) {
-        val flushed = deliveryPipeline.flushPending(peerId, config.pendingMessageTtlMillis)
-        for (msg in flushed) {
-            meshEngine.send(s, msg.recipient, msg.payload)
-        }
-        meshEngine.flushPendingFor(peerId, s)
-    }
+    private val c: MeshLinkComponents = createComponents(
+        transport = transport,
+        config = config,
+        clock = clock,
+        crypto = crypto,
+        trustStore = trustStore,
+        secureStorage = secureStorage,
+        l2capChannelFactory = l2capChannelFactory,
+        cryptoDispatcher = cryptoDispatcher ?: coroutineContext,
+        safeEmitPeerEvent = { event -> safeEmit(_peers, event, "peers") },
+    )
 
-    private fun resumeTransfers(peerId: ByteArray, s: CoroutineScope, eligibleKeys: Set<ByteArrayKey>) {
-        val peerKey = peerId.toKey()
-        for (key in eligibleKeys) {
-            val info = transferEngine.getOutboundRecipientInfo(key) ?: continue
-            val recipientKey = meshEngine.outboundRecipient(key)?.toKey() ?: continue
-            if (recipientKey == peerKey && !info.isComplete && !info.isFailed) {
-                val update = transferEngine.onAck(key, -1, 0uL)
-                if (update is TransferUpdate.Progress) {
-                    meshEngine.dispatchChunks(
-                        s,
-                        meshEngine.outboundRecipient(key)!!,
-                        update.chunksToSend,
-                        info.messageId,
-                    )
-                }
-            }
-        }
-    }
+    override val peers: Flow<PeerEvent> = _peers.asSharedFlow()
+    override val messages: Flow<Message> get() = c.meshEngine.messages
+    override val deliveryConfirmations: Flow<MessageId> get() = c.meshEngine.deliveryConfirmations
+    override val transferFailures: Flow<TransferFailure> get() = c.meshEngine.transferFailures
+    override val transferProgress: Flow<TransferProgress> get() = c.meshEngine.transferProgress
+    override val keyChanges: Flow<KeyChangeEvent> get() = c.meshEngine.keyChanges
+    override val meshHealthFlow: StateFlow<MeshHealthSnapshot> = c.stateManager.meshHealthFlow
 
     /**
      * Library lifecycle state machine per design §10.
@@ -173,216 +130,24 @@ class MeshLink(
     private fun requireScope(): CoroutineScope =
         scope ?: throw IllegalStateException("MeshLink not started (state=$lifecycleState)")
 
-    // ── Internal engines ────────────────────────────────────────
-
-    private val transferEngine = TransferEngine(
-        clock = clock,
-        maxConcurrentInboundSessions = config.maxConcurrentInboundSessions,
-        maxConcurrentOutbound = if (config.keepaliveIntervalMillis > 0) {
-            {
-                when (powerManager.currentMode) {
-                    PowerMode.PERFORMANCE -> 8
-                    PowerMode.BALANCED -> 4
-                    PowerMode.POWER_SAVER -> 1
-                }
-            }
-        } else {
-            { Int.MAX_VALUE }
-        },
-    )
-
-    private val persistedReplayGuard: PersistedReplayGuard? =
-        if (secureStorage != null && crypto != null) {
-            PersistedReplayGuard(transport.localPeerId.toHex(), secureStorage)
-        } else {
-            null
-        }
-
-    private val inMemoryReplayGuard = ReplayGuard()
-
-    private val pauseManager = PauseManager(
-        sendQueueCapacity = config.pendingMessageCapacity,
-        relayQueueCapacity = config.relayQueueCapacity,
-    )
-
-    private val routingEngine = RoutingEngine(
-        localPeerId = transport.localPeerId.toKey(),
-        dedupCapacity = config.dedupCapacity,
-        routeCacheTtlMillis = config.routeCacheTtlMillis,
-        clock = clock,
-    )
-
-    private val diagnosticSink = DiagnosticSink(
-        bufferCapacity = config.diagnosticBufferCapacity,
-        clock = clock,
-        enabled = config.diagnosticsEnabled,
-    )
-
-    private val deliveryPipeline = DeliveryPipeline(
-        clock = clock,
-        tombstoneWindowMillis = config.tombstoneWindowMillis,
-        diagnosticSink = diagnosticSink,
-    )
-
-    private val powerManager = PowerManager(
-        clock = clock,
-        thresholds = config.powerModeThresholds,
-    )
-
-    private val l2capManager = L2capManager(
-        channelFactory = l2capChannelFactory ?: { _, _ -> null },
-        maxRetries = config.l2capRetryAttempts,
-    )
-
-    private val scanDutyCycleController = ScanDutyCycleController(
-        startScan = { transport.startAdvertisingAndScanning() },
-        stopScan = { transport.stopAll() },
-    )
-
-    private val securityEngine: SecurityEngine? = crypto?.let {
-        SecurityEngine(
-            crypto = it,
-            localPeerId = transport.localPeerId,
-            handshakePayload = HandshakePayload(
-                protocolVersion = ((config.protocolVersion.major shl 8) or config.protocolVersion.minor).toUShort(),
-                capabilityFlags = if (config.l2capEnabled) HandshakePayload.CAP_L2CAP else 0u,
-                l2capPsm = 0u,
-            ).encode(),
-            clock = clock,
-            diagnosticSink = diagnosticSink,
-            redactPeerIds = config.diagnosticRedactPeerIds,
-        )
-    }
-
-    // ── Extracted helpers ───────────────────────────────────────
-
-    private val peerQueryService = PeerQueryService(
-        routingEngine = routingEngine,
-        securityEngine = securityEngine,
-    )
-
-    private val identityManager = IdentityManager(
-        securityEngine = securityEngine,
-        crypto = crypto,
-        trustMode = config.trustMode,
-        secureStorage = secureStorage,
-        externalTrustStore = trustStore,
-        peerPublicKey = { peerQueryService.peerPublicKey(it) },
-    )
-
-    private val stateManager = MeshStateManager(
-        engines = MeshEngines(
-            routingEngine = routingEngine,
-            transferEngine = transferEngine,
-            deliveryPipeline = deliveryPipeline,
-            powerManager = powerManager,
-            pauseManager = pauseManager,
-            securityEngine = securityEngine,
-        ),
-        config = config,
-        diagnosticSink = diagnosticSink,
-        clock = clock,
-        emitTransferFailure = { failure: TransferFailure -> meshEngine.emitTransferFailure(failure) },
-        sweepOutbound = { maxAgeMillis: Long -> meshEngine.sweepStaleOutbound(maxAgeMillis) },
-        clearOutbound = { meshEngine.clearOutbound() },
-    )
-
-    override val meshHealthFlow: StateFlow<MeshHealthSnapshot> = stateManager.meshHealthFlow
-
-    // ── Policy chains ───────────────────────────────────────────
-
-    private val routeCoordinator = RouteCoordinator(
-        routingEngine = routingEngine,
-        diagnosticSink = diagnosticSink,
-        keepaliveIntervalMillis = config.keepaliveIntervalMillis,
-        sendFrame = { peerId, frame -> transportSender.sendFrame(peerId, frame) },
-        clock = clock,
-    )
-
-    private val transportSender = TransportSender(
-        bleTransport = transport,
-        securityEngine = securityEngine,
-        l2capManager = l2capManager,
-        rateLimitPolicy = rateLimitPolicy,
-        diagnosticSink = diagnosticSink,
-        l2capEnabled = config.l2capEnabled,
-    )
-
-    private val meshEngine = MeshEngine(
-        securityEngine = securityEngine,
-        routingEngine = routingEngine,
-        transferEngine = transferEngine,
-        deliveryPipeline = deliveryPipeline,
-        pauseManager = pauseManager,
-        replayAdvance = persistedReplayGuard?.let { prg -> { prg.advance() } }
-            ?: { inMemoryReplayGuard.advance() },
-        compressor = if (config.compressionEnabled) Compressor() else null,
-        diagnosticSink = diagnosticSink,
-        config = config,
-        localPeerId = transport.localPeerId,
-        rateLimitPolicy = rateLimitPolicy,
-        routeCoordinator = routeCoordinator,
-        transport = transportSender,
-        cryptoDispatcher = effectiveCryptoDispatcher,
-    )
-
-    init {
-        meshEngine.emitHealthUpdate = {
-            stateManager.checkBufferPressure()
-            stateManager.emitHealthUpdate()
-        }
-    }
-
-    // ConnectionLimiter is created but only passed to the coordinator
-    // when keepalive is enabled (indicating active power management on
-    // real hardware). Test configurations with keepaliveIntervalMillis=0
-    // run without connection limits.
-    private val peerLifecycleManager = PeerLifecycleManager(
-        routingEngine = routingEngine,
-        securityEngine = securityEngine,
-        l2capManager = l2capManager,
-        diagnosticSink = diagnosticSink,
-        config = config,
-        localPeerId = transport.localPeerId,
-        rateLimitPolicy = { rateLimitPolicy.checkHandshake(it) },
-        verifyTrust = if (crypto != null) { id, key -> identityManager.verifyTrust(id, key) } else null,
-        connectionLimiter = if (config.keepaliveIntervalMillis > 0) ConnectionLimiter() else null,
-        localPowerMode = { powerManager.currentMode.ordinal },
-        localKeyHash = { identityManager.localPublicKeyHash().copyOfRange(0, AdvertisementCodec.KEY_HASH_SIZE) },
-        localMeshHash = AdvertisementCodec.meshHash(config.appId),
-        isPaused = { pauseManager.isPaused },
-        transport = transportSender,
-        events = object : io.meshlink.engine.PeerEventSink {
-            override suspend fun emitPeerEvent(event: PeerEvent) = safeEmit(_peers, event, "peers")
-            override fun emitKeyChange(event: io.meshlink.model.KeyChangeEvent) { /* via MeshEngine */ }
-            override fun emitHealthUpdate() = stateManager.emitHealthUpdate()
-            override suspend fun onNewPeer(peerId: ByteArray, scope: CoroutineScope) {
-                val peerKey = peerId.toKey()
-                val preExistingTransferKeys = meshEngine.outboundRecipientKeys()
-                flushPendingMessages(peerKey, scope)
-                resumeTransfers(peerId, scope, preExistingTransferKeys)
-            }
-        },
-    )
-
     // ── Public API ──────────────────────────────────────────────
 
-    override val localPublicKey: ByteArray? get() = identityManager.localPublicKey
+    override val localPublicKey: ByteArray? get() = c.identityManager.localPublicKey
 
     /** The local L2CAP PSM advertised to peers, or 0 if L2CAP is not available. */
     fun getLocalL2capPsm(): Int = localL2capPsm()
-    override fun peerPublicKey(peerIdHex: String): ByteArray? = peerQueryService.peerPublicKey(peerIdHex)
-    override val broadcastPublicKey: ByteArray? get() = identityManager.broadcastPublicKey
-    override fun peerDetail(peerIdHex: String): PeerDetail? = peerQueryService.peerDetail(peerIdHex)
-    override fun allPeerDetails(): List<PeerDetail> = peerQueryService.allPeerDetails()
+    override fun peerPublicKey(peerIdHex: String): ByteArray? = c.peerQueryService.peerPublicKey(peerIdHex)
+    override val broadcastPublicKey: ByteArray? get() = c.identityManager.broadcastPublicKey
+    override fun peerDetail(peerIdHex: String): PeerDetail? = c.peerQueryService.peerDetail(peerIdHex)
+    override fun allPeerDetails(): List<PeerDetail> = c.peerQueryService.allPeerDetails()
 
-    override fun peerFingerprint(peerIdHex: String): String? = identityManager.peerFingerprint(peerIdHex)
+    override fun peerFingerprint(peerIdHex: String): String? = c.identityManager.peerFingerprint(peerIdHex)
 
     /** Compute the SHA-256 hash of the local public key (for advertisement and peer ID). */
-    private fun encodeAdvertisementPayload(): ByteArray = identityManager.encodeAdvertisementPayload(
+    private fun encodeAdvertisementPayload(): ByteArray = c.identityManager.encodeAdvertisementPayload(
         versionMajor = config.protocolVersion.major,
         versionMinor = config.protocolVersion.minor,
-        powerModeOrdinal = powerManager.currentMode.ordinal,
+        powerModeOrdinal = c.powerManager.currentMode.ordinal,
         appId = config.appId,
         l2capEnabled = config.l2capEnabled,
         l2capPsm = localL2capPsm(),
@@ -415,13 +180,13 @@ class MeshLink(
         }
 
         lifecycleState = LifecycleState.RUNNING
-        config.customPowerMode?.let { powerManager.setCustomPowerMode(it) }
-        securityEngine?.localPublicKey?.let {
-            routingEngine.registerPublicKey(transport.localPeerId.toKey(), it)
+        config.customPowerMode?.let { c.powerManager.setCustomPowerMode(it) }
+        c.securityEngine?.localPublicKey?.let {
+            c.routingEngine.registerPublicKey(transport.localPeerId.toKey(), it)
         }
 
         val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
-            diagnosticSink.emit(
+            c.diagnosticSink.emit(
                 DiagnosticCode.SEND_FAILED,
                 Severity.ERROR,
                 "Uncaught: ${throwable::class.simpleName}"
@@ -429,14 +194,14 @@ class MeshLink(
         }
         val newScope = CoroutineScope(baseContext + SupervisorJob() + exceptionHandler)
         scope = newScope
-        meshEngine.setScope(newScope)
+        c.meshEngine.setScope(newScope)
 
         transport.advertisementServiceData = encodeAdvertisementPayload()
         launchEventCollectors(newScope)
 
         if (config.keepaliveIntervalMillis > 0) {
             newScope.launch {
-                routeCoordinator.runKeepaliveLoop { lifecycleState == LifecycleState.RUNNING }
+                c.routeCoordinator.runKeepaliveLoop { lifecycleState == LifecycleState.RUNNING }
             }
         }
 
@@ -457,7 +222,7 @@ class MeshLink(
         }
         s.launch {
             transport.incomingData.collect { incoming ->
-                meshEngine.dispatch(incoming.peerId, incoming.data)
+                c.meshEngine.dispatch(incoming.peerId, incoming.data)
             }
         }
         // Start scanning: use duty cycling when keepalive is enabled
@@ -465,20 +230,20 @@ class MeshLink(
         // configs), start scanning directly to avoid infinite delay loops
         // that interfere with test schedulers.
         if (config.keepaliveIntervalMillis > 0) {
-            val profile = powerManager.profile
-            scanDutyCycleController.onTimingChanged(profile.scanOnMillis, profile.scanOffMillis)
-            scanDutyCycleController.start(s)
+            val profile = c.powerManager.profile
+            c.scanDutyCycleController.onTimingChanged(profile.scanOnMillis, profile.scanOffMillis)
+            c.scanDutyCycleController.start(s)
         } else {
             s.launch { transport.startAdvertisingAndScanning() }
         }
     }
 
     private suspend fun handleAdvertisement(s: CoroutineScope, peerId: ByteArray, advPayload: ByteArray) {
-        peerLifecycleManager.onAdvertisement(s, peerId, advPayload)
+        c.peerLifecycleManager.onAdvertisement(s, peerId, advPayload)
     }
 
     private suspend fun handlePeerLost(s: CoroutineScope, peerId: ByteArray) {
-        peerLifecycleManager.onPeerLost(s, peerId)
+        c.peerLifecycleManager.onPeerLost(s, peerId)
     }
 
     override fun stop() {
@@ -487,88 +252,88 @@ class MeshLink(
             LifecycleState.RUNNING, LifecycleState.PAUSED, LifecycleState.RECOVERABLE -> { /* proceed */ }
         }
         lifecycleState = LifecycleState.STOPPED
-        scanDutyCycleController.stop()
+        c.scanDutyCycleController.stop()
         scope?.cancel()
         runBlocking(Dispatchers.Default) {
             withTimeoutOrNull(STOP_TIMEOUT_MILLIS) { transport.stopAll() }
         }
-        deliveryPipeline.cancelAllDeadlines()
-        meshEngine.failAllOutbound()
-        for ((_, _) in pauseManager.drainSendQueue()) {
-            meshEngine.emitTransferFailure(
+        c.deliveryPipeline.cancelAllDeadlines()
+        c.meshEngine.failAllOutbound()
+        for ((_, _) in c.pauseManager.drainSendQueue()) {
+            c.meshEngine.emitTransferFailure(
                 TransferFailure(MessageId.random(), DeliveryOutcome.FAILED_DELIVERY_TIMEOUT)
             )
         }
         clearState()
-        meshEngine.setScope(null)
+        c.meshEngine.setScope(null)
         scope = null
     }
 
     override fun rotateIdentity(): Result<Unit> {
-        val announcementResult = identityManager.rotateIdentity(clock)
+        val announcementResult = c.identityManager.rotateIdentity(clock)
         val announcement = announcementResult.getOrElse { return Result.failure(it) }
 
         // Broadcast to all connected peers
         val s = scope
         if (s != null) {
-            for (peerId in routingEngine.presence.allPeerIds()) {
-                s.launch { transportSender.sendFrame(peerId.bytes, announcement) }
+            for (peerId in c.routingEngine.presence.allPeerIds()) {
+                s.launch { c.transportSender.sendFrame(peerId.bytes, announcement) }
             }
         }
 
         return Result.success(Unit)
     }
 
-    override fun repinKey(peerIdHex: String): Result<Unit> = identityManager.repinKey(peerIdHex)
+    override fun repinKey(peerIdHex: String): Result<Unit> = c.identityManager.repinKey(peerIdHex)
 
     private fun clearState() {
-        stateManager.clearAll()
-        meshEngine.clearPending()
+        c.stateManager.clearAll()
+        c.meshEngine.clearPending()
     }
 
     override fun pause() {
         if (lifecycleState != LifecycleState.RUNNING) return
         lifecycleState = LifecycleState.PAUSED
-        pauseManager.pause()
-        scanDutyCycleController.stop()
+        c.pauseManager.pause()
+        c.scanDutyCycleController.stop()
         scope?.launch { transport.stopAll() }
     }
 
     override fun resume() {
         if (lifecycleState != LifecycleState.PAUSED) return
         lifecycleState = LifecycleState.RUNNING
-        val snapshot = pauseManager.resume()
+        val snapshot = c.pauseManager.resume()
         transport.advertisementServiceData = encodeAdvertisementPayload()
         val s = scope ?: return
         if (config.keepaliveIntervalMillis > 0) {
-            val profile = powerManager.profile
-            scanDutyCycleController.onTimingChanged(profile.scanOnMillis, profile.scanOffMillis)
-            scanDutyCycleController.start(s)
+            val profile = c.powerManager.profile
+            c.scanDutyCycleController.onTimingChanged(profile.scanOnMillis, profile.scanOffMillis)
+            c.scanDutyCycleController.start(s)
         } else {
             s.launch { transport.startAdvertisingAndScanning() }
         }
         for ((recipient, payload) in snapshot.pendingSends) {
-            meshEngine.send(s, recipient, payload)
+            c.meshEngine.send(s, recipient, payload)
         }
         for (relay in snapshot.pendingRelays) {
-            s.launch { transportSender.sendFrame(relay.nextHop, relay.frame) }
+            s.launch { c.transportSender.sendFrame(relay.nextHop, relay.frame) }
         }
     }
 
     // ── Delegated diagnostics / sweep / health ──────────────────
 
-    override fun meshHealth(): MeshHealthSnapshot = stateManager.snapshot()
+    override fun meshHealth(): MeshHealthSnapshot = c.stateManager.snapshot()
     override fun drainDiagnostics(): List<DiagnosticEvent> {
         val events = mutableListOf<DiagnosticEvent>()
         @Suppress("DEPRECATION")
-        diagnosticSink.drainTo(events)
+        c.diagnosticSink.drainTo(events)
         return events
     }
-    override val diagnosticEvents: Flow<DiagnosticEvent> = diagnosticSink.events
-    override fun sweep(seenPeers: Set<String>): Set<String> = stateManager.sweep(seenPeers)
+    override val diagnosticEvents: Flow<DiagnosticEvent> = c.diagnosticSink.events
+    override fun sweep(seenPeers: Set<String>): Set<String> = c.stateManager.sweep(seenPeers)
 
     override fun addRoute(destination: String, nextHop: String, cost: Double, sequenceNumber: UInt) {
-        routingEngine.addRoute(
+        c.routingEngine.addRoute(
             ByteArrayKey(destination.toBytes()),
             ByteArrayKey(nextHop.toBytes()),
             cost,
@@ -576,38 +341,38 @@ class MeshLink(
         )
     }
 
-    override fun sweepStaleTransfers(maxAgeMillis: Long): Int = stateManager.sweepStaleTransfers(maxAgeMillis)
-    override fun sweepStaleReassemblies(maxAgeMillis: Long): Int = stateManager.sweepStaleReassemblies(maxAgeMillis)
-    override fun sweepExpiredPendingMessages(): Int = stateManager.sweepExpiredPendingMessages()
+    override fun sweepStaleTransfers(maxAgeMillis: Long): Int = c.stateManager.sweepStaleTransfers(maxAgeMillis)
+    override fun sweepStaleReassemblies(maxAgeMillis: Long): Int = c.stateManager.sweepStaleReassemblies(maxAgeMillis)
+    override fun sweepExpiredPendingMessages(): Int = c.stateManager.sweepExpiredPendingMessages()
 
     override fun updateBattery(batteryPercent: Int, isCharging: Boolean) {
-        when (val result = powerManager.updateBattery(batteryPercent, isCharging)) {
+        when (val result = c.powerManager.updateBattery(batteryPercent, isCharging)) {
             is ModeChangeResult.Changed -> {
                 updateScanDutyCycle(result.newMode)
-                stateManager.emitHealthUpdate()
+                c.stateManager.emitHealthUpdate()
             }
             is ModeChangeResult.Unchanged -> {}
         }
     }
 
     override fun setCustomPowerMode(mode: PowerMode?) {
-        when (val result = powerManager.setCustomPowerMode(mode)) {
+        when (val result = c.powerManager.setCustomPowerMode(mode)) {
             is ModeChangeResult.Changed -> {
                 updateScanDutyCycle(result.newMode)
-                stateManager.emitHealthUpdate()
+                c.stateManager.emitHealthUpdate()
             }
             is ModeChangeResult.Unchanged -> {}
         }
     }
 
     private fun updateScanDutyCycle(mode: PowerMode) {
-        val profile = powerManager.profile
-        scanDutyCycleController.onTimingChanged(profile.scanOnMillis, profile.scanOffMillis)
+        val profile = c.powerManager.profile
+        c.scanDutyCycleController.onTimingChanged(profile.scanOnMillis, profile.scanOffMillis)
         // Evict excess connections for the new mode's limit
-        val evicted = peerLifecycleManager.onPowerModeChanged(mode)
+        val evicted = c.peerLifecycleManager.onPowerModeChanged(mode)
         val s = scope ?: return
         for (peerIdHex in evicted) {
-            diagnosticSink.emit(
+            c.diagnosticSink.emit(
                 DiagnosticCode.PEER_PRESENCE_EVICTED,
                 Severity.WARN,
                 "connection evicted on power mode downgrade: peer=$peerIdHex",
@@ -622,23 +387,23 @@ class MeshLink(
         }
     }
 
-    override fun shedMemoryPressure(): List<String> = stateManager.shedMemoryPressure()
+    override fun shedMemoryPressure(): List<String> = c.stateManager.shedMemoryPressure()
 
     // ── Broadcast / Send ────────────────────────────────────────
 
     override fun broadcast(payload: ByteArray, maxHops: UByte, priority: Byte): Result<MessageId> {
         checkRunningOrPaused()
-        return meshEngine.broadcast(requireScope(), payload, maxHops, priority)
+        return c.meshEngine.broadcast(requireScope(), payload, maxHops, priority)
     }
 
     override fun send(recipient: ByteArray, payload: ByteArray, priority: Byte): Result<SendResult> {
         checkRunningOrPaused()
-        return sendLock.withLock { meshEngine.send(requireScope(), recipient, payload, priority) }
+        return sendLock.withLock { c.meshEngine.send(requireScope(), recipient, payload, priority) }
     }
 
     // Keep internal visibility for CompressionIntegrationTest
-    internal fun wrapPayloadEnvelope(payload: ByteArray): ByteArray = meshEngine.wrapPayloadEnvelope(payload)
-    internal fun unwrapPayloadEnvelope(envelope: ByteArray): ByteArray = meshEngine.unwrapPayloadEnvelope(envelope)
+    internal fun wrapPayloadEnvelope(payload: ByteArray): ByteArray = c.meshEngine.wrapPayloadEnvelope(payload)
+    internal fun unwrapPayloadEnvelope(envelope: ByteArray): ByteArray = c.meshEngine.unwrapPayloadEnvelope(envelope)
 
     internal fun sendNack(
         peerId: ByteArray,
@@ -646,6 +411,6 @@ class MeshLink(
         reason: io.meshlink.wire.NackReason = io.meshlink.wire.NackReason.UNKNOWN,
     ) {
         val s = scope ?: return
-        transportSender.sendNack(s, peerId, messageId, reason)
+        c.transportSender.sendNack(s, peerId, messageId, reason)
     }
 }
