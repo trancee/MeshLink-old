@@ -1,6 +1,5 @@
 package io.meshlink.crypto
 
-import io.meshlink.wire.WireCodec
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals

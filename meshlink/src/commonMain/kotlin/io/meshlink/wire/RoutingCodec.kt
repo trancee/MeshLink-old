@@ -1,8 +1,8 @@
 package io.meshlink.wire
 
-import io.meshlink.wire.WireCodec.TYPE_HELLO
-import io.meshlink.wire.WireCodec.TYPE_UPDATE
 import io.meshlink.wire.WireConstants.PEER_ID_SIZE
+import io.meshlink.wire.WireConstants.TYPE_HELLO
+import io.meshlink.wire.WireConstants.TYPE_UPDATE
 
 /**
  * Encode/decode for Babel Hello (0x03) and Update (0x04) wire messages.

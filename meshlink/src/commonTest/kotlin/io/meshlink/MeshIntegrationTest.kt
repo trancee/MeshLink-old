@@ -16,7 +16,10 @@ import io.meshlink.transport.VirtualMeshTransport
 import io.meshlink.util.DeliveryOutcome
 import io.meshlink.util.toHex
 import io.meshlink.wire.AdvertisementCodec
-import io.meshlink.wire.WireCodec
+
+import io.meshlink.wire.WireConstants
+import io.meshlink.wire.MessagingCodec
+
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
@@ -275,7 +278,7 @@ class MeshIntegrationTest {
 
         // Verify B relayed the message toward C
         val relayed = tB.sentData.filter { (peer, data) ->
-            peer == hexC && data.isNotEmpty() && data[0] == WireCodec.TYPE_ROUTED_MESSAGE
+            peer == hexC && data.isNotEmpty() && data[0] == WireConstants.TYPE_ROUTED_MESSAGE
         }
         assertTrue(relayed.isNotEmpty(), "B should relay the routed message to C")
 
@@ -971,7 +974,7 @@ class MeshIntegrationTest {
         advanceUntilIdle()
 
         // Inject truncated routed message (valid type byte, too short to parse)
-        val garbled = byteArrayOf(WireCodec.TYPE_ROUTED_MESSAGE) + ByteArray(5)
+        val garbled = byteArrayOf(WireConstants.TYPE_ROUTED_MESSAGE) + ByteArray(5)
         tAlice.receiveData(peerIdBob, garbled)
         advanceUntilIdle()
 
@@ -1003,7 +1006,7 @@ class MeshIntegrationTest {
         // Inject a routed message with hopLimit=0 (already exhausted)
         val sender = ByteArray(12) { 0xCC.toByte() }
         val target = ByteArray(12) { 0xDD.toByte() }
-        val msg = WireCodec.encodeRoutedMessage(
+        val msg = MessagingCodec.encodeRoutedMessage(
             messageId = MessageId.random().bytes,
             origin = sender,
             destination = target,
@@ -1154,13 +1157,13 @@ class MeshIntegrationTest {
 
         // Verify B relayed the broadcast toward C
         val relayedToC = tB.sentData.filter { (peer, data) ->
-            peer == hexC && data.isNotEmpty() && data[0] == WireCodec.TYPE_BROADCAST
+            peer == hexC && data.isNotEmpty() && data[0] == WireConstants.TYPE_BROADCAST
         }
         assertTrue(relayedToC.isNotEmpty(), "B should relay broadcast to C")
 
         // Verify the relayed broadcast has decremented remaining hops
         val relayedFrame = relayedToC.first().second
-        val decoded = WireCodec.decodeBroadcast(relayedFrame)
+        val decoded = MessagingCodec.decodeBroadcast(relayedFrame)
         assertTrue(
             decoded.remainingHops < 3u,
             "remaining hops should be decremented from 3, got ${decoded.remainingHops}"
@@ -1196,7 +1199,7 @@ class MeshIntegrationTest {
 
         // Verify a Hello was sent to neighbors to trigger route Updates
         val hellos = tAlice.sentData.filter { (_, data) ->
-            data.isNotEmpty() && data[0] == WireCodec.TYPE_HELLO
+            data.isNotEmpty() && data[0] == WireConstants.TYPE_HELLO
         }
         assertTrue(hellos.isNotEmpty(), "Alice should send Hello to trigger route Updates")
 
@@ -1486,7 +1489,7 @@ class MeshIntegrationTest {
 
         // B should have relayed a routed message toward C (next hop to D)
         val relayed = tB.sentData.filter { (peer, data) ->
-            peer == hexC && data.isNotEmpty() && data[0] == WireCodec.TYPE_ROUTED_MESSAGE
+            peer == hexC && data.isNotEmpty() && data[0] == WireConstants.TYPE_ROUTED_MESSAGE
         }
         assertTrue(relayed.isNotEmpty(), "B should relay routed message from A toward D")
 
@@ -1580,7 +1583,7 @@ class MeshIntegrationTest {
 
         // Bob should have received a TYPE_ROTATION message (0x02)
         val rotationMessages = tAlice.sentData.filter { (_, data) ->
-            data.isNotEmpty() && data[0] == WireCodec.TYPE_ROTATION
+            data.isNotEmpty() && data[0] == WireConstants.TYPE_ROTATION
         }
         assertTrue(
             rotationMessages.isNotEmpty(),
@@ -1846,7 +1849,7 @@ class MeshIntegrationTest {
 
         // Verify rotation announcement was sent
         val rotationMessages = tB.sentData.filter { (_, data) ->
-            data.isNotEmpty() && data[0] == WireCodec.TYPE_ROTATION
+            data.isNotEmpty() && data[0] == WireConstants.TYPE_ROTATION
         }
         assertTrue(
             rotationMessages.isNotEmpty(),
@@ -1899,7 +1902,7 @@ class MeshIntegrationTest {
 
         // Verify rotation announcement was broadcast to Bob
         val rotations = tAlice.sentData.filter { (_, data) ->
-            data.isNotEmpty() && data[0] == WireCodec.TYPE_ROTATION
+            data.isNotEmpty() && data[0] == WireConstants.TYPE_ROTATION
         }
         assertTrue(rotations.isNotEmpty(), "Alice should broadcast rotation announcement")
 
@@ -1938,7 +1941,7 @@ class MeshIntegrationTest {
 
         // Verify Bob sees a rotation announcement sent by Alice
         val rotations = tAlice.sentData.filter { (_, data) ->
-            data.isNotEmpty() && data[0] == WireCodec.TYPE_ROTATION
+            data.isNotEmpty() && data[0] == WireConstants.TYPE_ROTATION
         }
         assertTrue(rotations.isNotEmpty(), "Alice should broadcast rotation to Bob")
 

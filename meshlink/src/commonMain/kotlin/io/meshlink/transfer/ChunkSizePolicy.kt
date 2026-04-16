@@ -6,7 +6,7 @@ import io.meshlink.power.PowerMode
  * Determines effective chunk payload size based on power mode and MTU.
  */
 internal class ChunkSizePolicy(
-    private val headerSize: Int = 21, // WireCodec.CHUNK_HEADER_SIZE
+    private val headerSize: Int = 21, // WireConstants.CHUNK_HEADER_SIZE_FIRST
     private val performanceMaxPayload: Int = 8192,
     private val balancedMaxPayload: Int = 4096,
     private val powerSaverMaxPayload: Int = 1024,

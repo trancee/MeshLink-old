@@ -36,13 +36,13 @@ class WireFormatFuzzTest {
     fun fuzz_decodeHandshake_never_crashes() {
         repeat(iterations) {
             try {
-                WireCodec.decodeHandshake(randomBytes())
+                ControlCodec.decodeHandshake(randomBytes())
             } catch (_: IllegalArgumentException) { }
         }
         // Targeted: correct type but truncated / bad step
         repeat(iterations) {
             try {
-                WireCodec.decodeHandshake(randomBytesWithType(WireCodec.TYPE_HANDSHAKE, maxSize = 8))
+                ControlCodec.decodeHandshake(randomBytesWithType(WireConstants.TYPE_HANDSHAKE, maxSize = 8))
             } catch (_: IllegalArgumentException) { }
         }
     }
@@ -51,12 +51,12 @@ class WireFormatFuzzTest {
     fun fuzz_decodeChunk_never_crashes() {
         repeat(iterations) {
             try {
-                WireCodec.decodeChunk(randomBytes())
+                ChunkCodec.decodeChunk(randomBytes())
             } catch (_: IllegalArgumentException) { }
         }
         repeat(iterations) {
             try {
-                WireCodec.decodeChunk(randomBytesWithType(WireCodec.TYPE_CHUNK))
+                ChunkCodec.decodeChunk(randomBytesWithType(WireConstants.TYPE_CHUNK))
             } catch (_: IllegalArgumentException) { }
         }
     }
@@ -65,12 +65,12 @@ class WireFormatFuzzTest {
     fun fuzz_decodeChunkAck_never_crashes() {
         repeat(iterations) {
             try {
-                WireCodec.decodeChunkAck(randomBytes())
+                ChunkCodec.decodeChunkAck(randomBytes())
             } catch (_: IllegalArgumentException) { }
         }
         repeat(iterations) {
             try {
-                WireCodec.decodeChunkAck(randomBytesWithType(WireCodec.TYPE_CHUNK_ACK))
+                ChunkCodec.decodeChunkAck(randomBytesWithType(WireConstants.TYPE_CHUNK_ACK))
             } catch (_: IllegalArgumentException) { }
         }
     }
@@ -79,13 +79,13 @@ class WireFormatFuzzTest {
     fun fuzz_decodeRoutedMessage_never_crashes() {
         repeat(iterations) {
             try {
-                WireCodec.decodeRoutedMessage(randomBytes())
+                MessagingCodec.decodeRoutedMessage(randomBytes())
             } catch (_: IllegalArgumentException) { }
         }
         // Targeted: correct type, random visitedCount can cause OOB
         repeat(iterations) {
             try {
-                WireCodec.decodeRoutedMessage(randomBytesWithType(WireCodec.TYPE_ROUTED_MESSAGE))
+                MessagingCodec.decodeRoutedMessage(randomBytesWithType(WireConstants.TYPE_ROUTED_MESSAGE))
             } catch (_: IllegalArgumentException) { }
         }
     }
@@ -94,13 +94,13 @@ class WireFormatFuzzTest {
     fun fuzz_decodeBroadcast_never_crashes() {
         repeat(iterations) {
             try {
-                WireCodec.decodeBroadcast(randomBytes())
+                MessagingCodec.decodeBroadcast(randomBytes())
             } catch (_: IllegalArgumentException) { }
         }
         // Targeted: correct type, random sigLen can cause OOB
         repeat(iterations) {
             try {
-                WireCodec.decodeBroadcast(randomBytesWithType(WireCodec.TYPE_BROADCAST))
+                MessagingCodec.decodeBroadcast(randomBytesWithType(WireConstants.TYPE_BROADCAST))
             } catch (_: IllegalArgumentException) { }
         }
     }
@@ -109,12 +109,12 @@ class WireFormatFuzzTest {
     fun fuzz_decodeDeliveryAck_never_crashes() {
         repeat(iterations) {
             try {
-                WireCodec.decodeDeliveryAck(randomBytes())
+                MessagingCodec.decodeDeliveryAck(randomBytes())
             } catch (_: IllegalArgumentException) { }
         }
         repeat(iterations) {
             try {
-                WireCodec.decodeDeliveryAck(randomBytesWithType(WireCodec.TYPE_DELIVERY_ACK))
+                MessagingCodec.decodeDeliveryAck(randomBytesWithType(WireConstants.TYPE_DELIVERY_ACK))
             } catch (_: IllegalArgumentException) { }
         }
     }
@@ -123,12 +123,12 @@ class WireFormatFuzzTest {
     fun fuzz_decodeResumeRequest_never_crashes() {
         repeat(iterations) {
             try {
-                WireCodec.decodeResumeRequest(randomBytes())
+                ControlCodec.decodeResumeRequest(randomBytes())
             } catch (_: IllegalArgumentException) { }
         }
         repeat(iterations) {
             try {
-                WireCodec.decodeResumeRequest(randomBytesWithType(WireCodec.TYPE_RESUME_REQUEST, maxSize = 30))
+                ControlCodec.decodeResumeRequest(randomBytesWithType(WireConstants.TYPE_RESUME_REQUEST, maxSize = 30))
             } catch (_: IllegalArgumentException) { }
         }
     }
@@ -137,12 +137,12 @@ class WireFormatFuzzTest {
     fun fuzz_decodeKeepalive_never_crashes() {
         repeat(iterations) {
             try {
-                WireCodec.decodeKeepalive(randomBytes())
+                ControlCodec.decodeKeepalive(randomBytes())
             } catch (_: IllegalArgumentException) { }
         }
         repeat(iterations) {
             try {
-                WireCodec.decodeKeepalive(randomBytesWithType(WireCodec.TYPE_KEEPALIVE, maxSize = 20))
+                ControlCodec.decodeKeepalive(randomBytesWithType(WireConstants.TYPE_KEEPALIVE, maxSize = 20))
             } catch (_: IllegalArgumentException) { }
         }
     }
@@ -151,12 +151,12 @@ class WireFormatFuzzTest {
     fun fuzz_decodeNack_never_crashes() {
         repeat(iterations) {
             try {
-                WireCodec.decodeNack(randomBytes())
+                ControlCodec.decodeNack(randomBytes())
             } catch (_: IllegalArgumentException) { }
         }
         repeat(iterations) {
             try {
-                WireCodec.decodeNack(randomBytesWithType(WireCodec.TYPE_NACK, maxSize = 24))
+                ControlCodec.decodeNack(randomBytesWithType(WireConstants.TYPE_NACK, maxSize = 24))
             } catch (_: IllegalArgumentException) { }
         }
     }
@@ -173,15 +173,15 @@ class WireFormatFuzzTest {
     @Test
     fun edge_emptyAndSingleByte_never_crashes() {
         val decoders: List<(ByteArray) -> Any> = listOf(
-            WireCodec::decodeHandshake,
-            WireCodec::decodeChunk,
-            WireCodec::decodeChunkAck,
-            WireCodec::decodeRoutedMessage,
-            WireCodec::decodeBroadcast,
-            WireCodec::decodeDeliveryAck,
-            WireCodec::decodeResumeRequest,
-            WireCodec::decodeKeepalive,
-            WireCodec::decodeNack,
+            ControlCodec::decodeHandshake,
+            ChunkCodec::decodeChunk,
+            ChunkCodec::decodeChunkAck,
+            MessagingCodec::decodeRoutedMessage,
+            MessagingCodec::decodeBroadcast,
+            MessagingCodec::decodeDeliveryAck,
+            ControlCodec::decodeResumeRequest,
+            ControlCodec::decodeKeepalive,
+            ControlCodec::decodeNack,
             AdvertisementCodec::decode,
         )
         for (decoder in decoders) {
@@ -202,15 +202,15 @@ class WireFormatFuzzTest {
             if (data.isEmpty()) return@repeat
             try {
                 when (data[0]) {
-                    WireCodec.TYPE_BROADCAST      -> WireCodec.decodeBroadcast(data)
-                    WireCodec.TYPE_HANDSHAKE       -> WireCodec.decodeHandshake(data)
-                    WireCodec.TYPE_CHUNK           -> WireCodec.decodeChunk(data)
-                    WireCodec.TYPE_CHUNK_ACK       -> WireCodec.decodeChunkAck(data)
-                    WireCodec.TYPE_ROUTED_MESSAGE  -> WireCodec.decodeRoutedMessage(data)
-                    WireCodec.TYPE_DELIVERY_ACK    -> WireCodec.decodeDeliveryAck(data)
-                    WireCodec.TYPE_RESUME_REQUEST  -> WireCodec.decodeResumeRequest(data)
-                    WireCodec.TYPE_KEEPALIVE       -> WireCodec.decodeKeepalive(data)
-                    WireCodec.TYPE_NACK            -> WireCodec.decodeNack(data)
+                    WireConstants.TYPE_BROADCAST      -> MessagingCodec.decodeBroadcast(data)
+                    WireConstants.TYPE_HANDSHAKE       -> ControlCodec.decodeHandshake(data)
+                    WireConstants.TYPE_CHUNK           -> ChunkCodec.decodeChunk(data)
+                    WireConstants.TYPE_CHUNK_ACK       -> ChunkCodec.decodeChunkAck(data)
+                    WireConstants.TYPE_ROUTED_MESSAGE  -> MessagingCodec.decodeRoutedMessage(data)
+                    WireConstants.TYPE_DELIVERY_ACK    -> MessagingCodec.decodeDeliveryAck(data)
+                    WireConstants.TYPE_RESUME_REQUEST  -> ControlCodec.decodeResumeRequest(data)
+                    WireConstants.TYPE_KEEPALIVE       -> ControlCodec.decodeKeepalive(data)
+                    WireConstants.TYPE_NACK            -> ControlCodec.decodeNack(data)
                     else -> { /* unknown type — nothing to dispatch */ }
                 }
             } catch (_: IllegalArgumentException) { }
@@ -221,7 +221,7 @@ class WireFormatFuzzTest {
     fun fuzz_decodeHello_never_crashes() {
         repeat(iterations) {
             try {
-                WireCodec.decodeHello(randomBytes())
+                RoutingCodec.decodeHello(randomBytes())
             } catch (_: IllegalArgumentException) { }
         }
     }
@@ -230,7 +230,7 @@ class WireFormatFuzzTest {
     fun fuzz_decodeUpdate_never_crashes() {
         repeat(iterations) {
             try {
-                WireCodec.decodeUpdate(randomBytes())
+                RoutingCodec.decodeUpdate(randomBytes())
             } catch (_: IllegalArgumentException) { }
         }
     }

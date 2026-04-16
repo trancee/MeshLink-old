@@ -10,7 +10,12 @@ import io.meshlink.transport.VirtualMeshTransport
 import io.meshlink.util.DeliveryOutcome
 import io.meshlink.util.toHex
 import io.meshlink.wire.AdvertisementCodec
-import io.meshlink.wire.WireCodec
+
+import io.meshlink.wire.WireConstants
+import io.meshlink.wire.ChunkCodec
+import io.meshlink.wire.ControlCodec
+import io.meshlink.wire.MessagingCodec
+
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
@@ -285,12 +290,12 @@ class MeshLinkTest {
 
         // Bob's transport should have sent a chunk_ack back to Alice
         val acksSent = transportBob.sentData.filter { (_, data) ->
-            data.isNotEmpty() && data[0] == WireCodec.TYPE_CHUNK_ACK
+            data.isNotEmpty() && data[0] == WireConstants.TYPE_CHUNK_ACK
         }
         assertEquals(1, acksSent.size, "Expected exactly 1 chunk_ack from Bob")
 
         // The ACK should reference the correct messageId
-        val ack = WireCodec.decodeChunkAck(acksSent[0].second)
+        val ack = ChunkCodec.decodeChunkAck(acksSent[0].second)
         assertContentEquals(msgId.bytes, ack.messageId)
 
         alice.stop(); bob.stop()
@@ -549,7 +554,7 @@ class MeshLinkTest {
 
         // Replay the same raw chunk data to Bob (simulating duplicate delivery)
         val sentChunks = transportAlice.sentData.filter { (_, d) ->
-            d.isNotEmpty() && d[0] == WireCodec.TYPE_CHUNK
+            d.isNotEmpty() && d[0] == WireConstants.TYPE_CHUNK
         }
         assertEquals(1, sentChunks.size)
         transportBob.receiveData(peerIdAlice, sentChunks[0].second)
@@ -811,8 +816,8 @@ class MeshLinkTest {
         // Drop chunk with seqNum=1 on Alice's transport (first time only)
         var droppedOnce = false
         transportAlice.dropFilter = { data ->
-            if (!droppedOnce && data.isNotEmpty() && data[0] == WireCodec.TYPE_CHUNK) {
-                val decoded = WireCodec.decodeChunk(data)
+            if (!droppedOnce && data.isNotEmpty() && data[0] == WireConstants.TYPE_CHUNK) {
+                val decoded = ChunkCodec.decodeChunk(data)
                 if (decoded.sequenceNumber.toInt() == 1) {
                     droppedOnce = true
                     true // drop this packet
@@ -918,10 +923,10 @@ class MeshLinkTest {
 
         // Bob should have received a routed message (not a chunk)
         val routedSent = transportAlice.sentData.filter { (peerId, data) ->
-            peerId == peerIdBob.toHex() && data.isNotEmpty() && data[0] == WireCodec.TYPE_ROUTED_MESSAGE
+            peerId == peerIdBob.toHex() && data.isNotEmpty() && data[0] == WireConstants.TYPE_ROUTED_MESSAGE
         }
         assertEquals(1, routedSent.size, "Should send routed message via Bob")
-        val msg = WireCodec.decodeRoutedMessage(routedSent[0].second)
+        val msg = MessagingCodec.decodeRoutedMessage(routedSent[0].second)
         assertContentEquals(peerIdCharlie, msg.destination)
         assertContentEquals("for charlie".encodeToByteArray(), msg.payload)
 
@@ -1019,7 +1024,7 @@ class MeshLinkTest {
         assertEquals(msgId, confirmations[0])
 
         // Simulate a duplicate delivery ACK arriving
-        val ackData = WireCodec.encodeDeliveryAck(
+        val ackData = MessagingCodec.encodeDeliveryAck(
             messageId = msgId.bytes,
             recipientId = peerIdBob,
         )
@@ -1051,7 +1056,7 @@ class MeshLinkTest {
 
         // Simulate receiving a delivery ACK from Bob
         val msgId = MessageId.random()
-        val ackData = WireCodec.encodeDeliveryAck(
+        val ackData = MessagingCodec.encodeDeliveryAck(
             messageId = msgId.bytes,
             recipientId = peerIdBob,
         )
@@ -1085,7 +1090,7 @@ class MeshLinkTest {
 
         // Alice sends a routed message with Bob as destination
         val msgId = MessageId.random().bytes
-        val routedData = WireCodec.encodeRoutedMessage(
+        val routedData = MessagingCodec.encodeRoutedMessage(
             messageId = msgId,
             origin = peerIdAlice,
             destination = peerIdBob,
@@ -1121,7 +1126,7 @@ class MeshLinkTest {
 
         // Bob receives a routed message destined for Charlie (not Bob)
         val msgId = MessageId.random().bytes
-        val routedData = WireCodec.encodeRoutedMessage(
+        val routedData = MessagingCodec.encodeRoutedMessage(
             messageId = msgId,
             origin = peerIdAlice,
             destination = peerIdCharlie,
@@ -1140,10 +1145,10 @@ class MeshLinkTest {
 
         // Bob should relay to Charlie with Bob added to visited list
         val relayed = transportBob.sentData.filter { (_, data) ->
-            data.isNotEmpty() && data[0] == WireCodec.TYPE_ROUTED_MESSAGE
+            data.isNotEmpty() && data[0] == WireConstants.TYPE_ROUTED_MESSAGE
         }
         assertEquals(1, relayed.size, "Bob should relay to Charlie")
-        val relayedMsg = WireCodec.decodeRoutedMessage(relayed[0].second)
+        val relayedMsg = MessagingCodec.decodeRoutedMessage(relayed[0].second)
         assertEquals(2u.toUByte(), relayedMsg.hopLimit, "Hop limit should be decremented")
         assertEquals(2, relayedMsg.visitedList.size, "Bob should be added to visited list")
 
@@ -1178,7 +1183,7 @@ class MeshLinkTest {
 
         // Bob sends a broadcast with hops=2
         val msgId = MessageId.random().bytes
-        val broadcastData = WireCodec.encodeBroadcast(
+        val broadcastData = MessagingCodec.encodeBroadcast(
             messageId = msgId,
             origin = peerIdBob,
             remainingHops = 2u,
@@ -1194,10 +1199,10 @@ class MeshLinkTest {
 
         // Alice should re-flood to Charlie (not back to Bob) with hops decremented
         val refloodedToCharlie = transportAlice.sentData.filter { (peerId, data) ->
-            peerId == peerIdCharlie.toHex() && data.isNotEmpty() && data[0] == WireCodec.TYPE_BROADCAST
+            peerId == peerIdCharlie.toHex() && data.isNotEmpty() && data[0] == WireConstants.TYPE_BROADCAST
         }
         assertEquals(1, refloodedToCharlie.size, "Should re-flood to Charlie")
-        val reflooded = WireCodec.decodeBroadcast(refloodedToCharlie[0].second)
+        val reflooded = MessagingCodec.decodeBroadcast(refloodedToCharlie[0].second)
         assertEquals(1u.toUByte(), reflooded.remainingHops, "Hops should be decremented")
 
         collector.cancel()
@@ -1278,7 +1283,7 @@ class MeshLinkTest {
         // Bob receives a routed message destined for Charlie (direct neighbor)
         // Should deliver directly without needing routing table entry
         val msgId = MessageId.random().bytes
-        val routedData = WireCodec.encodeRoutedMessage(
+        val routedData = MessagingCodec.encodeRoutedMessage(
             messageId = msgId,
             origin = peerIdAlice,
             destination = peerIdCharlie,
@@ -1327,7 +1332,7 @@ class MeshLinkTest {
 
         // Manually send a duplicate delivery ACK back from Bob
         val msgId = result.getOrThrow().messageId.bytes
-        val dupAck = WireCodec.encodeDeliveryAck(msgId, peerIdBob)
+        val dupAck = MessagingCodec.encodeDeliveryAck(msgId, peerIdBob)
         transportAlice.receiveData(peerIdBob, dupAck)
         advanceUntilIdle()
 
@@ -1606,7 +1611,7 @@ class MeshLinkTest {
         advanceUntilIdle()
 
         val sentToBob = transportAlice.sentData.filter { (peerId, data) ->
-            peerId == peerIdBob.toHex() && data.isNotEmpty() && data[0] == WireCodec.TYPE_ROUTED_MESSAGE
+            peerId == peerIdBob.toHex() && data.isNotEmpty() && data[0] == WireConstants.TYPE_ROUTED_MESSAGE
         }
         assertEquals(1, sentToBob.size, "Should route via Bob initially")
 
@@ -1617,7 +1622,7 @@ class MeshLinkTest {
         advanceUntilIdle()
 
         val sentToCharlie = transportAlice.sentData.filter { (peerId, data) ->
-            peerId == peerIdCharlie.toHex() && data.isNotEmpty() && data[0] == WireCodec.TYPE_ROUTED_MESSAGE
+            peerId == peerIdCharlie.toHex() && data.isNotEmpty() && data[0] == WireConstants.TYPE_ROUTED_MESSAGE
         }
         assertEquals(1, sentToCharlie.size, "Should route via Charlie after seqnum update")
 
@@ -1696,7 +1701,7 @@ class MeshLinkTest {
 
         // Send routed message through Bob destined for Charlie
         val msgId = MessageId.random().bytes
-        val routedData = WireCodec.encodeRoutedMessage(
+        val routedData = MessagingCodec.encodeRoutedMessage(
             messageId = msgId,
             origin = peerIdAlice,
             destination = peerIdCharlie,
@@ -1709,7 +1714,7 @@ class MeshLinkTest {
 
         // Bob should NOT relay while paused
         val relayed = transportBob.sentData.filter { (_, data) ->
-            data.isNotEmpty() && data[0] == WireCodec.TYPE_ROUTED_MESSAGE
+            data.isNotEmpty() && data[0] == WireConstants.TYPE_ROUTED_MESSAGE
         }
         assertEquals(0, relayed.size, "Paused peer should not relay routed messages")
 
@@ -1778,7 +1783,7 @@ class MeshLinkTest {
 
         // Verify the number of unique chunk sequence numbers sent
         val chunkSeqNums = transportAlice.sentData
-            .filter { (_, data) -> data.isNotEmpty() && data[0] == WireCodec.TYPE_CHUNK }
+            .filter { (_, data) -> data.isNotEmpty() && data[0] == WireConstants.TYPE_CHUNK }
             .map { (_, data) -> ((data[17].toInt() and 0xFF) or ((data[18].toInt() and 0xFF) shl 8)) }
             .toSet()
         assertEquals(6, chunkSeqNums.size, "50 bytes at 9 bytes/chunk = 6 unique chunk seqNums")
@@ -1803,7 +1808,7 @@ class MeshLinkTest {
 
         // Same broadcast sent twice
         val msgId = MessageId.random().bytes
-        val broadcastData = WireCodec.encodeBroadcast(
+        val broadcastData = MessagingCodec.encodeBroadcast(
             messageId = msgId,
             origin = peerIdAlice,
             remainingHops = 3u,
@@ -1887,8 +1892,8 @@ class MeshLinkTest {
         transportAlice.linkTo(transportBob)
         transportAlice.linkTo(transportCharlie)
         // Drop all ACKs so transfers stay active
-        transportBob.dropFilter = { data -> data.isNotEmpty() && data[0] == WireCodec.TYPE_CHUNK_ACK }
-        transportCharlie.dropFilter = { data -> data.isNotEmpty() && data[0] == WireCodec.TYPE_CHUNK_ACK }
+        transportBob.dropFilter = { data -> data.isNotEmpty() && data[0] == WireConstants.TYPE_CHUNK_ACK }
+        transportCharlie.dropFilter = { data -> data.isNotEmpty() && data[0] == WireConstants.TYPE_CHUNK_ACK }
 
         val alice = MeshLink(transportAlice, testMeshLinkConfig { requireEncryption = false; bufferTtlMillis = 0L; keepaliveIntervalMillis = 0L }, coroutineContext)
         alice.start()
@@ -1932,7 +1937,7 @@ class MeshLinkTest {
 
         // Send a broadcast to Bob from Alice
         val msgId = MessageId.random().bytes
-        val broadcastData = WireCodec.encodeBroadcast(
+        val broadcastData = MessagingCodec.encodeBroadcast(
             messageId = msgId,
             origin = peerIdAlice,
             remainingHops = 3u,
@@ -1944,7 +1949,7 @@ class MeshLinkTest {
         // Bob should still deliver locally (incoming data still processed)
         // But should NOT re-flood to Charlie since paused
         val reflooded = transportBob.sentData.filter { (peerId, data) ->
-            peerId == peerIdCharlie.toHex() && data.isNotEmpty() && data[0] == WireCodec.TYPE_BROADCAST
+            peerId == peerIdCharlie.toHex() && data.isNotEmpty() && data[0] == WireConstants.TYPE_BROADCAST
         }
         assertEquals(0, reflooded.size, "Paused peer should not re-flood broadcasts")
 
@@ -2002,7 +2007,7 @@ class MeshLinkTest {
         // Drop chunk with seqNum=1 on first attempt only
         var dropCount = 0
         transportAlice.dropFilter = { data ->
-            if (data.isNotEmpty() && data[0] == WireCodec.TYPE_CHUNK) {
+            if (data.isNotEmpty() && data[0] == WireConstants.TYPE_CHUNK) {
                 val seqNum = ((data[17].toInt() and 0xFF) or ((data[18].toInt() and 0xFF) shl 8)).toUShort()
                 if (seqNum == 1.toUShort() && dropCount == 0) {
                     dropCount++
@@ -2208,7 +2213,7 @@ class MeshLinkTest {
         // Send 3 distinct single-chunk messages — dedup capacity is 2
         for (i in 0 until 3) {
             val msgId = MessageId.random().bytes
-            val chunk = WireCodec.encodeChunk(
+            val chunk = ChunkCodec.encodeChunk(
                 messageId = msgId,
                 sequenceNumber = 0u,
                 totalChunks = 1u,
@@ -2226,9 +2231,9 @@ class MeshLinkTest {
         // Actually, to test dedup eviction, we need to replay the EXACT same messageId
         // Let's use a known ID
         val knownId = MessageId.random().bytes
-        val chunk1 = WireCodec.encodeChunk(knownId, 0u, 1u, "first".encodeToByteArray())
-        val chunk2 = WireCodec.encodeChunk(MessageId.random().bytes, 0u, 1u, "second".encodeToByteArray())
-        val chunk3 = WireCodec.encodeChunk(MessageId.random().bytes, 0u, 1u, "third".encodeToByteArray())
+        val chunk1 = ChunkCodec.encodeChunk(knownId, 0u, 1u, "first".encodeToByteArray())
+        val chunk2 = ChunkCodec.encodeChunk(MessageId.random().bytes, 0u, 1u, "second".encodeToByteArray())
+        val chunk3 = ChunkCodec.encodeChunk(MessageId.random().bytes, 0u, 1u, "third".encodeToByteArray())
 
         received.clear()
         transportAlice.receiveData(peerIdBob, chunk1)
@@ -2258,7 +2263,7 @@ class MeshLinkTest {
         val transportBob = VirtualMeshTransport(peerIdBob)
         transportAlice.linkTo(transportBob)
         // Drop all ACKs so transfer never completes
-        transportBob.dropFilter = { data -> data.isNotEmpty() && data[0] == WireCodec.TYPE_CHUNK_ACK }
+        transportBob.dropFilter = { data -> data.isNotEmpty() && data[0] == WireConstants.TYPE_CHUNK_ACK }
 
         val alice = MeshLink(transportAlice, testMeshLinkConfig { requireEncryption = false; bufferTtlMillis = 0L; keepaliveIntervalMillis = 0L }, coroutineContext)
         alice.start()
@@ -2463,7 +2468,7 @@ class MeshLinkTest {
         val msgId = MessageId.random().bytes
         val payloads = listOf("AAA".encodeToByteArray(), "BBB".encodeToByteArray(), "CCC".encodeToByteArray())
         for (seqNum in listOf(0, 2, 1)) { // out of order (but 0 first for totalChunks)
-            val chunk = WireCodec.encodeChunk(
+            val chunk = ChunkCodec.encodeChunk(
                 messageId = msgId,
                 sequenceNumber = seqNum.toUShort(),
                 totalChunks = 3u,
@@ -2489,7 +2494,7 @@ class MeshLinkTest {
         val transportBob = VirtualMeshTransport(peerIdBob)
         transportAlice.linkTo(transportBob)
         // Drop all chunk ACKs so transfers stay active (building up buffer)
-        transportAlice.dropFilter = { data -> data.isNotEmpty() && data[0] == WireCodec.TYPE_CHUNK_ACK }
+        transportAlice.dropFilter = { data -> data.isNotEmpty() && data[0] == WireConstants.TYPE_CHUNK_ACK }
 
         // Small buffer so we hit pressure quickly
         val config = testMeshLinkConfig { requireEncryption = false; bufferCapacity = 200; maxMessageSize = 200; bufferTtlMillis = 0L; keepaliveIntervalMillis = 0L }
@@ -2646,7 +2651,7 @@ class MeshLinkTest {
         val msgId = MessageId.random().bytes
         val destId = ByteArray(12) { (0xD0 + it).toByte() } // some other destination
         bob.addRoute(destId.toHex(), peerIdCharlie.toHex(), 1.0, 1u)
-        val routedData = WireCodec.encodeRoutedMessage(
+        val routedData = MessagingCodec.encodeRoutedMessage(
             messageId = msgId,
             origin = peerIdAlice,
             destination = destId,
@@ -2660,7 +2665,7 @@ class MeshLinkTest {
         // Bob should NOT relay (loop) and NOT deliver (wrong destination)
         assertEquals(0, bobMessages.size, "Should not deliver looped message")
         val relayed = transportBob.sentData.filter { (_, data) ->
-            data.isNotEmpty() && data[0] == WireCodec.TYPE_ROUTED_MESSAGE
+            data.isNotEmpty() && data[0] == WireConstants.TYPE_ROUTED_MESSAGE
         }
         assertEquals(0, relayed.size, "Should not relay message with self in visited list")
 
@@ -2689,7 +2694,7 @@ class MeshLinkTest {
 
         // Send routed message to Charlie (not Bob) with hopLimit=0
         val msgId = MessageId.random().bytes
-        val routedData = WireCodec.encodeRoutedMessage(
+        val routedData = MessagingCodec.encodeRoutedMessage(
             messageId = msgId,
             origin = peerIdAlice,
             destination = peerIdCharlie,
@@ -2705,7 +2710,7 @@ class MeshLinkTest {
 
         // Bob should NOT relay (hop limit exhausted)
         val relayed = transportBob.sentData.filter { (_, data) ->
-            data.isNotEmpty() && data[0] == WireCodec.TYPE_ROUTED_MESSAGE
+            data.isNotEmpty() && data[0] == WireConstants.TYPE_ROUTED_MESSAGE
         }
         assertEquals(0, relayed.size, "Should NOT relay with hopLimit=0")
 
@@ -2777,7 +2782,7 @@ class MeshLinkTest {
         // Send a 500 byte payload (50% of buffer) — outbound transfer stays active
         // Use a drop filter so ACKs never arrive, keeping the transfer active
         transportAlice.dropFilter = { data ->
-            data.isNotEmpty() && data[0] == WireCodec.TYPE_CHUNK_ACK
+            data.isNotEmpty() && data[0] == WireConstants.TYPE_CHUNK_ACK
         }
         alice.send(peerIdBob, ByteArray(500))
         advanceUntilIdle()
@@ -2809,7 +2814,7 @@ class MeshLinkTest {
 
         // Alice sends broadcast with 0 remaining hops
         val msgId = MessageId.random().bytes
-        val broadcastData = WireCodec.encodeBroadcast(
+        val broadcastData = MessagingCodec.encodeBroadcast(
             messageId = msgId,
             origin = peerIdAlice,
             remainingHops = 0u,
@@ -2823,7 +2828,7 @@ class MeshLinkTest {
 
         // But should NOT re-flood
         val reflooded = transportBob.sentData.filter { (_, data) ->
-            data.isNotEmpty() && data[0] == WireCodec.TYPE_BROADCAST
+            data.isNotEmpty() && data[0] == WireConstants.TYPE_BROADCAST
         }
         assertEquals(0, reflooded.size, "Should NOT re-flood with 0 remaining hops")
 
@@ -2895,7 +2900,7 @@ class MeshLinkTest {
 
         // Alice sends routed message to Bob
         val msgId = MessageId.random().bytes
-        val routedData = WireCodec.encodeRoutedMessage(
+        val routedData = MessagingCodec.encodeRoutedMessage(
             messageId = msgId,
             origin = peerIdAlice,
             destination = peerIdBob,
@@ -2911,10 +2916,10 @@ class MeshLinkTest {
 
         // Bob should send a delivery_ack back to Alice
         val acks = transportBob.sentData.filter { (_, data) ->
-            data.isNotEmpty() && data[0] == WireCodec.TYPE_DELIVERY_ACK
+            data.isNotEmpty() && data[0] == WireConstants.TYPE_DELIVERY_ACK
         }
         assertEquals(1, acks.size, "Should send delivery ACK back to origin")
-        val ack = WireCodec.decodeDeliveryAck(acks[0].second)
+        val ack = MessagingCodec.decodeDeliveryAck(acks[0].second)
         assertContentEquals(msgId, ack.messageId)
         assertContentEquals(peerIdBob, ack.recipientId)
 
@@ -2945,7 +2950,7 @@ class MeshLinkTest {
 
         // Alice sends routed message to Dave through Bob
         val msgId = MessageId.random().bytes
-        val routedData = WireCodec.encodeRoutedMessage(
+        val routedData = MessagingCodec.encodeRoutedMessage(
             messageId = msgId,
             origin = peerIdAlice,
             destination = peerIdDave,
@@ -2958,10 +2963,10 @@ class MeshLinkTest {
 
         // Bob should relay to Charlie (via routing table)
         val relayed = transportBob.sentData.filter { (_, data) ->
-            data.isNotEmpty() && data[0] == WireCodec.TYPE_ROUTED_MESSAGE
+            data.isNotEmpty() && data[0] == WireConstants.TYPE_ROUTED_MESSAGE
         }
         assertEquals(1, relayed.size, "Bob should relay via routing table to Charlie")
-        val relayedMsg = WireCodec.decodeRoutedMessage(relayed[0].second)
+        val relayedMsg = MessagingCodec.decodeRoutedMessage(relayed[0].second)
         assertContentEquals(peerIdDave, relayedMsg.destination)
 
         bob.stop()
@@ -3213,7 +3218,7 @@ class MeshLinkTest {
         advanceUntilIdle()
 
         // Send truncated chunk (type byte + 5 random bytes, far less than 21-byte header)
-        val truncated = byteArrayOf(WireCodec.TYPE_CHUNK) + ByteArray(5)
+        val truncated = byteArrayOf(WireConstants.TYPE_CHUNK) + ByteArray(5)
         transportAlice.receiveData(peerIdBob, truncated)
         advanceUntilIdle()
 
@@ -3372,7 +3377,7 @@ class MeshLinkTest {
         advanceUntilIdle()
 
         // Simulate incoming broadcast after stop — should not crash
-        val broadcastData = byteArrayOf(WireCodec.TYPE_BROADCAST) + ByteArray(33)
+        val broadcastData = byteArrayOf(WireConstants.TYPE_BROADCAST) + ByteArray(33)
         transportAlice.receiveData(peerIdBob, broadcastData)
         advanceUntilIdle()
 
@@ -3935,7 +3940,7 @@ class MeshLinkTest {
         advanceUntilIdle()
 
         // First message with counter=5 should be accepted
-        val msg1 = WireCodec.encodeRoutedMessage(
+        val msg1 = MessagingCodec.encodeRoutedMessage(
             messageId = MessageId.random().bytes,
             origin = peerIdAlice,
             destination = peerIdBob,
@@ -3948,7 +3953,7 @@ class MeshLinkTest {
         advanceUntilIdle()
 
         // Second message with SAME counter=5 but different messageId should be rejected
-        val msg2 = WireCodec.encodeRoutedMessage(
+        val msg2 = MessagingCodec.encodeRoutedMessage(
             messageId = MessageId.random().bytes,
             origin = peerIdAlice,
             destination = peerIdBob,
@@ -3961,7 +3966,7 @@ class MeshLinkTest {
         advanceUntilIdle()
 
         // Third message with counter=6 should be accepted
-        val msg3 = WireCodec.encodeRoutedMessage(
+        val msg3 = MessagingCodec.encodeRoutedMessage(
             messageId = MessageId.random().bytes,
             origin = peerIdAlice,
             destination = peerIdBob,
@@ -3996,7 +4001,7 @@ class MeshLinkTest {
         advanceUntilIdle()
 
         // Message with counter=0 (legacy/unprotected) should be accepted
-        val msg = WireCodec.encodeRoutedMessage(
+        val msg = MessagingCodec.encodeRoutedMessage(
             messageId = MessageId.random().bytes,
             origin = peerIdAlice,
             destination = peerIdBob,
@@ -4042,7 +4047,7 @@ class MeshLinkTest {
         advanceUntilIdle()
 
         // Inject a routed message into Bob from "Alice" destined for Charlie with counter=7
-        val msg = WireCodec.encodeRoutedMessage(
+        val msg = MessagingCodec.encodeRoutedMessage(
             messageId = MessageId.random().bytes,
             origin = peerIdAlice,
             destination = peerIdCharlie,
@@ -4059,7 +4064,7 @@ class MeshLinkTest {
         assertContentEquals("relayed".encodeToByteArray(), received[0].payload)
 
         // Now replay counter=7 directly to Charlie — should be rejected
-        val replayMsg = WireCodec.encodeRoutedMessage(
+        val replayMsg = MessagingCodec.encodeRoutedMessage(
             messageId = MessageId.random().bytes,
             origin = peerIdAlice,
             destination = peerIdCharlie,
@@ -4245,7 +4250,7 @@ class MeshLinkTest {
         val aliceSealer = io.meshlink.crypto.NoiseKSealer(aliceCrypto)
         val sealedPayload = aliceSealer.seal(charlie.localPublicKey!!, "routed secret".encodeToByteArray())
 
-        val msg = WireCodec.encodeRoutedMessage(
+        val msg = MessagingCodec.encodeRoutedMessage(
             messageId = MessageId.random().bytes,
             origin = peerIdAlice,
             destination = peerIdCharlie,
@@ -4290,7 +4295,7 @@ class MeshLinkTest {
         val aliceSealer = io.meshlink.crypto.NoiseKSealer(aliceCrypto)
         val sealedPayload = aliceSealer.seal(charlie.localPublicKey!!, "opaque".encodeToByteArray())
 
-        val msg = WireCodec.encodeRoutedMessage(
+        val msg = MessagingCodec.encodeRoutedMessage(
             messageId = MessageId.random().bytes,
             origin = peerIdAlice,
             destination = peerIdCharlie,
@@ -4341,7 +4346,7 @@ class MeshLinkTest {
         // tampered direct message that fails E2E decryption.
         val corrupted = ByteArray(64) { it.toByte() }
         val messageId = MessageId.random().bytes
-        val chunk = WireCodec.encodeChunk(
+        val chunk = ChunkCodec.encodeChunk(
             messageId = messageId,
             sequenceNumber = 0u,
             totalChunks = 1u,
@@ -4491,7 +4496,7 @@ class MeshLinkTest {
         val originId = ByteArray(12) { 0x42 }
         val destId = peerIdAlice
         repeat(5) { i ->
-            val msg = WireCodec.encodeRoutedMessage(
+            val msg = MessagingCodec.encodeRoutedMessage(
                 messageId = ByteArray(16) { (i + 1).toByte() },
                 origin = originId,
                 destination = destId,
@@ -4528,7 +4533,7 @@ class MeshLinkTest {
 
         val originId = ByteArray(12) { 0x43 }
         repeat(3) { i ->
-            val msg = WireCodec.encodeRoutedMessage(
+            val msg = MessagingCodec.encodeRoutedMessage(
                 messageId = ByteArray(16) { (i + 1).toByte() },
                 origin = originId,
                 destination = peerIdAlice,
@@ -4840,7 +4845,7 @@ class MeshLinkTest {
 
         // Bob should NOT have forwarded the relay (it's paused, message is queued)
         val routedSentDuringPause = transportB.sentData.drop(sentBefore).count { (_, data) ->
-            data[0] == WireCodec.TYPE_ROUTED_MESSAGE
+            data[0] == WireConstants.TYPE_ROUTED_MESSAGE
         }
         assertEquals(0, routedSentDuringPause,
             "Bob should not relay while paused")
@@ -4850,7 +4855,7 @@ class MeshLinkTest {
         advanceUntilIdle()
 
         val routedSentAfterResume = transportB.sentData.drop(sentBefore).count { (_, data) ->
-            data[0] == WireCodec.TYPE_ROUTED_MESSAGE
+            data[0] == WireConstants.TYPE_ROUTED_MESSAGE
         }
         assertTrue(routedSentAfterResume > 0,
             "Resume should flush queued relay messages")
@@ -4926,7 +4931,7 @@ class MeshLinkTest {
         val confirmationCount = confirmations.size
 
         // Now inject a LATE delivery ACK for the same messageId
-        val lateAck = WireCodec.encodeDeliveryAck(
+        val lateAck = MessagingCodec.encodeDeliveryAck(
             messageId = confirmedId.bytes,
             recipientId = peerIdBob,
         )
@@ -4974,7 +4979,7 @@ class MeshLinkTest {
 
         // Manually inject a broadcast with remainingHops=1 into Bob
         val msgId1 = MessageId.random()
-        val broadcast1 = WireCodec.encodeBroadcast(
+        val broadcast1 = MessagingCodec.encodeBroadcast(
             messageId = msgId1.bytes,
             origin = peerIdAlice,
             remainingHops = 1u,
@@ -4991,7 +4996,7 @@ class MeshLinkTest {
 
         // Now inject broadcast with remainingHops=0 → Bob receives but does NOT re-flood
         val msgId2 = MessageId.random()
-        val broadcast2 = WireCodec.encodeBroadcast(
+        val broadcast2 = MessagingCodec.encodeBroadcast(
             messageId = msgId2.bytes,
             origin = peerIdAlice,
             remainingHops = 0u,
@@ -5099,11 +5104,11 @@ class MeshLinkTest {
         advanceUntilIdle()
 
         // Verify broadcast was sent
-        val sent = transport.sentData.filter { it.second[0] == WireCodec.TYPE_BROADCAST }
+        val sent = transport.sentData.filter { it.second[0] == WireConstants.TYPE_BROADCAST }
         assertEquals(1, sent.size)
 
         // Decode the broadcast — should now include a signature field
-        val broadcast = WireCodec.decodeBroadcast(sent[0].second)
+        val broadcast = MessagingCodec.decodeBroadcast(sent[0].second)
         assertTrue(broadcast.signature.isNotEmpty(), "Broadcast should contain Ed25519 signature")
         assertEquals(64, broadcast.signature.size, "Ed25519 signature must be 64 bytes")
 
@@ -5129,7 +5134,7 @@ class MeshLinkTest {
         advanceUntilIdle()
 
         // Build a broadcast with a forged (random) signature
-        val forgedBroadcast = WireCodec.encodeBroadcast(
+        val forgedBroadcast = MessagingCodec.encodeBroadcast(
             messageId = MessageId.random().bytes,
             origin = peerIdAlice,
             remainingHops = 3u,
@@ -5267,10 +5272,10 @@ class MeshLinkTest {
         assertTrue(received.isNotEmpty(), "Charlie should receive the routed message")
 
         // Without crypto, delivery ACKs are sent but without signatures
-        val acks = transportC.sentData.filter { it.second[0] == WireCodec.TYPE_DELIVERY_ACK }
+        val acks = transportC.sentData.filter { it.second[0] == WireConstants.TYPE_DELIVERY_ACK }
         assertTrue(acks.isNotEmpty(), "Charlie should send delivery ACK for routed message")
 
-        val ack = WireCodec.decodeDeliveryAck(acks[0].second)
+        val ack = MessagingCodec.decodeDeliveryAck(acks[0].second)
         // ACK signature is empty when no CryptoProvider is configured
         assertEquals(0, ack.signature.size, "No crypto → empty signature")
 
@@ -5302,9 +5307,9 @@ class MeshLinkTest {
         val job = launch { alice.deliveryConfirmations.collect { confirmations.add(it) } }
 
         // Forge a delivery ACK with the correct messageId but invalid signature
-        val sentRouted = transportA.sentData.filter { it.second[0] == WireCodec.TYPE_ROUTED_MESSAGE }
-        val routed = WireCodec.decodeRoutedMessage(sentRouted[0].second)
-        val forgedAck = WireCodec.encodeDeliveryAck(
+        val sentRouted = transportA.sentData.filter { it.second[0] == WireConstants.TYPE_ROUTED_MESSAGE }
+        val routed = MessagingCodec.decodeRoutedMessage(sentRouted[0].second)
+        val forgedAck = MessagingCodec.encodeDeliveryAck(
             messageId = routed.messageId,
             recipientId = peerIdCharlie,
             signature = ByteArray(64) { 0xFF.toByte() },
@@ -5347,7 +5352,7 @@ class MeshLinkTest {
         // Inject 10 routed messages destined for Bob (more than capacity of 5)
         val peerIdSender = ByteArray(12) { (0xCC.toByte() + it).toByte() }
         for (i in 0 until 10) {
-            val msg = WireCodec.encodeRoutedMessage(
+            val msg = MessagingCodec.encodeRoutedMessage(
                 messageId = MessageId.random().bytes,
                 origin = peerIdSender,
                 destination = peerIdBob,
@@ -5366,12 +5371,12 @@ class MeshLinkTest {
 
         // Check that exactly 5 routed messages were sent (not 10)
         val relayed = transportA.sentData.filter {
-            it.second.isNotEmpty() && it.second[0] == WireCodec.TYPE_ROUTED_MESSAGE
+            it.second.isNotEmpty() && it.second[0] == WireConstants.TYPE_ROUTED_MESSAGE
         }
         assertEquals(5, relayed.size, "Only capacity-worth of relay messages should be flushed")
 
         // Verify the 5 most recent messages were kept (msg5..msg9)
-        val payloads = relayed.map { WireCodec.decodeRoutedMessage(it.second).payload.decodeToString() }
+        val payloads = relayed.map { MessagingCodec.decodeRoutedMessage(it.second).payload.decodeToString() }
         for (i in 5 until 10) {
             assertTrue("msg$i" in payloads, "msg$i should be in the flushed relay queue")
         }
@@ -5408,7 +5413,7 @@ class MeshLinkTest {
         alice.pause()
         val peerIdSender = ByteArray(12) { (0xCC.toByte() + it).toByte() }
         for (i in 0 until 3) {
-            val msg = WireCodec.encodeRoutedMessage(
+            val msg = MessagingCodec.encodeRoutedMessage(
                 messageId = MessageId.random().bytes,
                 origin = peerIdSender,
                 destination = peerIdBob,
@@ -5433,7 +5438,7 @@ class MeshLinkTest {
         advanceUntilIdle()
 
         val relayed = transportA.sentData.filter {
-            it.second.isNotEmpty() && it.second[0] == WireCodec.TYPE_ROUTED_MESSAGE
+            it.second.isNotEmpty() && it.second[0] == WireConstants.TYPE_ROUTED_MESSAGE
         }
         assertEquals(0, relayed.size, "Relay queue should be empty after shedding")
 
@@ -5458,7 +5463,7 @@ class MeshLinkTest {
         alice.pause()
         val peerIdSender = ByteArray(12) { (0xCC.toByte() + it).toByte() }
         for (i in 0 until 3) {
-            val msg = WireCodec.encodeRoutedMessage(
+            val msg = MessagingCodec.encodeRoutedMessage(
                 messageId = MessageId.random().bytes,
                 origin = peerIdSender,
                 destination = peerIdBob,
@@ -5522,7 +5527,7 @@ class MeshLinkTest {
         // Inject a routed message with hopLimit=0 (already exhausted)
         val peerIdSender = ByteArray(12) { (0xCC.toByte() + it).toByte() }
         val peerIdTarget = ByteArray(12) { (0xDD.toByte() + it).toByte() }
-        val msg = WireCodec.encodeRoutedMessage(
+        val msg = MessagingCodec.encodeRoutedMessage(
             messageId = MessageId.random().bytes,
             origin = peerIdSender,
             destination = peerIdTarget,
@@ -5554,7 +5559,7 @@ class MeshLinkTest {
         // Inject a routed message where Alice is already in the visited list (loop)
         val peerIdSender = ByteArray(12) { (0xCC.toByte() + it).toByte() }
         val peerIdTarget = ByteArray(12) { (0xDD.toByte() + it).toByte() }
-        val msg = WireCodec.encodeRoutedMessage(
+        val msg = MessagingCodec.encodeRoutedMessage(
             messageId = MessageId.random().bytes,
             origin = peerIdSender,
             destination = peerIdTarget,
@@ -5587,7 +5592,7 @@ class MeshLinkTest {
         val peerIdTarget = ByteArray(12) { (0xFF.toByte() + it).toByte() }
 
         // First message with replayCounter=1 — accepted
-        val msg1 = WireCodec.encodeRoutedMessage(
+        val msg1 = MessagingCodec.encodeRoutedMessage(
             messageId = MessageId.random().bytes,
             origin = peerIdSender,
             destination = peerIdTarget,
@@ -5600,7 +5605,7 @@ class MeshLinkTest {
         advanceUntilIdle()
 
         // Second message with same replayCounter=1 but different messageId — replay!
-        val msg2 = WireCodec.encodeRoutedMessage(
+        val msg2 = MessagingCodec.encodeRoutedMessage(
             messageId = MessageId.random().bytes,
             origin = peerIdSender,
             destination = peerIdTarget,
@@ -5632,7 +5637,7 @@ class MeshLinkTest {
         advanceUntilIdle()
 
         // Inject truncated routed message (valid type byte but too short)
-        val malformed = byteArrayOf(WireCodec.TYPE_ROUTED_MESSAGE) + ByteArray(5)
+        val malformed = byteArrayOf(WireConstants.TYPE_ROUTED_MESSAGE) + ByteArray(5)
         transportA.receiveData(peerIdBob, malformed)
         advanceUntilIdle()
 
@@ -5697,7 +5702,7 @@ class MeshLinkTest {
 
         // Send 3 routed messages from same origin — 3rd should be rate-limited
         for (i in 1..3) {
-            val msg = WireCodec.encodeRoutedMessage(
+            val msg = MessagingCodec.encodeRoutedMessage(
                 messageId = MessageId.random().bytes,
                 origin = peerIdSender,
                 destination = peerIdAlice, // Alice is the destination
@@ -5796,7 +5801,7 @@ class MeshLinkTest {
         advanceUntilIdle()
 
         // Now re-inject the same chunk data (simulate relay retransmit)
-        val sentChunks = transportA.sentData.filter { it.second[0] == WireCodec.TYPE_CHUNK }
+        val sentChunks = transportA.sentData.filter { it.second[0] == WireConstants.TYPE_CHUNK }
         assertTrue(sentChunks.isNotEmpty(), "Should have sent at least one chunk")
 
         for ((_, chunkData) in sentChunks) {
@@ -5834,7 +5839,7 @@ class MeshLinkTest {
         // Inject partial chunks (3 of 5, each 20 bytes = 60 bytes > 50% of 100)
         val msgId = MessageId.random().bytes
         for (seq in 0 until 3) {
-            val chunk = WireCodec.encodeChunk(
+            val chunk = ChunkCodec.encodeChunk(
                 messageId = msgId,
                 sequenceNumber = seq.toUShort(),
                 totalChunks = 5u,
@@ -5845,7 +5850,7 @@ class MeshLinkTest {
         }
 
         // Verify reassembly data is stored (chunk ACKs prove chunks were processed)
-        val acks = transportBob.sentData.filter { it.second[0] == WireCodec.TYPE_CHUNK_ACK }
+        val acks = transportBob.sentData.filter { it.second[0] == WireConstants.TYPE_CHUNK_ACK }
         assertEquals(3, acks.size, "Bob should have sent 3 chunk ACKs")
 
         val healthBefore = bob.meshHealth()
@@ -6038,7 +6043,7 @@ class MeshLinkTest {
 
         // Inject a delivery ACK for a messageId that Alice never sent (orphaned)
         val fakeMessageId = MessageId.random().bytes
-        val ackData = WireCodec.encodeDeliveryAck(
+        val ackData = MessagingCodec.encodeDeliveryAck(
             messageId = fakeMessageId,
             recipientId = peerIdAlice,
         )
@@ -6060,7 +6065,7 @@ class MeshLinkTest {
         val transportB = VirtualMeshTransport(peerIdBob)
         transportA.linkTo(transportB)
         // Drop chunk ACKs so transfer stays in-flight
-        transportB.dropFilter = { data -> data[0] == WireCodec.TYPE_CHUNK_ACK }
+        transportB.dropFilter = { data -> data[0] == WireConstants.TYPE_CHUNK_ACK }
         val alice = MeshLink(transportA, testMeshLinkConfig { requireEncryption = false; bufferTtlMillis = 0L; keepaliveIntervalMillis = 0L }, coroutineContext, clock = { now })
         alice.start()
         advanceUntilIdle()
@@ -6083,10 +6088,10 @@ class MeshLinkTest {
         assertEquals(1, swept, "Should sweep 1 stale transfer")
 
         // Now inject a late delivery ACK for the swept message
-        val sentChunks = transportA.sentData.filter { it.second[0] == WireCodec.TYPE_CHUNK }
+        val sentChunks = transportA.sentData.filter { it.second[0] == WireConstants.TYPE_CHUNK }
         assertTrue(sentChunks.isNotEmpty())
-        val firstChunk = WireCodec.decodeChunk(sentChunks[0].second)
-        val lateAck = WireCodec.encodeDeliveryAck(
+        val firstChunk = ChunkCodec.decodeChunk(sentChunks[0].second)
+        val lateAck = MessagingCodec.encodeDeliveryAck(
             messageId = firstChunk.messageId,
             recipientId = peerIdBob,
         )
@@ -6118,7 +6123,7 @@ class MeshLinkTest {
         val transportB = VirtualMeshTransport(peerIdBob)
         transportA.linkTo(transportB)
         // Drop ALL chunk ACKs so transfer stays in-flight forever
-        transportB.dropFilter = { data -> data[0] == WireCodec.TYPE_CHUNK_ACK }
+        transportB.dropFilter = { data -> data[0] == WireConstants.TYPE_CHUNK_ACK }
         val alice = MeshLink(transportA, testMeshLinkConfig { requireEncryption = false; bufferTtlMillis = 0L; keepaliveIntervalMillis = 0L }, coroutineContext, clock = { now })
         alice.start()
         advanceUntilIdle()
@@ -6227,11 +6232,11 @@ class MeshLinkTest {
 
         // Manually inject partial chunks (2 of 5) to create incomplete reassembly
         val msgId = MessageId.random().bytes
-        val chunk0 = WireCodec.encodeChunk(
+        val chunk0 = ChunkCodec.encodeChunk(
             messageId = msgId, sequenceNumber = 0u, totalChunks = 5u,
             payload = ByteArray(30) { 0xAA.toByte() },
         )
-        val chunk1 = WireCodec.encodeChunk(
+        val chunk1 = ChunkCodec.encodeChunk(
             messageId = msgId, sequenceNumber = 1u, totalChunks = 5u,
             payload = ByteArray(30) { 0xBB.toByte() },
         )
@@ -6282,11 +6287,11 @@ class MeshLinkTest {
         advanceUntilIdle()
 
         // Get the messageId from the sent routed message
-        val sentRouted = transportA.sentData.filter { it.second[0] == WireCodec.TYPE_ROUTED_MESSAGE }
-        val routed = WireCodec.decodeRoutedMessage(sentRouted[0].second)
+        val sentRouted = transportA.sentData.filter { it.second[0] == WireConstants.TYPE_ROUTED_MESSAGE }
+        val routed = MessagingCodec.decodeRoutedMessage(sentRouted[0].second)
 
         // Send ACK with EMPTY signature (no crypto fields)
-        val unsignedAck = WireCodec.encodeDeliveryAck(
+        val unsignedAck = MessagingCodec.encodeDeliveryAck(
             messageId = routed.messageId,
             recipientId = peerIdC,
         )
@@ -6318,7 +6323,7 @@ class MeshLinkTest {
 
         // Inject chunk ACK for unknown/untracked messageId → legacy fallback (line 768)
         val unknownMsgId = MessageId.random().bytes
-        val chunkAck = WireCodec.encodeChunkAck(
+        val chunkAck = ChunkCodec.encodeChunkAck(
             messageId = unknownMsgId,
             ackSequence = 0u,
             sackBitmask = 0uL,
@@ -6426,7 +6431,7 @@ class MeshLinkTest {
         advanceUntilIdle()
 
         // Inject unsigned broadcast (empty signature) from Alice
-        val unsignedBroadcast = WireCodec.encodeBroadcast(
+        val unsignedBroadcast = MessagingCodec.encodeBroadcast(
             messageId = MessageId.random().bytes,
             origin = peerIdAlice,
             remainingHops = 3u,
@@ -6506,7 +6511,7 @@ class MeshLinkTest {
 
         // Same broadcast (same messageId) arriving from two different peers
         val msgId = MessageId.random().bytes
-        val broadcast = WireCodec.encodeBroadcast(
+        val broadcast = MessagingCodec.encodeBroadcast(
             messageId = msgId,
             origin = peerIdBob,
             remainingHops = 3u,
@@ -6567,7 +6572,7 @@ class MeshLinkTest {
 
         // Verify Bob did NOT relay (no routed messages through Bob)
         val bobRelayed = tB.sentData.filter { (_, data) ->
-            data.isNotEmpty() && data[0] == WireCodec.TYPE_ROUTED_MESSAGE
+            data.isNotEmpty() && data[0] == WireConstants.TYPE_ROUTED_MESSAGE
         }
         assertEquals(0, bobRelayed.size, "Bob should not have relayed — direct path used")
 
@@ -6604,7 +6609,7 @@ class MeshLinkTest {
         // Bob should NOT have sent any delivery ACKs to third parties
         // (only chunk ACKs back to Alice, plus the delivery ACK to Alice)
         val bobDeliveryAcks = transportB.sentData.filter { (dest, data) ->
-            data.isNotEmpty() && data[0] == WireCodec.TYPE_DELIVERY_ACK &&
+            data.isNotEmpty() && data[0] == WireConstants.TYPE_DELIVERY_ACK &&
                 dest != peerIdAlice.toHex()
         }
         assertEquals(0, bobDeliveryAcks.size,
@@ -6771,7 +6776,7 @@ class MeshLinkTest {
 
         // Inject routed message with hopLimit=1 destined for Charlie
         val msgId = MessageId.random().bytes
-        val routedMsg = WireCodec.encodeRoutedMessage(
+        val routedMsg = MessagingCodec.encodeRoutedMessage(
             messageId = msgId,
             origin = peerIdAlice,
             destination = peerIdC,
@@ -6894,7 +6899,7 @@ class MeshLinkTest {
         val transportB = VirtualMeshTransport(peerIdBob)
         transportA.linkTo(transportB)
         // Drop chunk ACKs so transfer stays in outboundTransfers (buffer used)
-        transportB.dropFilter = { data -> data[0] == WireCodec.TYPE_CHUNK_ACK }
+        transportB.dropFilter = { data -> data[0] == WireConstants.TYPE_CHUNK_ACK }
         val alice = MeshLink(
             transportA,
             testMeshLinkConfig {
@@ -6930,7 +6935,7 @@ class MeshLinkTest {
         val transportB = VirtualMeshTransport(peerIdBob)
         transportA.linkTo(transportB)
         // Drop ALL chunk ACKs so transfer stays forever in-flight
-        transportB.dropFilter = { data -> data[0] == WireCodec.TYPE_CHUNK_ACK }
+        transportB.dropFilter = { data -> data[0] == WireConstants.TYPE_CHUNK_ACK }
         val alice = MeshLink(transportA, testMeshLinkConfig { requireEncryption = false; mtu = 50; bufferTtlMillis = 0L; keepaliveIntervalMillis = 0L }, coroutineContext, clock = { now })
         alice.start()
         advanceUntilIdle()
@@ -7195,7 +7200,7 @@ class MeshLinkTest {
         // Handshake messages should have been exchanged (3 messages: msg1, msg2, msg3)
         // Verify handshake wire format messages were sent
         val handshakeMessages = transportAlice.sentData.filter { (_, data) ->
-            data.isNotEmpty() && data[0] == WireCodec.TYPE_HANDSHAKE
+            data.isNotEmpty() && data[0] == WireConstants.TYPE_HANDSHAKE
         }
         assertTrue(handshakeMessages.isNotEmpty(),
             "Handshake messages should have been sent after discovery")
@@ -7260,7 +7265,7 @@ class MeshLinkTest {
         val bob = MeshLink(transportBob, testMeshLinkConfig { requireEncryption = false; mtu = 30 }, coroutineContext)
 
         // Drop ACKs from Bob so Alice's transfer stays incomplete
-        transportBob.dropFilter = { data -> data.isNotEmpty() && data[0] == WireCodec.TYPE_CHUNK_ACK }
+        transportBob.dropFilter = { data -> data.isNotEmpty() && data[0] == WireConstants.TYPE_CHUNK_ACK }
 
         alice.start(); bob.start()
         testScheduler.advanceTimeBy(1L)
@@ -7291,7 +7296,7 @@ class MeshLinkTest {
 
         // Alice should resume sending remaining chunks
         val chunksAfterReconnect = transportAlice.sentData.filter { (_, data) ->
-            data.isNotEmpty() && data[0] == WireCodec.TYPE_CHUNK
+            data.isNotEmpty() && data[0] == WireConstants.TYPE_CHUNK
         }.size
 
         alice.stop(); bob.stop()
@@ -7311,8 +7316,8 @@ class MeshLinkTest {
         transportAlice.linkTo(transportCharlie)
 
         // Drop ACKs so transfers stay in-progress
-        transportBob.dropFilter = { data -> data.isNotEmpty() && data[0] == WireCodec.TYPE_CHUNK_ACK }
-        transportCharlie.dropFilter = { data -> data.isNotEmpty() && data[0] == WireCodec.TYPE_CHUNK_ACK }
+        transportBob.dropFilter = { data -> data.isNotEmpty() && data[0] == WireConstants.TYPE_CHUNK_ACK }
+        transportCharlie.dropFilter = { data -> data.isNotEmpty() && data[0] == WireConstants.TYPE_CHUNK_ACK }
 
         val alice = MeshLink(transportAlice, testMeshLinkConfig { requireEncryption = false; mtu = 30 }, coroutineContext)
         val bob = MeshLink(transportBob, testMeshLinkConfig { requireEncryption = false; mtu = 30 }, coroutineContext)
@@ -7334,10 +7339,10 @@ class MeshLinkTest {
 
         // Both peers should have received chunks
         val toBob = transportAlice.sentData.filter { (peer, data) ->
-            peer == peerIdBob.toHex() && data.isNotEmpty() && data[0] == WireCodec.TYPE_CHUNK
+            peer == peerIdBob.toHex() && data.isNotEmpty() && data[0] == WireConstants.TYPE_CHUNK
         }.size
         val toCharlie = transportAlice.sentData.filter { (peer, data) ->
-            peer == peerIdCharlie.toHex() && data.isNotEmpty() && data[0] == WireCodec.TYPE_CHUNK
+            peer == peerIdCharlie.toHex() && data.isNotEmpty() && data[0] == WireConstants.TYPE_CHUNK
         }.size
 
         alice.stop(); bob.stop(); charlie.stop()
@@ -7385,7 +7390,7 @@ class MeshLinkTest {
 
         // Verify Bob did not send any broadcast to Charlie
         val bobBroadcastsToCharlie = transportBob.sentData.filter { (peerId, data) ->
-            peerId == peerIdCharlie.toHex() && data.isNotEmpty() && data[0] == WireCodec.TYPE_BROADCAST
+            peerId == peerIdCharlie.toHex() && data.isNotEmpty() && data[0] == WireConstants.TYPE_BROADCAST
         }
         assertEquals(0, bobBroadcastsToCharlie.size, "Bob should not forward broadcast with remainingHops=0")
 
@@ -7426,10 +7431,10 @@ class MeshLinkTest {
 
         // Inspect the wire data Bob forwarded to Charlie
         val bobBroadcastsToCharlie = transportBob.sentData.filter { (peerId, data) ->
-            peerId == peerIdCharlie.toHex() && data.isNotEmpty() && data[0] == WireCodec.TYPE_BROADCAST
+            peerId == peerIdCharlie.toHex() && data.isNotEmpty() && data[0] == WireConstants.TYPE_BROADCAST
         }
         assertEquals(1, bobBroadcastsToCharlie.size, "Bob should forward to Charlie")
-        val relayed = WireCodec.decodeBroadcast(bobBroadcastsToCharlie[0].second)
+        val relayed = MessagingCodec.decodeBroadcast(bobBroadcastsToCharlie[0].second)
         assertEquals(1u.toUByte(), relayed.remainingHops, "remainingHops should be decremented from 2 to 1")
 
         collector.cancel()
@@ -7470,10 +7475,10 @@ class MeshLinkTest {
 
         // Bob should clamp: min(5-1, 1) = 1 (broadcastTtl=1)
         val bobBroadcastsToCharlie = transportBob.sentData.filter { (peerId, data) ->
-            peerId == peerIdCharlie.toHex() && data.isNotEmpty() && data[0] == WireCodec.TYPE_BROADCAST
+            peerId == peerIdCharlie.toHex() && data.isNotEmpty() && data[0] == WireConstants.TYPE_BROADCAST
         }
         assertEquals(1, bobBroadcastsToCharlie.size, "Bob should forward to Charlie")
-        val relayed = WireCodec.decodeBroadcast(bobBroadcastsToCharlie[0].second)
+        val relayed = MessagingCodec.decodeBroadcast(bobBroadcastsToCharlie[0].second)
         assertEquals(1u.toUByte(), relayed.remainingHops,
             "remainingHops should be clamped to Bob's broadcastTtl=1 (not 4)")
 
@@ -7503,7 +7508,7 @@ class MeshLinkTest {
         testScheduler.advanceTimeBy(200L)
 
         val keepalives = transport.sentData.filter { (_, data) ->
-            data.isNotEmpty() && data[0] == WireCodec.TYPE_KEEPALIVE
+            data.isNotEmpty() && data[0] == WireConstants.TYPE_KEEPALIVE
         }
 
         alice.stop()
@@ -7528,7 +7533,7 @@ class MeshLinkTest {
         testScheduler.advanceTimeBy(1L)
 
         // Simulate receiving a keepalive from Bob
-        val keepaliveFrame = WireCodec.encodeKeepalive(timestampMillis = 1_700_000_000_000uL)
+        val keepaliveFrame = ControlCodec.encodeKeepalive(timestampMillis = 1_700_000_000_000uL)
         transport.receiveData(peerIdBob, keepaliveFrame)
         testScheduler.advanceTimeBy(1L)
 

@@ -37,8 +37,12 @@ import io.meshlink.util.PayloadEnvelope
 import io.meshlink.util.RateLimitPolicy
 import io.meshlink.util.toHex
 import io.meshlink.util.toKey
+import io.meshlink.wire.ChunkCodec
+import io.meshlink.wire.ControlCodec
+import io.meshlink.wire.MessagingCodec
 import io.meshlink.wire.RotationAnnouncement
-import io.meshlink.wire.WireCodec
+import io.meshlink.wire.RoutingCodec
+import io.meshlink.wire.WireConstants
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -179,11 +183,11 @@ internal class MeshEngine(
         val frame = decryptTransportFrame(fromPeerId, data) ?: return
         if (frame.isEmpty()) return
 
-        val preAuthAllowed = frame[0] == WireCodec.TYPE_HANDSHAKE ||
-            frame[0] == WireCodec.TYPE_KEEPALIVE ||
-            frame[0] == WireCodec.TYPE_ROUTED_MESSAGE ||
-            frame[0] == WireCodec.TYPE_BROADCAST ||
-            frame[0] == WireCodec.TYPE_ROTATION
+        val preAuthAllowed = frame[0] == WireConstants.TYPE_HANDSHAKE ||
+            frame[0] == WireConstants.TYPE_KEEPALIVE ||
+            frame[0] == WireConstants.TYPE_ROUTED_MESSAGE ||
+            frame[0] == WireConstants.TYPE_BROADCAST ||
+            frame[0] == WireConstants.TYPE_ROTATION
         if (securityEngine != null && !preAuthAllowed) {
             if (!securityEngine.isHandshakeComplete(fromPeerId)) {
                 diagnosticSink.emit(
@@ -199,18 +203,18 @@ internal class MeshEngine(
 
         try {
             when (frame[0]) {
-                WireCodec.TYPE_HANDSHAKE -> handleHandshake(fromPeerId, frame)
-                WireCodec.TYPE_CHUNK -> handleChunk(fromPeerId, frame)
-                WireCodec.TYPE_CHUNK_ACK -> handleChunkAck(frame)
-                WireCodec.TYPE_BROADCAST -> handleBroadcast(fromPeerId, frame)
-                WireCodec.TYPE_HELLO -> handleHello(fromPeerId, frame)
-                WireCodec.TYPE_UPDATE -> handleUpdate(fromPeerId, frame)
-                WireCodec.TYPE_ROUTED_MESSAGE -> handleRoutedMessage(fromPeerId, frame)
-                WireCodec.TYPE_DELIVERY_ACK -> handleDeliveryAck(frame)
-                WireCodec.TYPE_RESUME_REQUEST -> handleResumeRequest(frame)
-                WireCodec.TYPE_KEEPALIVE -> handleKeepalive(fromPeerId, frame)
-                WireCodec.TYPE_NACK -> { /* NACK received — no-op for now */ }
-                WireCodec.TYPE_ROTATION -> handleRotationAnnouncement(fromPeerId, frame)
+                WireConstants.TYPE_HANDSHAKE -> handleHandshake(fromPeerId, frame)
+                WireConstants.TYPE_CHUNK -> handleChunk(fromPeerId, frame)
+                WireConstants.TYPE_CHUNK_ACK -> handleChunkAck(frame)
+                WireConstants.TYPE_BROADCAST -> handleBroadcast(fromPeerId, frame)
+                WireConstants.TYPE_HELLO -> handleHello(fromPeerId, frame)
+                WireConstants.TYPE_UPDATE -> handleUpdate(fromPeerId, frame)
+                WireConstants.TYPE_ROUTED_MESSAGE -> handleRoutedMessage(fromPeerId, frame)
+                WireConstants.TYPE_DELIVERY_ACK -> handleDeliveryAck(frame)
+                WireConstants.TYPE_RESUME_REQUEST -> handleResumeRequest(frame)
+                WireConstants.TYPE_KEEPALIVE -> handleKeepalive(fromPeerId, frame)
+                WireConstants.TYPE_NACK -> { /* NACK received — no-op for now */ }
+                WireConstants.TYPE_ROTATION -> handleRotationAnnouncement(fromPeerId, frame)
                 else -> {
                     diagnosticSink.emit(
                         DiagnosticCode.UNKNOWN_MESSAGE_TYPE,
@@ -320,7 +324,7 @@ internal class MeshEngine(
     ) {
         scope.launch { transport.requestConnectionPriority(recipient, highPriority = true) }
         for (chunk in chunks) {
-            val encoded = WireCodec.encodeChunk(
+            val encoded = ChunkCodec.encodeChunk(
                 messageId = messageId,
                 sequenceNumber = chunk.seqNum.toUShort(),
                 totalChunks = chunk.totalChunks.toUShort(),
@@ -333,7 +337,7 @@ internal class MeshEngine(
     // ── Internal: inbound handlers ──────────────────────────────
 
     private fun handleKeepalive(fromPeerId: ByteArray, data: ByteArray) {
-        WireCodec.decodeKeepalive(data)
+        ControlCodec.decodeKeepalive(data)
         routingEngine.presence.peerSeen(fromPeerId.toKey())
     }
 
@@ -346,7 +350,7 @@ internal class MeshEngine(
     }
 
     private suspend fun handleHello(fromPeerId: ByteArray, data: ByteArray) {
-        val hello = WireCodec.decodeHello(data)
+        val hello = RoutingCodec.decodeHello(data)
         val updates = routingEngine.handleHello(
             fromPeerId = fromPeerId.toKey(),
             senderSeqNo = hello.seqNo,
@@ -357,7 +361,7 @@ internal class MeshEngine(
     }
 
     private suspend fun handleUpdate(fromPeerId: ByteArray, data: ByteArray) {
-        val update = WireCodec.decodeUpdate(data)
+        val update = RoutingCodec.decodeUpdate(data)
         val destKey = update.destination.toKey()
         val propagatedKey = routingEngine.handleUpdate(
             fromPeerId = fromPeerId.toKey(),
@@ -372,7 +376,7 @@ internal class MeshEngine(
     }
 
     private suspend fun handleChunk(fromPeerId: ByteArray, data: ByteArray) {
-        val chunk = WireCodec.decodeChunk(data)
+        val chunk = ChunkCodec.decodeChunk(data)
         val key = chunk.messageId.toKey()
 
         val totalChunks = chunk.totalChunks?.toInt()
@@ -403,7 +407,7 @@ internal class MeshEngine(
                 return
             }
             is ChunkAcceptResult.Ack -> {
-                val ack = WireCodec.encodeChunkAck(
+                val ack = ChunkCodec.encodeChunkAck(
                     messageId = chunk.messageId,
                     ackSequence = result.ackSeq.toUShort(),
                     sackBitmask = result.sackBitmask,
@@ -411,7 +415,7 @@ internal class MeshEngine(
                 transport.sendFrame(fromPeerId, ack)
             }
             is ChunkAcceptResult.MessageComplete -> {
-                val ack = WireCodec.encodeChunkAck(
+                val ack = ChunkCodec.encodeChunkAck(
                     messageId = chunk.messageId,
                     ackSequence = result.ackSeq.toUShort(),
                     sackBitmask = result.sackBitmask,
@@ -435,7 +439,7 @@ internal class MeshEngine(
     }
 
     private suspend fun handleChunkAck(data: ByteArray) {
-        val ack = WireCodec.decodeChunkAck(data)
+        val ack = ChunkCodec.decodeChunkAck(data)
         val key = ack.messageId.toKey()
         val recipient = outboundTracker.recipient(key)
         val update = transferEngine.onAck(key, ack.ackSequence.toInt(), ack.sackBitmask)
@@ -487,7 +491,7 @@ internal class MeshEngine(
     }
 
     private suspend fun handleBroadcast(fromPeerId: ByteArray, data: ByteArray) {
-        val broadcast = WireCodec.decodeBroadcast(data)
+        val broadcast = MessagingCodec.decodeBroadcast(data)
         val key = broadcast.messageId.toKey()
 
         if (!validator.checkAppId(key, broadcast.appIdHash)) {
@@ -514,7 +518,7 @@ internal class MeshEngine(
         safeEmit(_messages, Message(senderId = broadcast.origin, payload = broadcast.payload), "messages")
 
         if (broadcast.remainingHops > 0u && !pauseManager.isPaused) {
-            val reflooded = WireCodec.encodeBroadcast(
+            val reflooded = MessagingCodec.encodeBroadcast(
                 messageId = broadcast.messageId,
                 origin = broadcast.origin,
                 remainingHops = minOf((broadcast.remainingHops - 1u).toUByte(), config.broadcastTtl),
@@ -535,7 +539,7 @@ internal class MeshEngine(
     }
 
     private suspend fun handleRoutedMessage(fromPeerId: ByteArray, data: ByteArray) {
-        val routed = WireCodec.decodeRoutedMessage(data)
+        val routed = MessagingCodec.decodeRoutedMessage(data)
         val key = routed.messageId.toKey()
         val originId = routed.origin.toKey()
 
@@ -555,7 +559,7 @@ internal class MeshEngine(
             )
             if (config.deliveryAckEnabled) {
                 val signed = securityEngine?.sign(routed.messageId + localPeerId)
-                val ackFrame = WireCodec.encodeDeliveryAck(
+                val ackFrame = MessagingCodec.encodeDeliveryAck(
                     routed.messageId,
                     localPeerId,
                     signature = signed?.signature ?: ByteArray(0),
@@ -580,7 +584,7 @@ internal class MeshEngine(
         deliveryPipeline.recordReversePath(key, fromPeerId)
 
         val newVisited = if (config.visitedListEnabled) routed.visitedList + listOf(localPeerId) else emptyList()
-        val relayed = WireCodec.encodeRoutedMessage(
+        val relayed = MessagingCodec.encodeRoutedMessage(
             messageId = routed.messageId,
             origin = routed.origin,
             destination = routed.destination,
@@ -599,7 +603,7 @@ internal class MeshEngine(
     }
 
     private suspend fun handleResumeRequest(data: ByteArray) {
-        val request = WireCodec.decodeResumeRequest(data)
+        val request = ControlCodec.decodeResumeRequest(data)
         diagnosticSink.emit(
             DiagnosticCode.TRANSPORT_MODE_CHANGED,
             Severity.INFO,
@@ -608,7 +612,7 @@ internal class MeshEngine(
     }
 
     private suspend fun handleDeliveryAck(data: ByteArray) {
-        val ack = WireCodec.decodeDeliveryAck(data)
+        val ack = MessagingCodec.decodeDeliveryAck(data)
         val key = ack.messageId.toKey()
 
         val signedData = ack.messageId + ack.recipientId
@@ -664,7 +668,7 @@ internal class MeshEngine(
         }
         val decrypted = securityEngine.transportDecrypt(fromPeerId, data)
         if (decrypted != null) return decrypted
-        if (data.isNotEmpty() && data[0] == WireCodec.TYPE_HANDSHAKE) return data
+        if (data.isNotEmpty() && data[0] == WireConstants.TYPE_HANDSHAKE) return data
         diagnosticSink.emit(
             DiagnosticCode.DECRYPTION_FAILED,
             Severity.WARN,
@@ -696,7 +700,7 @@ internal class MeshEngine(
         }
 
         val wirePayload = wrapAndSeal(recipient.toKey(), payload)
-        val chunkSize = config.mtu - WireCodec.CHUNK_HEADER_SIZE_FIRST
+        val chunkSize = config.mtu - WireConstants.CHUNK_HEADER_SIZE_FIRST
         val handle = transferEngine.beginSend(key, messageId, wirePayload, chunkSize)
             ?: return Result.failure(IllegalStateException("Concurrent transfer limit exceeded"))
         outboundTracker.registerRecipient(key, recipient)
@@ -719,7 +723,7 @@ internal class MeshEngine(
         outboundTracker.registerNextHop(key, nextHopId)
 
         val wirePayload = wrapAndSeal(destination.toKey(), payload)
-        val encoded = WireCodec.encodeRoutedMessage(
+        val encoded = MessagingCodec.encodeRoutedMessage(
             messageId = messageId.bytes,
             origin = localPeerId,
             destination = destination,

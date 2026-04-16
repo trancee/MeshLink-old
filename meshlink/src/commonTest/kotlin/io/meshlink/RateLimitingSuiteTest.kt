@@ -10,7 +10,10 @@ import io.meshlink.transport.VirtualMeshTransport
 import io.meshlink.util.ByteArrayKey
 import io.meshlink.util.RateLimiter
 import io.meshlink.wire.NackReason
-import io.meshlink.wire.WireCodec
+
+import io.meshlink.wire.WireConstants
+import io.meshlink.wire.ControlCodec
+
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -266,14 +269,14 @@ class RateLimitingSuiteTest {
         alice.stop()
     }
 
-    // ── WireCodec NACK encode/decode ──
+    // ── ControlCodec NACK encode/decode ──
 
     @Test
     fun nackEncodeDecodeRoundTrip() {
         val messageId = ByteArray(16) { (0x42 + it).toByte() }
-        val encoded = WireCodec.encodeNack(messageId)
-        assertEquals(WireCodec.TYPE_NACK, encoded[0])
-        val decoded = WireCodec.decodeNack(encoded)
+        val encoded = ControlCodec.encodeNack(messageId)
+        assertEquals(WireConstants.TYPE_NACK, encoded[0])
+        val decoded = ControlCodec.decodeNack(encoded)
         assertTrue(decoded.messageId.contentEquals(messageId), "Message ID should round-trip")
         assertEquals(NackReason.UNKNOWN, decoded.reason, "Default reason should be UNKNOWN")
     }
@@ -282,9 +285,9 @@ class RateLimitingSuiteTest {
     fun nackReasonCodeRoundTrips() {
         val messageId = ByteArray(16) { (0xAA + it).toByte() }
         for (reason in NackReason.entries) {
-            val encoded = WireCodec.encodeNack(messageId, reason)
+            val encoded = ControlCodec.encodeNack(messageId, reason)
             assertEquals(20, encoded.size, "NACK frame should be 20 bytes")
-            val decoded = WireCodec.decodeNack(encoded)
+            val decoded = ControlCodec.decodeNack(encoded)
             assertEquals(reason, decoded.reason, "Reason $reason should round-trip")
         }
     }
@@ -301,11 +304,11 @@ class RateLimitingSuiteTest {
             0x01,
             0x00, 0x00
         )
-        val decoded = WireCodec.decodeNack(golden)
+        val decoded = ControlCodec.decodeNack(golden)
         assertTrue(decoded.messageId.all { it == 0xFF.toByte() }, "messageId should be all 0xFF")
         assertEquals(NackReason.BUFFER_FULL, decoded.reason)
 
-        val reencoded = WireCodec.encodeNack(ByteArray(16) { 0xFF.toByte() }, NackReason.BUFFER_FULL)
+        val reencoded = ControlCodec.encodeNack(ByteArray(16) { 0xFF.toByte() }, NackReason.BUFFER_FULL)
         assertTrue(golden.contentEquals(reencoded), "Golden vector should re-encode identically")
     }
 }

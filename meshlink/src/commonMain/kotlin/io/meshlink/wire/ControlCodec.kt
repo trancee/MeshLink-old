@@ -1,10 +1,10 @@
 package io.meshlink.wire
 
-import io.meshlink.wire.WireCodec.TYPE_HANDSHAKE
-import io.meshlink.wire.WireCodec.TYPE_KEEPALIVE
-import io.meshlink.wire.WireCodec.TYPE_NACK
-import io.meshlink.wire.WireCodec.TYPE_RESUME_REQUEST
 import io.meshlink.wire.WireConstants.MESSAGE_ID_SIZE
+import io.meshlink.wire.WireConstants.TYPE_HANDSHAKE
+import io.meshlink.wire.WireConstants.TYPE_KEEPALIVE
+import io.meshlink.wire.WireConstants.TYPE_NACK
+import io.meshlink.wire.WireConstants.TYPE_RESUME_REQUEST
 
 /**
  * Encode/decode for connection & control wire messages:

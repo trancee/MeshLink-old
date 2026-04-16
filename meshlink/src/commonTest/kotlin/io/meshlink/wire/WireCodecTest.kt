@@ -13,7 +13,7 @@ class WireCodecTest {
     @Test
     fun chunkMessageEncodesToGoldenBytes() {
         // First chunk (seq=0): includes totalChunks field
-        val encoded = WireCodec.encodeChunk(
+        val encoded = ChunkCodec.encodeChunk(
             messageId = testMessageId,
             sequenceNumber = 0u,
             totalChunks = 3u,
@@ -37,7 +37,7 @@ class WireCodecTest {
     @Test
     fun chunkSubsequentEncodesWithoutTotalChunks() {
         // Subsequent chunk (seq>0): omits totalChunks field
-        val encoded = WireCodec.encodeChunk(
+        val encoded = ChunkCodec.encodeChunk(
             messageId = testMessageId,
             sequenceNumber = 1u,
             totalChunks = 3u,
@@ -70,7 +70,7 @@ class WireCodecTest {
             0x68, 0x65, 0x6C, 0x6C, 0x6F
         )
 
-        val decoded = WireCodec.decodeChunk(bytes)
+        val decoded = ChunkCodec.decodeChunk(bytes)
 
         assertContentEquals(testMessageId, decoded.messageId)
         assertEquals(0u.toUShort(), decoded.sequenceNumber)
@@ -90,7 +90,7 @@ class WireCodecTest {
             0x68, 0x65, 0x6C, 0x6C, 0x6F
         )
 
-        val decoded = WireCodec.decodeChunk(bytes)
+        val decoded = ChunkCodec.decodeChunk(bytes)
 
         assertContentEquals(testMessageId, decoded.messageId)
         assertEquals(1u.toUShort(), decoded.sequenceNumber)
@@ -100,7 +100,7 @@ class WireCodecTest {
 
     @Test
     fun chunkAckEncodesToGoldenBytes() {
-        val encoded = WireCodec.encodeChunkAck(
+        val encoded = ChunkCodec.encodeChunkAck(
             messageId = testMessageId,
             ackSequence = 5u,
             sackBitmask = 0x1Fu,
@@ -131,7 +131,7 @@ class WireCodecTest {
             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
         )
 
-        val decoded = WireCodec.decodeChunkAck(bytes)
+        val decoded = ChunkCodec.decodeChunkAck(bytes)
 
         assertContentEquals(testMessageId, decoded.messageId)
         assertEquals(5u.toUShort(), decoded.ackSequence)
@@ -142,8 +142,8 @@ class WireCodecTest {
     fun chunkEncodeDecodeRoundTrips() {
         // First chunk (seq=0): totalChunks preserved
         val payload = ByteArray(200) { (it % 256).toByte() }
-        val encodedFirst = WireCodec.encodeChunk(testMessageId, 0u, 100u, payload)
-        val decodedFirst = WireCodec.decodeChunk(encodedFirst)
+        val encodedFirst = ChunkCodec.encodeChunk(testMessageId, 0u, 100u, payload)
+        val decodedFirst = ChunkCodec.decodeChunk(encodedFirst)
 
         assertContentEquals(testMessageId, decodedFirst.messageId)
         assertEquals(0u.toUShort(), decodedFirst.sequenceNumber)
@@ -151,8 +151,8 @@ class WireCodecTest {
         assertContentEquals(payload, decodedFirst.payload)
 
         // Subsequent chunk (seq>0): totalChunks is null
-        val encodedSubseq = WireCodec.encodeChunk(testMessageId, 42u, 100u, payload)
-        val decodedSubseq = WireCodec.decodeChunk(encodedSubseq)
+        val encodedSubseq = ChunkCodec.encodeChunk(testMessageId, 42u, 100u, payload)
+        val decodedSubseq = ChunkCodec.decodeChunk(encodedSubseq)
 
         assertContentEquals(testMessageId, decodedSubseq.messageId)
         assertEquals(42u.toUShort(), decodedSubseq.sequenceNumber)
@@ -162,8 +162,8 @@ class WireCodecTest {
 
     @Test
     fun chunkAckEncodeDecodeRoundTrips() {
-        val encoded = WireCodec.encodeChunkAck(testMessageId, 1000u, ULong.MAX_VALUE)
-        val decoded = WireCodec.decodeChunkAck(encoded)
+        val encoded = ChunkCodec.encodeChunkAck(testMessageId, 1000u, ULong.MAX_VALUE)
+        val decoded = ChunkCodec.decodeChunkAck(encoded)
 
         assertContentEquals(testMessageId, decoded.messageId)
         assertEquals(1000u.toUShort(), decoded.ackSequence)
@@ -180,7 +180,7 @@ class WireCodecTest {
         val visitedHash = ByteArray(12) { (0xF0.toByte() + it).toByte() }
         val payload = "relay".encodeToByteArray()
 
-        val encoded = WireCodec.encodeRoutedMessage(
+        val encoded = MessagingCodec.encodeRoutedMessage(
             messageId = testMessageId,
             origin = originId,
             destination = destinationId,
@@ -202,7 +202,7 @@ class WireCodecTest {
         val visited2 = ByteArray(12) { (0xE0.toByte() + it).toByte() }
         val payload = ByteArray(100) { (it % 256).toByte() }
 
-        val encoded = WireCodec.encodeRoutedMessage(
+        val encoded = MessagingCodec.encodeRoutedMessage(
             messageId = testMessageId,
             origin = originId,
             destination = destinationId,
@@ -211,7 +211,7 @@ class WireCodecTest {
             payload = payload,
         )
 
-        val decoded = WireCodec.decodeRoutedMessage(encoded)
+        val decoded = MessagingCodec.decodeRoutedMessage(encoded)
 
         assertContentEquals(testMessageId, decoded.messageId)
         assertContentEquals(originId, decoded.origin)
@@ -230,7 +230,7 @@ class WireCodecTest {
         val payload = "hello mesh".encodeToByteArray()
         val appIdHash = ByteArray(8) { (0x10 + it).toByte() }
 
-        val encoded = WireCodec.encodeBroadcast(
+        val encoded = MessagingCodec.encodeBroadcast(
             messageId = testMessageId,
             origin = originId,
             remainingHops = 3u,
@@ -240,9 +240,9 @@ class WireCodecTest {
 
         // type(1) + messageId(12) + origin(8) + remainingHops(1) + appIdHash(8) + sigLen(1) + payload
         assertEquals(1 + 16 + 12 + 1 + 8 + 1 + 1 + payload.size, encoded.size)
-        assertEquals(WireCodec.TYPE_BROADCAST, encoded[0])
+        assertEquals(WireConstants.TYPE_BROADCAST, encoded[0])
 
-        val decoded = WireCodec.decodeBroadcast(encoded)
+        val decoded = MessagingCodec.decodeBroadcast(encoded)
 
         assertContentEquals(testMessageId, decoded.messageId)
         assertContentEquals(originId, decoded.origin)
@@ -255,16 +255,16 @@ class WireCodecTest {
 
     @Test
     fun deliveryAckEncodeDecodeRoundTrips() {
-        val encoded = WireCodec.encodeDeliveryAck(
+        val encoded = MessagingCodec.encodeDeliveryAck(
             messageId = testMessageId,
             recipientId = destinationId,
         )
 
         // type(1) + messageId(16) + recipientId(12) + flags(1) + ext(2) = 32
         assertEquals(32, encoded.size)
-        assertEquals(WireCodec.TYPE_DELIVERY_ACK, encoded[0])
+        assertEquals(WireConstants.TYPE_DELIVERY_ACK, encoded[0])
 
-        val decoded = WireCodec.decodeDeliveryAck(encoded)
+        val decoded = MessagingCodec.decodeDeliveryAck(encoded)
 
         assertContentEquals(testMessageId, decoded.messageId)
         assertContentEquals(destinationId, decoded.recipientId)
@@ -275,19 +275,19 @@ class WireCodecTest {
     @Test
     fun decodeChunkThrowsOnTruncatedData() {
         assertFailsWith<IllegalArgumentException> {
-            WireCodec.decodeChunk(byteArrayOf(WireCodec.TYPE_CHUNK))
+            ChunkCodec.decodeChunk(byteArrayOf(WireConstants.TYPE_CHUNK))
         }
         assertFailsWith<IllegalArgumentException> {
-            WireCodec.decodeChunkAck(byteArrayOf(WireCodec.TYPE_CHUNK_ACK) + ByteArray(10))
+            ChunkCodec.decodeChunkAck(byteArrayOf(WireConstants.TYPE_CHUNK_ACK) + ByteArray(10))
         }
         assertFailsWith<IllegalArgumentException> {
-            WireCodec.decodeBroadcast(byteArrayOf(WireCodec.TYPE_BROADCAST) + ByteArray(20))
+            MessagingCodec.decodeBroadcast(byteArrayOf(WireConstants.TYPE_BROADCAST) + ByteArray(20))
         }
         assertFailsWith<IllegalArgumentException> {
-            WireCodec.decodeDeliveryAck(byteArrayOf(WireCodec.TYPE_DELIVERY_ACK) + ByteArray(15))
+            MessagingCodec.decodeDeliveryAck(byteArrayOf(WireConstants.TYPE_DELIVERY_ACK) + ByteArray(15))
         }
         assertFailsWith<IllegalArgumentException> {
-            WireCodec.decodeRoutedMessage(byteArrayOf(WireCodec.TYPE_ROUTED_MESSAGE) + ByteArray(30))
+            MessagingCodec.decodeRoutedMessage(byteArrayOf(WireConstants.TYPE_ROUTED_MESSAGE) + ByteArray(30))
         }
     }
 
@@ -296,17 +296,17 @@ class WireCodecTest {
     @Test
     fun decodeRejectsWrongTypeByte() {
         // Valid-length chunk data but with broadcast type byte
-        val chunkData = WireCodec.encodeChunk(testMessageId, 0u, 1u, "x".encodeToByteArray())
-        chunkData[0] = WireCodec.TYPE_BROADCAST // corrupt type
+        val chunkData = ChunkCodec.encodeChunk(testMessageId, 0u, 1u, "x".encodeToByteArray())
+        chunkData[0] = WireConstants.TYPE_BROADCAST // corrupt type
         assertFailsWith<IllegalArgumentException> {
-            WireCodec.decodeChunk(chunkData)
+            ChunkCodec.decodeChunk(chunkData)
         }
 
         // Valid-length broadcast with chunk type byte
-        val broadcastData = WireCodec.encodeBroadcast(testMessageId, ByteArray(12), 3u, payload = "y".encodeToByteArray())
-        broadcastData[0] = WireCodec.TYPE_CHUNK
+        val broadcastData = MessagingCodec.encodeBroadcast(testMessageId, ByteArray(12), 3u, payload = "y".encodeToByteArray())
+        broadcastData[0] = WireConstants.TYPE_CHUNK
         assertFailsWith<IllegalArgumentException> {
-            WireCodec.decodeBroadcast(broadcastData)
+            MessagingCodec.decodeBroadcast(broadcastData)
         }
     }
 
@@ -316,13 +316,13 @@ class WireCodecTest {
     fun decodeRoutedMessageRejectsTruncatedVisitedList() {
         // Build a routed message with visitedCount=5 but only enough data for 1 entry
         val header = ByteArray(51) // ROUTED_HEADER_SIZE = 51
-        header[0] = WireCodec.TYPE_ROUTED_MESSAGE
+        header[0] = WireConstants.TYPE_ROUTED_MESSAGE
         header[50] = 5 // visitedCount = 5 (claims 5×12=60 bytes of visited data)
         // Only provide 8 bytes of visited data (1 entry, not 5)
         val truncated = header + ByteArray(12) + "payload".encodeToByteArray()
 
         val ex = assertFailsWith<IllegalArgumentException> {
-            WireCodec.decodeRoutedMessage(truncated)
+            MessagingCodec.decodeRoutedMessage(truncated)
         }
         assertTrue(ex.message!!.contains("truncated"), "Error should mention truncation: ${ex.message}")
     }
@@ -331,7 +331,7 @@ class WireCodecTest {
     fun encodeRoutedMessageRejectsVisitedListOver255() {
         val oversized = (0..255).map { ByteArray(12) { it.toByte() } } // 256 entries
         assertFailsWith<IllegalArgumentException> {
-            WireCodec.encodeRoutedMessage(
+            MessagingCodec.encodeRoutedMessage(
                 messageId = testMessageId,
                 origin = ByteArray(12),
                 destination = ByteArray(12),
@@ -348,12 +348,12 @@ class WireCodecTest {
     fun decodeBroadcastRejectsTruncatedSignature() {
         // Craft broadcast with flags=0x01 (has signature) but only 10 bytes remaining
         val header = ByteArray(39) // BROADCAST_HEADER_SIZE = 39
-        header[0] = WireCodec.TYPE_BROADCAST
+        header[0] = WireConstants.TYPE_BROADCAST
         header[38] = 0x01 // FLAG_HAS_SIGNATURE, but no signature bytes follow
         val truncated = header + ByteArray(10) // only 10 bytes, need 64+32=96
 
         assertFailsWith<IllegalArgumentException> {
-            WireCodec.decodeBroadcast(truncated)
+            MessagingCodec.decodeBroadcast(truncated)
         }
     }
 
@@ -371,7 +371,7 @@ class WireCodecTest {
             0x64, 0x61, 0x74, 0x61                                          // "data"
         )
         assertFailsWith<IllegalArgumentException> {
-            WireCodec.decodeChunk(buf)
+            ChunkCodec.decodeChunk(buf)
         }
     }
 
@@ -379,12 +379,12 @@ class WireCodecTest {
     fun decodeDeliveryAckRejectsTruncatedSignature() {
         // Craft delivery ACK with flags=0x01 (has signature) but insufficient data
         val header = ByteArray(30) // DELIVERY_ACK_HEADER_SIZE = 30
-        header[0] = WireCodec.TYPE_DELIVERY_ACK
+        header[0] = WireConstants.TYPE_DELIVERY_ACK
         header[29] = 0x01 // FLAG_HAS_SIGNATURE, but no signature bytes follow
         val truncated = header + ByteArray(10) // only 10 bytes, need 64+32=96
 
         assertFailsWith<IllegalArgumentException> {
-            WireCodec.decodeDeliveryAck(truncated)
+            MessagingCodec.decodeDeliveryAck(truncated)
         }
     }
 
@@ -393,7 +393,7 @@ class WireCodecTest {
     @Test
     fun handshakeEncodesToGoldenBytes() {
         val noisePayload = byteArrayOf(0xCA.toByte(), 0xFE.toByte(), 0xBA.toByte(), 0xBE.toByte())
-        val encoded = WireCodec.encodeHandshake(
+        val encoded = ControlCodec.encodeHandshake(
             step = 0u,
             noiseMessage = noisePayload,
         )
@@ -416,7 +416,7 @@ class WireCodecTest {
             0xDE.toByte(), 0xAD.toByte()  // noise payload
         )
 
-        val decoded = WireCodec.decodeHandshake(bytes)
+        val decoded = ControlCodec.decodeHandshake(bytes)
 
         assertEquals(2u.toUByte(), decoded.step)
         assertContentEquals(byteArrayOf(0xDE.toByte(), 0xAD.toByte()), decoded.noiseMessage)
@@ -425,8 +425,8 @@ class WireCodecTest {
     @Test
     fun handshakeRoundTrips() {
         val noiseMessage = ByteArray(128) { (it % 256).toByte() }
-        val encoded = WireCodec.encodeHandshake(step = 1u, noiseMessage = noiseMessage)
-        val decoded = WireCodec.decodeHandshake(encoded)
+        val encoded = ControlCodec.encodeHandshake(step = 1u, noiseMessage = noiseMessage)
+        val decoded = ControlCodec.decodeHandshake(encoded)
 
         assertEquals(1u.toUByte(), decoded.step)
         assertContentEquals(noiseMessage, decoded.noiseMessage)
@@ -436,14 +436,14 @@ class WireCodecTest {
     fun handshakeDecodeRejectsTruncated() {
         // Only type byte, no step
         assertFailsWith<IllegalArgumentException> {
-            WireCodec.decodeHandshake(byteArrayOf(0x00))
+            ControlCodec.decodeHandshake(byteArrayOf(0x00))
         }
     }
 
     @Test
     fun handshakeDecodeRejectsWrongType() {
         assertFailsWith<IllegalArgumentException> {
-            WireCodec.decodeHandshake(byteArrayOf(0x06, 0x00))
+            ControlCodec.decodeHandshake(byteArrayOf(0x06, 0x00))
         }
     }
 
@@ -451,14 +451,14 @@ class WireCodecTest {
     fun handshakeDecodeRejectsInvalidStep() {
         // step = 3 is invalid (only 0, 1, 2 are valid Noise XX steps)
         assertFailsWith<IllegalArgumentException> {
-            WireCodec.decodeHandshake(byteArrayOf(0x00, 0x03, 0xAA.toByte()))
+            ControlCodec.decodeHandshake(byteArrayOf(0x00, 0x03, 0xAA.toByte()))
         }
     }
 
     @Test
     fun handshakeWithEmptyNoiseMessage() {
-        val encoded = WireCodec.encodeHandshake(step = 0u, noiseMessage = ByteArray(0))
-        val decoded = WireCodec.decodeHandshake(encoded)
+        val encoded = ControlCodec.encodeHandshake(step = 0u, noiseMessage = ByteArray(0))
+        val decoded = ControlCodec.decodeHandshake(encoded)
 
         assertEquals(0u.toUByte(), decoded.step)
         assertEquals(0, decoded.noiseMessage.size)
@@ -468,7 +468,7 @@ class WireCodecTest {
 
     @Test
     fun resumeRequestEncodesToGoldenBytes() {
-        val encoded = WireCodec.encodeResumeRequest(
+        val encoded = ControlCodec.encodeResumeRequest(
             messageId = testMessageId,
             bytesReceived = 0x04030201u,
         )
@@ -491,8 +491,8 @@ class WireCodecTest {
         val messageId = ByteArray(16) { (0xA0 + it).toByte() }
         val bytesReceived = 123456u
 
-        val encoded = WireCodec.encodeResumeRequest(messageId, bytesReceived)
-        val decoded = WireCodec.decodeResumeRequest(encoded)
+        val encoded = ControlCodec.encodeResumeRequest(messageId, bytesReceived)
+        val decoded = ControlCodec.decodeResumeRequest(encoded)
 
         assertContentEquals(messageId, decoded.messageId)
         assertEquals(bytesReceived, decoded.bytesReceived)
@@ -502,13 +502,13 @@ class WireCodecTest {
     fun resumeRequestRejectsTooShort() {
         val tooShort = ByteArray(16) { 0x08 }
         assertFailsWith<IllegalArgumentException> {
-            WireCodec.decodeResumeRequest(tooShort)
+            ControlCodec.decodeResumeRequest(tooShort)
         }
     }
 
     @Test
     fun resumeRequestTypeByte() {
-        val encoded = WireCodec.encodeResumeRequest(
+        val encoded = ControlCodec.encodeResumeRequest(
             messageId = testMessageId,
             bytesReceived = 0u,
         )
@@ -520,7 +520,7 @@ class WireCodecTest {
     @Test
     fun routedMessagePriorityRoundTrips() {
         for (priority in listOf<Byte>(-1, 0, 1)) {
-            val encoded = WireCodec.encodeRoutedMessage(
+            val encoded = MessagingCodec.encodeRoutedMessage(
                 messageId = testMessageId,
                 origin = originId,
                 destination = destinationId,
@@ -529,7 +529,7 @@ class WireCodecTest {
                 payload = "data".encodeToByteArray(),
                 priority = priority,
             )
-            val decoded = WireCodec.decodeRoutedMessage(encoded)
+            val decoded = MessagingCodec.decodeRoutedMessage(encoded)
             assertEquals(priority, decoded.priority, "Priority $priority should round-trip")
         }
     }
@@ -537,21 +537,21 @@ class WireCodecTest {
     @Test
     fun broadcastPriorityRoundTrips() {
         for (priority in listOf<Byte>(-1, 0, 1)) {
-            val encoded = WireCodec.encodeBroadcast(
+            val encoded = MessagingCodec.encodeBroadcast(
                 messageId = testMessageId,
                 origin = originId,
                 remainingHops = 3u,
                 payload = "test".encodeToByteArray(),
                 priority = priority,
             )
-            val decoded = WireCodec.decodeBroadcast(encoded)
+            val decoded = MessagingCodec.decodeBroadcast(encoded)
             assertEquals(priority, decoded.priority, "Broadcast priority $priority should round-trip")
         }
     }
 
     @Test
     fun routedMessageDefaultPriorityIsNormal() {
-        val encoded = WireCodec.encodeRoutedMessage(
+        val encoded = MessagingCodec.encodeRoutedMessage(
             messageId = testMessageId,
             origin = originId,
             destination = destinationId,
@@ -559,7 +559,7 @@ class WireCodecTest {
             visitedList = emptyList(),
             payload = "data".encodeToByteArray(),
         )
-        val decoded = WireCodec.decodeRoutedMessage(encoded)
+        val decoded = MessagingCodec.decodeRoutedMessage(encoded)
         assertEquals(0, decoded.priority, "Default priority should be 0 (normal)")
     }
 
@@ -568,10 +568,10 @@ class WireCodecTest {
     @Test
     fun helloEncodeDecodeRoundTrips() {
         val sender = originId
-        val encoded = WireCodec.encodeHello(sender, seqNo = 42u)
-        assertEquals(WireCodec.TYPE_HELLO, encoded[0])
+        val encoded = RoutingCodec.encodeHello(sender, seqNo = 42u)
+        assertEquals(WireConstants.TYPE_HELLO, encoded[0])
 
-        val decoded = WireCodec.decodeHello(encoded)
+        val decoded = RoutingCodec.decodeHello(encoded)
         assertContentEquals(sender, decoded.sender)
         assertEquals(42u.toUShort(), decoded.seqNo)
     }
@@ -581,16 +581,16 @@ class WireCodecTest {
         val dest = destinationId
         val pubKey = ByteArray(32) { (0xAA + it).toByte() }
 
-        val encoded = WireCodec.encodeUpdate(
+        val encoded = RoutingCodec.encodeUpdate(
             destination = dest,
             metric = 150u,
             seqNo = 7u,
             publicKey = pubKey,
         )
-        assertEquals(WireCodec.TYPE_UPDATE, encoded[0])
+        assertEquals(WireConstants.TYPE_UPDATE, encoded[0])
         assertEquals(49, encoded.size, "Update should be 49 bytes")
 
-        val decoded = WireCodec.decodeUpdate(encoded)
+        val decoded = RoutingCodec.decodeUpdate(encoded)
         assertContentEquals(dest, decoded.destination)
         assertEquals(150u.toUShort(), decoded.metric)
         assertEquals(7u.toUShort(), decoded.seqNo)
@@ -600,7 +600,7 @@ class WireCodecTest {
     @Test
     fun updateRejectsShortPublicKey() {
         assertFailsWith<IllegalArgumentException> {
-            WireCodec.encodeUpdate(
+            RoutingCodec.encodeUpdate(
                 destination = destinationId,
                 metric = 1u,
                 seqNo = 1u,

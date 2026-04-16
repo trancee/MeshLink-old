@@ -5,7 +5,7 @@ import io.meshlink.model.MessageId
 import io.meshlink.util.ByteArrayKey
 import io.meshlink.util.RateLimitResult
 import io.meshlink.util.toKey
-import io.meshlink.wire.WireCodec
+import io.meshlink.wire.MessagingCodec
 
 /** Must match the wire format peer ID size in MessagingCodec. */
 private const val WIRE_PEER_ID_SIZE = 12
@@ -51,7 +51,7 @@ class BroadcastPolicyChain(
         val signed = signData?.invoke(signedData)
         val signature = signed?.signature ?: ByteArray(0)
 
-        val encodedFrame = WireCodec.encodeBroadcast(
+        val encodedFrame = MessagingCodec.encodeBroadcast(
             messageId = msgIdBytes,
             origin = wireOrigin,
             remainingHops = maxHops,

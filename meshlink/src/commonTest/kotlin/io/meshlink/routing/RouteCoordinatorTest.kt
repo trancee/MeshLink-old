@@ -3,7 +3,6 @@ package io.meshlink.routing
 import io.meshlink.diagnostics.DiagnosticSink
 import io.meshlink.util.toHex
 import io.meshlink.util.toKey
-import io.meshlink.wire.WireCodec
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals

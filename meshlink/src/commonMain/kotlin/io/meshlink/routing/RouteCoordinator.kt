@@ -3,7 +3,7 @@ package io.meshlink.routing
 import io.meshlink.diagnostics.DiagnosticCode
 import io.meshlink.diagnostics.DiagnosticSink
 import io.meshlink.diagnostics.Severity
-import io.meshlink.wire.WireCodec
+import io.meshlink.wire.ControlCodec
 import kotlinx.coroutines.delay
 
 /**
@@ -50,7 +50,7 @@ class RouteCoordinator(
 
         // Send standard keepalive
         val nowMillis = clock().toULong()
-        val keepaliveFrame = WireCodec.encodeKeepalive(nowMillis)
+        val keepaliveFrame = ControlCodec.encodeKeepalive(nowMillis)
         for (peerId in connectedPeers) {
             sendFrame(peerId.bytes, keepaliveFrame)
         }

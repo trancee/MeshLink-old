@@ -17,7 +17,7 @@ import io.meshlink.util.RateLimitResult
  * loop detection, hop limits, rate limits, app-ID filtering, and E2E
  * decryption (unseal-or-drop).
  *
- * Extracted from [MessageDispatcher] to keep message-type handlers focused
+ * Extracted from the dispatch layer to keep message-type handlers focused
  * on orchestration rather than cross-cutting validation concerns
  * (Separation of Concerns, Single Responsibility).
  */

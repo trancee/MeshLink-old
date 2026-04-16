@@ -3,7 +3,9 @@ package io.meshlink.send
 import io.meshlink.crypto.SignedPayload
 import io.meshlink.util.ByteArrayKey
 import io.meshlink.util.RateLimitResult
-import io.meshlink.wire.WireCodec
+
+import io.meshlink.wire.MessagingCodec
+
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -85,7 +87,7 @@ class BroadcastPolicyChainTest {
         assertIs<BroadcastDecision.Proceed>(result)
 
         // Verify the encoded frame can be decoded
-        val decoded = WireCodec.decodeBroadcast(result.encodedFrame)
+        val decoded = MessagingCodec.decodeBroadcast(result.encodedFrame)
         assertEquals(5u, decoded.remainingHops)
         assertTrue(decoded.payload.contentEquals(payload))
         assertTrue(decoded.origin.contentEquals(localPeerId))
@@ -113,7 +115,7 @@ class BroadcastPolicyChainTest {
         val result = c.evaluate(byteArrayOf(0x01), maxHops = 3u)
         assertIs<BroadcastDecision.Proceed>(result)
 
-        val decoded = WireCodec.decodeBroadcast(result.encodedFrame)
+        val decoded = MessagingCodec.decodeBroadcast(result.encodedFrame)
         assertTrue(decoded.signature.contentEquals(fakeSignature))
         assertTrue(decoded.signerPublicKey.contentEquals(fakePublicKey))
     }
@@ -162,8 +164,8 @@ class BroadcastPolicyChainTest {
         val c = chain()
         val r1 = c.evaluate(ByteArray(1), maxHops = 1u) as BroadcastDecision.Proceed
         val r7 = c.evaluate(ByteArray(1), maxHops = 7u) as BroadcastDecision.Proceed
-        val d1 = WireCodec.decodeBroadcast(r1.encodedFrame)
-        val d7 = WireCodec.decodeBroadcast(r7.encodedFrame)
+        val d1 = MessagingCodec.decodeBroadcast(r1.encodedFrame)
+        val d7 = MessagingCodec.decodeBroadcast(r7.encodedFrame)
         assertEquals(1u, d1.remainingHops)
         assertEquals(7u, d7.remainingHops)
     }
@@ -175,7 +177,7 @@ class BroadcastPolicyChainTest {
         val c = chain()
         val result = c.evaluate(ByteArray(0), maxHops = 3u)
         assertIs<BroadcastDecision.Proceed>(result)
-        val decoded = WireCodec.decodeBroadcast(result.encodedFrame)
+        val decoded = MessagingCodec.decodeBroadcast(result.encodedFrame)
         assertEquals(0, decoded.payload.size)
     }
 }

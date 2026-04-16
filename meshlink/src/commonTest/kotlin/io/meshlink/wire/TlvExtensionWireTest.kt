@@ -6,7 +6,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Tests that TLV extensions round-trip through WireCodec encode/decode
+ * Tests that TLV extensions round-trip through wire codec encode/decode
  * for all 7 message types that support them.
  */
 class TlvExtensionWireTest {
@@ -23,8 +23,8 @@ class TlvExtensionWireTest {
 
     @Test
     fun keepaliveWithExtensionsRoundTrips() {
-        val encoded = WireCodec.encodeKeepalive(12345uL, 0u, sampleExtensions)
-        val decoded = WireCodec.decodeKeepalive(encoded)
+        val encoded = ControlCodec.encodeKeepalive(12345uL, 0u, sampleExtensions)
+        val decoded = ControlCodec.decodeKeepalive(encoded)
         assertEquals(12345uL, decoded.timestampMillis)
         assertEquals(2, decoded.extensions.size)
         assertEquals(0x01u.toUByte(), decoded.extensions[0].tag)
@@ -36,8 +36,8 @@ class TlvExtensionWireTest {
     @Test
     fun keepaliveWithoutExtensionsHasEmptyList() {
         val legacy = ByteArray(10) // old-format keepalive (no TLV trailer)
-        legacy[0] = WireCodec.TYPE_KEEPALIVE
-        val decoded = WireCodec.decodeKeepalive(legacy)
+        legacy[0] = WireConstants.TYPE_KEEPALIVE
+        val decoded = ControlCodec.decodeKeepalive(legacy)
         assertTrue(decoded.extensions.isEmpty())
     }
 
@@ -45,8 +45,8 @@ class TlvExtensionWireTest {
 
     @Test
     fun chunkAckWithExtensionsRoundTrips() {
-        val encoded = WireCodec.encodeChunkAck(messageId, 5u, 0uL, sampleExtensions)
-        val decoded = WireCodec.decodeChunkAck(encoded)
+        val encoded = ChunkCodec.encodeChunkAck(messageId, 5u, 0uL, sampleExtensions)
+        val decoded = ChunkCodec.decodeChunkAck(encoded)
         assertEquals(5u.toUShort(), decoded.ackSequence)
         assertEquals(2, decoded.extensions.size)
         assertEquals(0x01u.toUByte(), decoded.extensions[0].tag)
@@ -55,9 +55,9 @@ class TlvExtensionWireTest {
     @Test
     fun chunkAckLegacyDecodeHasEmptyExtensions() {
         val legacy = ByteArray(35)
-        legacy[0] = WireCodec.TYPE_CHUNK_ACK
+        legacy[0] = WireConstants.TYPE_CHUNK_ACK
         messageId.copyInto(legacy, 1)
-        val decoded = WireCodec.decodeChunkAck(legacy)
+        val decoded = ChunkCodec.decodeChunkAck(legacy)
         assertTrue(decoded.extensions.isEmpty())
     }
 
@@ -65,8 +65,8 @@ class TlvExtensionWireTest {
 
     @Test
     fun nackWithExtensionsRoundTrips() {
-        val encoded = WireCodec.encodeNack(messageId, NackReason.BUFFER_FULL, sampleExtensions)
-        val decoded = WireCodec.decodeNack(encoded)
+        val encoded = ControlCodec.encodeNack(messageId, NackReason.BUFFER_FULL, sampleExtensions)
+        val decoded = ControlCodec.decodeNack(encoded)
         assertEquals(NackReason.BUFFER_FULL, decoded.reason)
         assertEquals(2, decoded.extensions.size)
     }
@@ -74,9 +74,9 @@ class TlvExtensionWireTest {
     @Test
     fun nackLegacyDecodeHasEmptyExtensions() {
         val legacy = ByteArray(18)
-        legacy[0] = WireCodec.TYPE_NACK
+        legacy[0] = WireConstants.TYPE_NACK
         messageId.copyInto(legacy, 1)
-        val decoded = WireCodec.decodeNack(legacy)
+        val decoded = ControlCodec.decodeNack(legacy)
         assertTrue(decoded.extensions.isEmpty())
     }
 
@@ -84,18 +84,18 @@ class TlvExtensionWireTest {
 
     @Test
     fun resumeRequestWithExtensionsRoundTrips() {
-        val encoded = WireCodec.encodeResumeRequest(messageId, 42u, sampleExtensions)
-        val decoded = WireCodec.decodeResumeRequest(encoded)
+        val encoded = ControlCodec.encodeResumeRequest(messageId, 42u, sampleExtensions)
+        val decoded = ControlCodec.decodeResumeRequest(encoded)
         assertEquals(42u, decoded.bytesReceived)
         assertEquals(2, decoded.extensions.size)
     }
 
     @Test
     fun deliveryAckWithExtensionsRoundTrips() {
-        val encoded = WireCodec.encodeDeliveryAck(
+        val encoded = MessagingCodec.encodeDeliveryAck(
             messageId, peerId, extensions = sampleExtensions
         )
-        val decoded = WireCodec.decodeDeliveryAck(encoded)
+        val decoded = MessagingCodec.decodeDeliveryAck(encoded)
         assertContentEquals(messageId, decoded.messageId)
         assertEquals(2, decoded.extensions.size)
     }
@@ -104,10 +104,10 @@ class TlvExtensionWireTest {
     fun deliveryAckWithSignatureAndExtensionsRoundTrips() {
         val sig = ByteArray(64) { 0x55 }
         val pubKey = ByteArray(32) { 0x66 }
-        val encoded = WireCodec.encodeDeliveryAck(
+        val encoded = MessagingCodec.encodeDeliveryAck(
             messageId, peerId, sig, pubKey, sampleExtensions
         )
-        val decoded = WireCodec.decodeDeliveryAck(encoded)
+        val decoded = MessagingCodec.decodeDeliveryAck(encoded)
         assertContentEquals(sig, decoded.signature)
         assertContentEquals(pubKey, decoded.signerPublicKey)
         assertEquals(2, decoded.extensions.size)
@@ -116,9 +116,9 @@ class TlvExtensionWireTest {
     @Test
     fun deliveryAckLegacyNoSigDecodeHasEmptyExtensions() {
         val legacy = ByteArray(30)
-        legacy[0] = WireCodec.TYPE_DELIVERY_ACK
+        legacy[0] = WireConstants.TYPE_DELIVERY_ACK
         messageId.copyInto(legacy, 1)
-        val decoded = WireCodec.decodeDeliveryAck(legacy)
+        val decoded = MessagingCodec.decodeDeliveryAck(legacy)
         assertTrue(decoded.extensions.isEmpty())
     }
 
@@ -127,8 +127,8 @@ class TlvExtensionWireTest {
     @Test
     fun unknownExtensionTagPreservedAcrossRoundTrip() {
         val unknownExt = listOf(TlvEntry(0xFEu, byteArrayOf(0x01, 0x02, 0x03)))
-        val encoded = WireCodec.encodeKeepalive(0uL, 0u, unknownExt)
-        val decoded = WireCodec.decodeKeepalive(encoded)
+        val encoded = ControlCodec.encodeKeepalive(0uL, 0u, unknownExt)
+        val decoded = ControlCodec.decodeKeepalive(encoded)
         assertEquals(1, decoded.extensions.size)
         assertEquals(0xFEu.toUByte(), decoded.extensions[0].tag)
         assertContentEquals(byteArrayOf(0x01, 0x02, 0x03), decoded.extensions[0].value)
@@ -139,8 +139,8 @@ class TlvExtensionWireTest {
     @Test
     fun emptyExtensionValueRoundTrips() {
         val ext = listOf(TlvEntry(0x42u, ByteArray(0)))
-        val encoded = WireCodec.encodeNack(messageId, extensions = ext)
-        val decoded = WireCodec.decodeNack(encoded)
+        val encoded = ControlCodec.encodeNack(messageId, extensions = ext)
+        val decoded = ControlCodec.decodeNack(encoded)
         assertEquals(1, decoded.extensions.size)
         assertEquals(0x42u.toUByte(), decoded.extensions[0].tag)
         assertEquals(0, decoded.extensions[0].value.size)
@@ -153,7 +153,7 @@ class TlvExtensionWireTest {
         // Keepalive: type(01) + flags(00) + timestamp(0000000000000000 LE)
         // + extLen(0500) + tag(01) + len(0200) + value(DEAD)
         val ext = listOf(TlvEntry(0x01u, byteArrayOf(0xDE.toByte(), 0xAD.toByte())))
-        val encoded = WireCodec.encodeKeepalive(0uL, 0u, ext)
+        val encoded = ControlCodec.encodeKeepalive(0uL, 0u, ext)
         val expected = byteArrayOf(
             0x01, 0x00, // type + flags
             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // timestamp

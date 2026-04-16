@@ -1,8 +1,8 @@
 package io.meshlink.wire
 
-import io.meshlink.wire.WireCodec.TYPE_CHUNK
-import io.meshlink.wire.WireCodec.TYPE_CHUNK_ACK
 import io.meshlink.wire.WireConstants.MESSAGE_ID_SIZE
+import io.meshlink.wire.WireConstants.TYPE_CHUNK
+import io.meshlink.wire.WireConstants.TYPE_CHUNK_ACK
 
 /**
  * Encode/decode for chunk (0x05) and chunk_ack (0x06) wire messages.

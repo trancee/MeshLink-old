@@ -92,7 +92,7 @@ internal object TlvCodec {
     fun wireSize(entries: List<TlvEntry>): Int =
         EXTENSION_LENGTH_SIZE + entries.sumOf { TLV_HEADER_SIZE + it.value.size }
 
-    // --- LE helpers (self-contained to avoid coupling to WireCodec) ---
+    // --- LE helpers (self-contained to avoid coupling to wire codecs) ---
 
     private fun putUShortLE(buf: ByteArray, offset: Int, value: UShort) {
         val v = value.toInt()

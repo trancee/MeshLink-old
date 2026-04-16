@@ -235,6 +235,6 @@ class RotationAnnouncementTest {
 
     @Test
     fun wireCodecTypeRotationConstantMatches() {
-        assertEquals(WireCodec.TYPE_ROTATION, RotationAnnouncement.TYPE_ROTATION)
+        assertEquals(WireConstants.TYPE_ROTATION, RotationAnnouncement.TYPE_ROTATION)
     }
 }

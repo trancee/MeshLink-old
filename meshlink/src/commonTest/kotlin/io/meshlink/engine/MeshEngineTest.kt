@@ -15,7 +15,11 @@ import io.meshlink.util.PauseManager
 import io.meshlink.util.PayloadEnvelope
 import io.meshlink.util.RateLimitPolicy
 import io.meshlink.util.toKey
-import io.meshlink.wire.WireCodec
+
+import io.meshlink.wire.WireConstants
+import io.meshlink.wire.ChunkCodec
+import io.meshlink.wire.ControlCodec
+
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -101,7 +105,7 @@ class MeshEngineTest {
     @Test
     fun keepaliveUpdatesPresence() = runTest {
         val (engine, _) = createEngine()
-        val keepalive = WireCodec.encodeKeepalive(42uL)
+        val keepalive = ControlCodec.encodeKeepalive(42uL)
         engine.dispatch(peerA, keepalive)
         // No crash, presence updated internally
     }
@@ -119,7 +123,7 @@ class MeshEngineTest {
         // Send a small message (fits in one chunk) — peerA must be visible
         // Use direct dispatch: simulate receiving a chunk from peerA
         val payload = "hello".encodeToByteArray()
-        val chunk = WireCodec.encodeChunk(
+        val chunk = ChunkCodec.encodeChunk(
             messageId = msgId,
             sequenceNumber = 0u,
             totalChunks = 1u,
@@ -138,7 +142,7 @@ class MeshEngineTest {
         assertEquals("hello", receivedMessage?.payload?.decodeToString())
 
         // Should have sent a chunk ACK back
-        val ackFrames = transport.sentFrames.filter { it.second[0] == WireCodec.TYPE_CHUNK_ACK }
+        val ackFrames = transport.sentFrames.filter { it.second[0] == WireConstants.TYPE_CHUNK_ACK }
         assertEquals(1, ackFrames.size, "Should send chunk ACK")
     }
 

@@ -58,9 +58,10 @@ import io.meshlink.util.toKey
 import io.meshlink.util.withLock
 import io.meshlink.util.zeroize
 import io.meshlink.wire.AdvertisementCodec
+import io.meshlink.wire.ControlCodec
 import io.meshlink.wire.NackReason
 import io.meshlink.wire.RotationAnnouncement
-import io.meshlink.wire.WireCodec
+import io.meshlink.wire.WireConstants
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -754,7 +755,7 @@ class MeshLink(
         // if a transport cipher is installed for this peer.
         // Handshake messages (type 0x00) are NOT encrypted — they are
         // part of the Noise XX handshake itself.
-        val isHandshake = data.isNotEmpty() && data[0] == WireCodec.TYPE_HANDSHAKE
+        val isHandshake = data.isNotEmpty() && data[0] == WireConstants.TYPE_HANDSHAKE
         val frame = if (!isHandshake) {
             securityEngine?.transportEncrypt(peerId, data) ?: data
         } else {
@@ -792,7 +793,7 @@ class MeshLink(
             )
             return
         }
-        val frame = WireCodec.encodeNack(messageId, reason)
+        val frame = ControlCodec.encodeNack(messageId, reason)
         scope?.launch { safeSend(peerId, frame) }
     }
 

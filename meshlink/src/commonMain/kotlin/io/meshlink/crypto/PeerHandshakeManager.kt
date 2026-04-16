@@ -7,14 +7,14 @@ import io.meshlink.util.ByteArrayKey
 import io.meshlink.util.diagnosticPeerId
 import io.meshlink.util.toKey
 import io.meshlink.util.zeroize
-import io.meshlink.wire.WireCodec
+import io.meshlink.wire.ControlCodec
 
 /**
  * Manages Noise XX handshakes for multiple peers.
  * Each peer connection gets its own handshake state machine.
  *
  * Messages are raw Noise XX bytes — callers are responsible for
- * wrapping/unwrapping with [WireCodec.encodeHandshake]/[WireCodec.decodeHandshake].
+ * wrapping/unwrapping with [ControlCodec.encodeHandshake]/[ControlCodec.decodeHandshake].
  */
 class PeerHandshakeManager(
     private val crypto: CryptoProvider,
@@ -54,7 +54,7 @@ class PeerHandshakeManager(
             Severity.INFO,
             "→ msg1 sent (step=0, ${msg1.size}B ephemeral key, peer=$peerLabel…)",
         )
-        return WireCodec.encodeHandshake(step = 0u, noiseMessage = msg1)
+        return ControlCodec.encodeHandshake(step = 0u, noiseMessage = msg1)
     }
 
     /**
@@ -64,7 +64,7 @@ class PeerHandshakeManager(
     fun handleIncoming(fromPeerId: ByteArray, wireData: ByteArray): ByteArray? {
         val key = fromPeerId.toKey()
         val peerLabel = diagnosticPeerId(fromPeerId, redactPeerIds)
-        val hsMsg = WireCodec.decodeHandshake(wireData)
+        val hsMsg = ControlCodec.decodeHandshake(wireData)
 
         // If we receive a step-0 message but already have an in-progress initiator
         // handshake for this peer, both sides raced to initiate. Use deterministic
@@ -180,7 +180,7 @@ class PeerHandshakeManager(
             )
         }
 
-        return WireCodec.encodeHandshake(step = responseStep.toUByte(), noiseMessage = response)
+        return ControlCodec.encodeHandshake(step = responseStep.toUByte(), noiseMessage = response)
     }
 
     /** Whether the handshake with this peer is complete. */

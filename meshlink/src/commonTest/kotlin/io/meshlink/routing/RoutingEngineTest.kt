@@ -1,7 +1,9 @@
 package io.meshlink.routing
 
 import io.meshlink.util.ByteArrayKey
-import io.meshlink.wire.WireCodec
+
+import io.meshlink.wire.RoutingCodec
+
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -15,7 +17,7 @@ class RoutingEngineTest {
 
     private fun key(s: String) = ByteArrayKey(s.encodeToByteArray())
 
-    /** 12-byte key required by WireCodec for peer IDs in routing frames. */
+    /** 12-byte key required by wire codecs for peer IDs in routing frames. */
     private fun peerId(index: Int) = ByteArrayKey(ByteArray(12) { ((index shl 4) + it).toByte() })
 
     private val localId = peerId(0)
@@ -335,13 +337,13 @@ class RoutingEngineTest {
         val local = peerId(1)
         val re = RoutingEngine(local, clock = { 1000L })
         val hello = re.buildHello()
-        val decoded = io.meshlink.wire.WireCodec.decodeHello(hello)
+        val decoded = io.meshlink.wire.RoutingCodec.decodeHello(hello)
         assertContentEquals(local.bytes, decoded.sender)
         assertEquals(0u.toUShort(), decoded.seqNo)
 
         re.bumpSeqNo()
         val hello2 = re.buildHello()
-        val decoded2 = io.meshlink.wire.WireCodec.decodeHello(hello2)
+        val decoded2 = io.meshlink.wire.RoutingCodec.decodeHello(hello2)
         assertEquals(1u.toUShort(), decoded2.seqNo)
     }
 
@@ -425,7 +427,7 @@ class RoutingEngineTest {
         val re = RoutingEngine(local, clock = { 1000L })
 
         val retraction = re.buildRetraction(dest)
-        val decoded = WireCodec.decodeUpdate(retraction)
+        val decoded = RoutingCodec.decodeUpdate(retraction)
         assertEquals(0xFFFFu.toUShort(), decoded.metric, "Retraction metric should be 0xFFFF")
     }
 
@@ -445,7 +447,7 @@ class RoutingEngineTest {
         // Should include self + 1 route = 2 updates
         assertEquals(2, updates.size, "Full update: self + 1 route")
 
-        val decoded = updates.map { WireCodec.decodeUpdate(it) }
+        val decoded = updates.map { RoutingCodec.decodeUpdate(it) }
         // First update should be self (metric 0)
         assertEquals(0u.toUShort(), decoded[0].metric, "Self route should have metric 0")
     }
@@ -455,16 +457,16 @@ class RoutingEngineTest {
         val local = peerId(1)
         val re = RoutingEngine(local, clock = { 1000L })
 
-        val hello1 = WireCodec.decodeHello(re.buildHello())
+        val hello1 = RoutingCodec.decodeHello(re.buildHello())
         assertEquals(0u.toUShort(), hello1.seqNo)
 
         re.bumpSeqNo()
-        val hello2 = WireCodec.decodeHello(re.buildHello())
+        val hello2 = RoutingCodec.decodeHello(re.buildHello())
         assertEquals(1u.toUShort(), hello2.seqNo)
 
         re.bumpSeqNo()
         re.bumpSeqNo()
-        val hello3 = WireCodec.decodeHello(re.buildHello())
+        val hello3 = RoutingCodec.decodeHello(re.buildHello())
         assertEquals(3u.toUShort(), hello3.seqNo)
     }
 

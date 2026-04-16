@@ -2,7 +2,7 @@ package io.meshlink.routing
 
 import io.meshlink.util.ByteArrayKey
 import io.meshlink.util.currentTimeMillis
-import io.meshlink.wire.WireCodec
+import io.meshlink.wire.RoutingCodec
 
 sealed interface NextHopResult {
     data class Direct(val peerId: ByteArrayKey) : NextHopResult
@@ -152,7 +152,7 @@ class RoutingEngine(
 
     /** Build a Hello frame for this peer. */
     fun buildHello(): ByteArray {
-        return WireCodec.encodeHello(localPeerId.bytes, localSeqNo)
+        return RoutingCodec.encodeHello(localPeerId.bytes, localSeqNo)
     }
 
     /** Increment the local sequence number (called periodically). */
@@ -234,12 +234,12 @@ class RoutingEngine(
         val updates = mutableListOf<ByteArray>()
         // Advertise self with metric 0
         val selfKey = peerPublicKeys[localPeerId] ?: ByteArray(32)
-        updates.add(WireCodec.encodeUpdate(localPeerId.bytes, 0u, localSeqNo, selfKey))
+        updates.add(RoutingCodec.encodeUpdate(localPeerId.bytes, 0u, localSeqNo, selfKey))
         // Advertise all known routes
         for (route in routingTable.allBestRoutes()) {
             val destKey = peerPublicKeys[route.destination] ?: ByteArray(32)
             updates.add(
-                WireCodec.encodeUpdate(
+                RoutingCodec.encodeUpdate(
                     route.destination.bytes,
                     route.cost.toInt().coerceIn(0, 65534).toUShort(),
                     route.sequenceNumber.toUShort(),
@@ -256,7 +256,7 @@ class RoutingEngine(
      */
     fun buildRetraction(destination: ByteArrayKey): ByteArray {
         val destKey = peerPublicKeys[destination] ?: ByteArray(32)
-        return WireCodec.encodeUpdate(
+        return RoutingCodec.encodeUpdate(
             destination.bytes,
             METRIC_INFINITY,
             routingTable.bestRoute(destination)?.sequenceNumber?.toUShort() ?: 0u,
