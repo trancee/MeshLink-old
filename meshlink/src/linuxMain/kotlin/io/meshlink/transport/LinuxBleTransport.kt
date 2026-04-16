@@ -93,7 +93,9 @@ class LinuxBleTransport(
         val peerId: ByteArray,
         val devicePath: String,
         var lastSeenMillis: Long,
-        var advertisementPayload: ByteArray
+        var advertisementPayload: ByteArray,
+        var connected: Boolean = false,
+        var dataWriteCharPath: String? = null
     )
 
     // ── BleTransport lifecycle ───────────────────────────────────
@@ -544,34 +546,70 @@ class LinuxBleTransport(
         if (!msg.enterArray("{sv}")) return
         while (msg.enterDictEntry("sv")) {
             val propName = msg.readString()
-            if (propName == "UUIDs") {
-                val payload = extractPayloadFromUuidsVariant(msg)
-                if (payload != null) {
-                    handleDeviceDiscovered(path, payload)
-                } else {
-                    sdbus.sd_bus_message_skip(msg, "v")
+            when (propName) {
+                "UUIDs" -> {
+                    val payload = extractPayloadFromUuidsVariant(msg)
+                    if (payload != null) {
+                        handleDeviceDiscovered(path, payload)
+                    } else {
+                        sdbus.sd_bus_message_skip(msg, "v")
+                    }
                 }
-            } else {
-                sdbus.sd_bus_message_skip(msg, "v")
+                "Connected" -> handleDeviceBooleanProperty(path, "Connected", msg)
+                "ServicesResolved" -> handleDeviceBooleanProperty(path, "ServicesResolved", msg)
+                else -> sdbus.sd_bus_message_skip(msg, "v")
             }
             msg.exitContainer()
         }
         msg.exitContainer()
     }
 
-    private fun handleDeviceDiscovered(devicePath: String, advertisementPayload: ByteArray) {
-        if (advertisementPayload.size < 16) {
-            log("Ignoring device $devicePath — payload too small (${advertisementPayload.size}B)")
+    private fun handleDeviceBooleanProperty(
+        path: String,
+        propName: String,
+        msg: CPointer<sd_bus_message>
+    ) {
+        if (!msg.enterVariant()) {
+            sdbus.sd_bus_message_skip(msg, "v")
             return
         }
+        val value = msg.readBoolean() ?: false
+        msg.exitContainer()
+        val peer = knownPeers[path] ?: return
+        when (propName) {
+            "Connected" -> {
+                peer.connected = value
+                if (!value) peer.dataWriteCharPath = null
+            }
+            "ServicesResolved" -> {
+                if (value && peer.dataWriteCharPath == null) {
+                    peer.dataWriteCharPath = findCharacteristic(path, GattConstants.DATA_WRITE_UUID)
+                }
+            }
+        }
+    }
+
+    private fun handleDeviceDiscovered(devicePath: String, advertisementPayload: ByteArray) {
+        if (advertisementPayload.size < 16) return
         val now = io.meshlink.util.currentTimeMillis()
         val peerId = advertisementPayload.copyOfRange(4, 16)
+        val peerHex = peerId.toHexString()
         val existing = knownPeers[devicePath]
         if (existing != null) {
             existing.lastSeenMillis = now
             existing.advertisementPayload = advertisementPayload
         } else {
-            log("Peer discovered: ${peerId.toHexString()} at $devicePath")
+            // Handle BLE address rotation: same peer at new device path
+            val staleKey = knownPeers.entries.toList().firstOrNull {
+                it.value.peerId.toHexString() == peerHex && it.key != devicePath
+            }?.key
+            if (staleKey != null) {
+                knownPeers.remove(staleKey)
+                connectedDevices.remove(peerHex)
+                log("Peer $peerHex rotated address: $staleKey -> $devicePath")
+            } else {
+                log("Peer discovered: $peerHex at $devicePath")
+            }
             knownPeers[devicePath] = TrackedPeer(
                 peerId = peerId,
                 devicePath = devicePath,
@@ -585,6 +623,17 @@ class LinuxBleTransport(
                 advertisementPayload = advertisementPayload
             )
         )
+        // Trigger GATT connection immediately on discovery while the
+        // address is freshest. Run async to not block the signal handler.
+        val peer = knownPeers[devicePath]
+        if (peer != null && !peer.connected && peer.dataWriteCharPath == null) {
+            scope.launch(Dispatchers.IO) {
+                if (!isDeviceConnected(devicePath)) {
+                    log("Auto-connecting to $peerHex at $devicePath")
+                    connectDevice(devicePath)
+                }
+            }
+        }
     }
 
     // ── GATT client operations ───────────────────────────────────
@@ -642,8 +691,34 @@ class LinuxBleTransport(
             BluezConstants.BLUEZ_SERVICE,
             devicePath,
             BluezConstants.DEVICE_IFACE,
-            "Connect"
-        )
+            "ConnectProfile"
+        ) { msg -> msg.appendString(GattConstants.SERVICE_UUID) }
+        startDiscovery()
+    }
+
+    /** Check the BlueZ Device1.Connected property. */
+    private fun isDeviceConnected(devicePath: String): Boolean {
+        dbus.lockBus()
+        try {
+            return memScoped {
+                val connected = alloc<kotlinx.cinterop.IntVar>()
+                val err = alloc<sdbus.sd_bus_error>()
+                val rc = sd_bus_get_property_trivial(
+                    dbus.rawBus(),
+                    BluezConstants.BLUEZ_SERVICE,
+                    devicePath,
+                    BluezConstants.DEVICE_IFACE,
+                    "Connected",
+                    err.ptr,
+                    'b'.code.toByte(),
+                    connected.ptr
+                )
+                sd_bus_error_free(err.ptr)
+                if (rc < 0) false else connected.value != 0
+            }
+        } finally {
+            dbus.unlockBus()
+        }
     }
 
     private fun disconnectDevice(devicePath: String) {
@@ -666,7 +741,10 @@ class LinuxBleTransport(
      * Only call after ServicesResolved = true.
      */
     private fun findCharacteristic(devicePath: String, uuid: String): String? {
-        waitForServicesResolved(devicePath)
+        if (!waitForServicesResolved(devicePath)) {
+            log("Services not resolved for $devicePath after timeout")
+            return null
+        }
         val reply = dbus.callMethod(
             BluezConstants.BLUEZ_SERVICE,
             "/",
@@ -675,14 +753,18 @@ class LinuxBleTransport(
         ) ?: return null
         val result = parseCharacteristicPath(reply, devicePath, uuid)
         sd_bus_message_unref(reply)
+        if (result == null) {
+            log("Characteristic $uuid not found under $devicePath")
+        }
         return result
     }
 
-    private fun waitForServicesResolved(devicePath: String) {
-        repeat(50) {
-            if (isServicesResolved(devicePath)) return
+    private fun waitForServicesResolved(devicePath: String): Boolean {
+        repeat(100) {
+            if (isServicesResolved(devicePath)) return true
             platform.posix.usleep(100_000u) // 100ms
         }
+        return false
     }
 
     /** Parse GetManagedObjects to find a characteristic by UUID under a device. */

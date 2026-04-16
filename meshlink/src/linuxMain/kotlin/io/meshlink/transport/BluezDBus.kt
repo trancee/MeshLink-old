@@ -237,6 +237,45 @@ internal class BluezDBus(private val scope: CoroutineScope) {
     }
 
     /**
+     * Send a D-Bus method call without waiting for the reply.
+     *
+     * Uses [sd_bus_send] to queue the message and returns immediately.
+     * The reply (if any) is silently discarded by the event loop.
+     * Use for fire-and-forget calls like `Device1.ConnectProfile`
+     * where the result arrives via property-change signals.
+     */
+    fun callMethodFireAndForget(
+        destination: String,
+        path: String,
+        iface: String,
+        member: String,
+        builder: ((CPointer<sd_bus_message>) -> Unit)? = null
+    ) {
+        busLock.lock()
+        try {
+            memScoped {
+                val b = bus ?: return
+                val msgPtr = alloc<CPointerVar<sd_bus_message>>()
+                val rc = sd_bus_message_new_method_call(
+                    b,
+                    msgPtr.ptr,
+                    destination,
+                    path,
+                    iface,
+                    member
+                )
+                if (rc < 0) return
+                val msg = msgPtr.value ?: return
+                builder?.invoke(msg)
+                sdbus.sd_bus_send(b, msg, null)
+                sd_bus_message_unref(msg)
+            }
+        } finally {
+            busLock.unlock()
+        }
+    }
+
+    /**
      * Call a D-Bus method that may trigger callbacks before replying.
      *
      * Sends the method call, then runs a [sd_bus_process] + [sd_bus_wait]
