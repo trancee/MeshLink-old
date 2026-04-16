@@ -3,6 +3,7 @@ package io.meshlink
 import io.meshlink.config.MeshLinkConfig
 import io.meshlink.crypto.CryptoProvider
 import io.meshlink.transport.IosBleTransport
+import io.meshlink.transport.L2capChannel
 import io.meshlink.util.currentTimeMillis
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +36,7 @@ object MeshLinkFactory {
             crypto = CryptoProvider(),
             coroutineContext = EmptyCoroutineContext,
             clock = { currentTimeMillis() },
+            l2capChannelFactory = createL2capFactory(transport)
         )
     }
 
@@ -48,6 +50,13 @@ object MeshLinkFactory {
             crypto = CryptoProvider(),
             coroutineContext = EmptyCoroutineContext,
             clock = { currentTimeMillis() },
+            l2capChannelFactory = createL2capFactory(transport)
         )
+    }
+
+    private fun createL2capFactory(
+        transport: IosBleTransport
+    ): suspend (ByteArray, Int) -> L2capChannel? = { peerId, psm ->
+        transport.openL2capChannel(peerId, psm)
     }
 }

@@ -8,6 +8,7 @@ import io.meshlink.util.toKey
 import kotlinx.cinterop.ObjCSignatureOverride
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -159,6 +160,9 @@ class IosBleTransport(
     // -- Connection state for writing to peers --
     private val discoveredWriteCharacteristics = mutableMapOf<String, CBCharacteristic>() // peripheral UUID -> char
 
+    // -- L2CAP channel open requests (peripheral UUID -> deferred) --
+    private val pendingL2capChannels = mutableMapOf<String, CompletableDeferred<IosL2capChannel?>>()
+
     // -- Peripheral manager state --
 
     private var peripheralManagerReady = false
@@ -226,6 +230,43 @@ class IosBleTransport(
         centralManagerReady = false
         centralManager = null
         peripheralManager = null
+    }
+
+    /**
+     * Resolve a peer ID to the [CBPeripheral] from the scan result.
+     * Used by the L2CAP channel factory to open L2CAP channels.
+     * Returns null if the peer is not known.
+     */
+    fun resolvePeripheral(peerId: ByteArray): CBPeripheral? {
+        return knownPeers[peerId.toKey()]?.peripheral
+    }
+
+    /**
+     * Open an L2CAP channel to the given peer at [psm].
+     *
+     * Calls [CBPeripheral.openL2CAPChannel] and suspends until the
+     * [CBPeripheralDelegateProtocol.didOpenL2CAPChannel] callback fires.
+     * Returns the channel, or null if the peer is unknown or the open fails.
+     */
+    suspend fun openL2capChannel(peerId: ByteArray, psm: Int): L2capChannel? {
+        val peer = knownPeers[peerId.toKey()] ?: return null
+        val peripheral = peer.peripheral
+        if (peripheral.state != CBPeripheralStateConnected) return null
+
+        val peripheralUUID = peripheral.identifier.UUIDString
+        val deferred = CompletableDeferred<IosL2capChannel?>()
+        pendingL2capChannels[peripheralUUID] = deferred
+
+        peripheral.openL2CAPChannel(psm.toUShort())
+        logD("L2CAP: opening channel to $peripheralUUID at PSM $psm")
+
+        return try {
+            kotlinx.coroutines.withTimeout(10_000) { deferred.await() }
+        } catch (_: Exception) {
+            pendingL2capChannels.remove(peripheralUUID)
+            logD("L2CAP: open timed out for $peripheralUUID")
+            null
+        }
     }
 
     override suspend fun sendToPeer(peerId: ByteArray, data: ByteArray) {
@@ -764,6 +805,24 @@ class IosBleTransport(
             _incomingData.tryEmit(
                 IncomingData(peerId = peerKey.bytes, data = data),
             )
+        }
+
+        override fun peripheral(
+            peripheral: CBPeripheral,
+            didOpenL2CAPChannel: platform.CoreBluetooth.CBL2CAPChannel?,
+            error: NSError?
+        ) {
+            val peripheralUUID = peripheral.identifier.UUIDString
+            val deferred = pendingL2capChannels.remove(peripheralUUID)
+            if (deferred == null) return
+            if (error != null || didOpenL2CAPChannel == null) {
+                logD("L2CAP: open failed for $peripheralUUID: ${error?.localizedDescription}")
+                deferred.complete(null)
+                return
+            }
+            val psm = didOpenL2CAPChannel.PSM.toInt()
+            logD("L2CAP: channel opened to $peripheralUUID (PSM=$psm)")
+            deferred.complete(IosL2capChannel(didOpenL2CAPChannel, psm, scope))
         }
     }
 
