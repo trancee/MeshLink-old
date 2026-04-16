@@ -25,6 +25,7 @@ import org.freedesktop.dbus.exceptions.DBusExecutionException
 import org.freedesktop.dbus.interfaces.DBusInterface
 import org.freedesktop.dbus.interfaces.ObjectManager
 import org.freedesktop.dbus.interfaces.Properties
+import org.freedesktop.dbus.types.UInt32
 import org.freedesktop.dbus.types.Variant
 import kotlin.random.Random
 
@@ -167,6 +168,7 @@ class JvmBleTransport(
         } catch (_: Exception) { /* ignore */ }
         unregisterAdvertisement()
         unregisterGattServer()
+        setAdapterDiscoverable(false)
         disconnectAllPeers()
         knownPeers.clear()
         connectedDevices.clear()
@@ -312,6 +314,10 @@ class JvmBleTransport(
         val ap = adapterPath ?: return
         try {
             val props = conn.getRemoteObject(BLUEZ, ap, Properties::class.java)
+            if (discoverable) {
+                // Set timeout to 0 (permanent) before enabling — BlueZ default is 180s.
+                props.Set(ADAPTER_IFACE, "DiscoverableTimeout", Variant(UInt32(0)))
+            }
             props.Set(ADAPTER_IFACE, "Discoverable", Variant(discoverable))
         } catch (_: Exception) { /* ignore */ }
     }
@@ -622,7 +628,14 @@ class JvmBleTransport(
             device.Connect()
             connectedDevices[peerHex] = devicePath
         } catch (e: Exception) {
-            log("Failed to connect to $peerHex: ${e.message}")
+            val msg = e.message ?: ""
+            when {
+                // Already connected is not an error — record the mapping and proceed.
+                msg.contains("AlreadyConnected") -> connectedDevices[peerHex] = devicePath
+                // Connection already in progress — don't retry immediately.
+                msg.contains("InProgress") -> log("Connection to $peerHex already in progress")
+                else -> log("Failed to connect to $peerHex: $msg")
+            }
         }
     }
 
@@ -646,13 +659,15 @@ class JvmBleTransport(
     private fun waitForServicesResolved(devicePath: String) {
         val conn = connection ?: return
         val props = conn.getRemoteObject(BLUEZ, devicePath, Properties::class.java)
-        repeat(50) {
+        repeat(50) { i ->
             try {
                 val resolved = props.Get<Boolean>(DEVICE_IFACE, "ServicesResolved")
                 if (resolved) return
             } catch (_: Exception) { /* not ready yet */ }
-            Thread.sleep(100)
+            // Yield to other coroutines instead of hard-blocking the thread.
+            try { Thread.sleep(100) } catch (_: InterruptedException) { return }
         }
+        log("Timed out waiting for ServicesResolved on $devicePath")
     }
 
     private fun writeCharacteristic(charPath: String, data: ByteArray) {

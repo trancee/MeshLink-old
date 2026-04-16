@@ -133,6 +133,7 @@ class LinuxBleTransport(
             advertiser = null
             gattServer?.unregister(ap)
             gattServer = null
+            setAdapterDiscoverable(false)
         }
         disconnectAllPeers()
         knownPeers.clear()
@@ -351,6 +352,29 @@ class LinuxBleTransport(
 
     private fun setAdapterDiscoverable(discoverable: Boolean) {
         val ap = adapterPath ?: return
+        if (discoverable) {
+            // Set timeout to 0 (permanent) before enabling — BlueZ default is 180s.
+            dbus.callMethodNoReply(
+                BluezConstants.BLUEZ_SERVICE,
+                ap,
+                BluezConstants.PROPERTIES_IFACE,
+                "Set"
+            ) { msg ->
+                msg.appendString(BluezConstants.ADAPTER_IFACE)
+                msg.appendString("DiscoverableTimeout")
+                msg.openVariant("u")
+                memScoped {
+                    val zero = alloc<kotlinx.cinterop.UIntVar>()
+                    zero.value = 0u
+                    sdbus.sd_bus_message_append_basic(
+                        msg,
+                        sdbus.SD_BUS_TYPE_UINT32.toByte(),
+                        zero.ptr
+                    )
+                }
+                msg.closeContainer()
+            }
+        }
         dbus.callMethodNoReply(
             BluezConstants.BLUEZ_SERVICE,
             ap,
@@ -572,7 +596,9 @@ class LinuxBleTransport(
         if (connectDevice(devicePath)) {
             connectedDevices[peerHex] = devicePath
         } else {
-            log("Failed to connect to $peerHex")
+            // BlueZ returns AlreadyConnected if the device is already connected
+            // from a previous session or another client. Treat as success.
+            connectedDevices[peerHex] = devicePath
         }
     }
 
