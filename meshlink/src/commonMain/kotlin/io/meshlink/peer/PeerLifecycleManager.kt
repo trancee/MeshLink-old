@@ -42,7 +42,7 @@ internal class PeerLifecycleManager(
     private val connectionLimiter: ConnectionLimiter?,
     private val localPowerMode: () -> Int = { 0 },
     private val localKeyHash: () -> ByteArray = { ByteArray(0) },
-    private val localMeshHash: UShort = 0u,
+    private val localMeshHash: UByte = 0u,
     private val isPaused: () -> Boolean = { false },
     // Callbacks for MeshLink-owned side effects
     private val emitPeerEvent: suspend (PeerEvent) -> Unit,
@@ -74,7 +74,9 @@ internal class PeerLifecycleManager(
                     securityEngine?.peerPublicKey(peerKey)?.let { pubKey ->
                         routingEngine.registerPublicKey(peerKey, pubKey)
                     }
-                    if (config.l2capEnabled) {
+                    if (config.l2capEnabled && action.advertisedPsm > 0) {
+                        tryL2capFromAdvertisement(action.peerId, action.advertisedPsm, scope)
+                    } else if (config.l2capEnabled) {
                         tryL2capUpgrade(action.peerId, scope)
                     }
                     onNewPeer(action.peerId, scope)
@@ -128,6 +130,7 @@ internal class PeerLifecycleManager(
         if (isPaused()) return PeerAction.Skipped
         var remotePowerMode = POWER_MODE_UNKNOWN
         var remoteKeyHash: ByteArray? = null
+        var remotePsm = 0
 
         if (advertisementPayload.size >= AdvertisementCodec.SIZE) {
             val adv = AdvertisementCodec.decode(advertisementPayload)
@@ -135,13 +138,14 @@ internal class PeerLifecycleManager(
             if (protocolVersion.negotiate(remoteVersion) == null) {
                 return PeerAction.Rejected
             }
-            if (localMeshHash != 0u.toUShort() && adv.meshHash != 0u.toUShort() &&
+            if (localMeshHash != 0u.toUByte() && adv.meshHash != 0u.toUByte() &&
                 localMeshHash != adv.meshHash
             ) {
                 return PeerAction.Skipped
             }
             remotePowerMode = adv.powerMode
             remoteKeyHash = adv.keyHash
+            remotePsm = adv.l2capPsm
         }
 
         val peerKey = peerId.toKey()
@@ -179,7 +183,32 @@ internal class PeerLifecycleManager(
             keyChangeEvent = null,
             handshakeMessage = handshakeMessage,
             handshakeRateLimited = handshakeRateLimited,
+            advertisedPsm = remotePsm,
         )
+    }
+
+    private fun tryL2capFromAdvertisement(peerId: ByteArray, psm: Int, s: CoroutineScope) {
+        s.launch {
+            diagnosticSink.emit(
+                DiagnosticCode.TRANSPORT_MODE_CHANGED,
+                Severity.INFO,
+                "L2CAP attempting connection from advertisement PSM=$psm, peer=${peerId.toHex()}",
+            )
+            val channel = l2capManager.openChannel(peerId, psm)
+            if (channel != null) {
+                diagnosticSink.emit(
+                    DiagnosticCode.TRANSPORT_MODE_CHANGED,
+                    Severity.INFO,
+                    "L2CAP channel opened from advertisement PSM=$psm, peer=${peerId.toHex()}",
+                )
+            } else {
+                diagnosticSink.emit(
+                    DiagnosticCode.L2CAP_FALLBACK,
+                    Severity.WARN,
+                    "L2CAP connection failed from advertisement PSM=$psm, peer=${peerId.toHex()}",
+                )
+            }
+        }
     }
 
     private fun tryL2capUpgrade(peerId: ByteArray, s: CoroutineScope) {
@@ -239,5 +268,6 @@ internal sealed class PeerAction {
         val keyChangeEvent: KeyChangeEvent?,
         val handshakeMessage: ByteArray?,
         val handshakeRateLimited: Boolean,
+        val advertisedPsm: Int = 0,
     ) : PeerAction()
 }

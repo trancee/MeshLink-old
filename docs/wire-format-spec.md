@@ -83,7 +83,8 @@ packet
 0-3: "MajVer (4b)"
 4-7: "PwrMode (4b)"
 8-15: "VersionMinor"
-16-31: "meshHash (LE)"
+16-23: "meshHash (8b)"
+24-31: "L2CAP PSM (8b)"
 32-127: "Truncated SHA-256 of X25519 public key (12 bytes)"
 ```
 
@@ -92,7 +93,8 @@ packet
 | 0 [7:4] | 4 bits | `versionMajor` | uint | — | Protocol major version (0–15). |
 | 0 [3:0] | 4 bits | `powerMode` | uint | — | Power mode indicator (0–15). |
 | 1 | 1 | `versionMinor` | uint8 | — | Protocol minor version (0–255). |
-| 2–3 | 2 | `meshHash` | UShort | **LE** | 16-bit FNV-1a hash of `appId`. `0x0000` = no filtering (connects to all). |
+| 2 | 1 | `meshHash` | uint8 | — | 8-bit FNV-1a hash of `appId` (XOR-folded from 32-bit). `0x00` = no filtering. |
+| 3 | 1 | `l2capPsm` | uint8 | — | L2CAP CoC PSM (dynamic range 128–255). `0x00` = L2CAP not supported. |
 | 4–15 | 12 | `keyHash` | bytes | — | First 12 bytes of `SHA-256(X25519_public_key)`. Identical to the 12-byte wire peer ID. |
 
 **Encoding:** `byte0 = (versionMajor << 4) | powerMode`. Both nibble values are
@@ -102,6 +104,14 @@ clamped to their respective ranges via `coerceIn`.
 
 **Mesh hash filtering:** Scanning peers compare the incoming `meshHash`
 against their own. If both are nonzero and differ, the connection is skipped.
+8-bit hash gives ~1/256 false positive rate — acceptable for pre-connection filtering.
+
+**L2CAP PSM:** When nonzero, the advertising peer has an L2CAP CoC server
+listening at this PSM. Discovering peers can connect directly via L2CAP
+without waiting for the Noise XX handshake’s PSM exchange. BLE dynamic
+PSMs for insecure channels are in the range 128–255 (1 byte). The handshake
+payload still carries the PSM as a fallback for peers running older firmware
+that doesn’t decode byte 3.
 This eliminates cross-app processing at the BLE scan level.
 
 See [design.md §3](design.md) for rationale on field sizes.

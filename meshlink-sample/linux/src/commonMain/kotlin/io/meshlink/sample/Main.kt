@@ -40,14 +40,24 @@ import kotlinx.coroutines.runBlocking
 fun main() {
     val transport = LinuxBleTransport()
     val config = MeshLinkConfig.smallPayloadLowLatency { diagnosticsEnabled = true }
+
+    // Start L2CAP server to get a dynamically assigned PSM.
+    val l2capServer = LinuxL2capChannel.startServer()
+    val localPsm = l2capServer?.second ?: 0
+
     val controller = MeshController(
         transportFactory = { transport },
         initialConfig = config,
         crypto = CryptoProvider(),
         l2capChannelFactory = { peerId, psm ->
             val addr = transport.resolveBleAddress(peerId) ?: return@MeshController null
-            LinuxL2capChannel.connect(bdaddr = addr, psm = psm, scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO))
-        }
+            LinuxL2capChannel.connect(
+                bdaddr = addr,
+                psm = psm,
+                scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO)
+            )
+        },
+        localL2capPsm = { localPsm }
     )
 
     print(CLEAR_SCREEN)

@@ -231,10 +231,23 @@ class LinuxBleTransport(
     }
 
     private fun registerGattServer(): Boolean {
-        val server = BluezGattServer(dbus) { _, data ->
+        val server = BluezGattServer(dbus) { devicePath, data ->
             // Strip the sender peer ID prefix added by sendToPeer.
-            // This identifies the sender regardless of BLE address changes.
             val unframed = GattPeerIdFraming.unframe(data) ?: return@BluezGattServer
+            // Register the sender in knownPeers if not already known.
+            // This handles the case where a remote peer connects to our GATT
+            // server before we discover it via BLE scanning.
+            if (devicePath != null) {
+                val peerHex = unframed.senderPeerId.toHexString()
+                val existing = knownPeers.values.any { it.peerId.toHexString() == peerHex }
+                if (!existing) {
+                    val now = io.meshlink.util.currentTimeMillis()
+                    knownPeers[devicePath] = TrackedPeer(
+                        unframed.senderPeerId, devicePath, now, ByteArray(0)
+                    )
+                    log("GATT server: registered unknown peer $peerHex at $devicePath")
+                }
+            }
             _incomingData.tryEmit(IncomingData(unframed.senderPeerId, unframed.payload))
         }
         if (server.register(adapterPath!!)) {

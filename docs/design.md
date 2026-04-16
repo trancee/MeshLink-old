@@ -331,7 +331,7 @@ Message IDs are **128-bit random** identifiers (16 bytes) generated from the pla
 
 ### Protocol Versioning & Advertisement Layout
 
-Protocol version, mesh network hash, and key hash are bit-packed into the BLE advertisement payload (16 bytes total). See [wire-format-spec.md § BLE Advertisement Payload](wire-format-spec.md#ble-advertisement-payload-16-bytes) for the byte layout.
+Protocol version, mesh network hash, L2CAP PSM, and key hash are bit-packed into the BLE advertisement payload (16 bytes total). When the L2CAP PSM is nonzero, discovering peers can connect via L2CAP immediately without waiting for the Noise XX handshake's PSM exchange. See [wire-format-spec.md § BLE Advertisement Payload](wire-format-spec.md#ble-advertisement-payload-16-bytes) for the byte layout.
 
 **Advertisement encoding:** The 16-byte payload is carried as a **second 128-bit service UUID** alongside the 32-bit advertisement UUID (`0x4d455348` = `"MESH"`). Both fit in a single 27-byte ad packet (flags 3B + 32-bit UUID 6B + 128-bit data UUID 18B). No scan response is used. On the receiver, the data UUID is decoded back to 16 bytes via `GattConstants.uuidToPayload()`. The 32-bit UUID is used for scan filtering; the 128-bit UUID carries the payload.
 

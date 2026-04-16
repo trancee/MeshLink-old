@@ -42,6 +42,7 @@ class MeshLinkViewModel(application: Application) : AndroidViewModel(application
 
     private val transport = AndroidBleTransport(application)
     private val crypto = CryptoProvider()
+    private val l2capPsm = transport.startL2capServer()
 
     private val controller = MeshController(
         transportFactory = { transport },
@@ -50,7 +51,8 @@ class MeshLinkViewModel(application: Application) : AndroidViewModel(application
         l2capChannelFactory = { peerId, psm ->
             val device = transport.resolveBluetoothDevice(peerId) ?: return@MeshController null
             AndroidL2capChannel.connect(device, psm, viewModelScope)
-        }
+        },
+        localL2capPsm = { l2capPsm }
     )
 
     private val _currentPreset = MutableStateFlow(ConfigPreset.CHAT)
@@ -217,7 +219,8 @@ class MeshLinkViewModel(application: Application) : AndroidViewModel(application
         val result = controller.execute(MeshCommand.Start)
         if (result is CommandResult.Success) {
             _startTime.value = System.currentTimeMillis()
-            log("🟢 Mesh started — peer ID: ${controller.state.value.localPeerIdHex}")
+            val psmInfo = if (l2capPsm > 0) ", L2CAP PSM=$l2capPsm" else ""
+            log("🟢 Mesh started — peer ID: ${controller.state.value.localPeerIdHex}$psmInfo")
         } else if (result is CommandResult.Error) {
             log("❌ Start failed: ${result.message}")
         }

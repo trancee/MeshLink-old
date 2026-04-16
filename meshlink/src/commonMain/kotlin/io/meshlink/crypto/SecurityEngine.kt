@@ -26,8 +26,9 @@ class SecurityEngine(
     private val rotationFreshnessWindowMillis: Long = 30_000L,
     private val diagnosticSink: DiagnosticSink? = null,
     redactPeerIds: Boolean = false,
+    existingKeyPair: CryptoKeyPair? = null,
 ) {
-    private var localKeyPair: CryptoKeyPair = crypto.generateX25519KeyPair()
+    private var localKeyPair: CryptoKeyPair = existingKeyPair ?: crypto.generateX25519KeyPair()
     private var broadcastKeyPair: CryptoKeyPair = crypto.generateEd25519KeyPair()
     private var sealer: NoiseKSealer = NoiseKSealer(crypto)
 
@@ -39,7 +40,10 @@ class SecurityEngine(
     private val handshakeManager = PeerHandshakeManager(
         crypto,
         localKeyPair,
-        localPeerId = localPeerId,
+        // Use the key hash as localPeerId for deterministic tie-breaking.
+        // Both peers derive each other's ID from the advertisement key hash,
+        // so the tie-breaker must use the same ID space.
+        localPeerId = crypto.sha256(localKeyPair.publicKey).copyOfRange(0, 12),
         localPayload = handshakePayload,
         diagnosticSink = diagnosticSink,
         redactPeerIds = redactPeerIds,

@@ -21,11 +21,36 @@ object MeshLinkFactory {
     /**
      * Create a [MeshLink] instance wired with [IosBleTransport].
      *
+     * Suspends briefly (up to 5s) to obtain the L2CAP PSM from CoreBluetooth.
+     *
      * Usage from Swift:
      * ```swift
      * let config = MeshLinkConfig.companion.smallPayloadLowLatency { _ in }
-     * let meshLink = MeshLinkFactory.shared.create(config: config)
+     * let meshLink = try await MeshLinkFactory.shared.createAsync(config: config)
      * ```
+     */
+    suspend fun createAsync(config: MeshLinkConfig = MeshLinkConfig.smallPayloadLowLatency()): MeshLink {
+        val scope = CoroutineScope(Dispatchers.Main)
+        val transport = IosBleTransport(scope)
+        transport.awaitL2capPsm()
+        return MeshLink(
+            transport = transport,
+            config = config,
+            crypto = CryptoProvider(),
+            coroutineContext = EmptyCoroutineContext,
+            clock = { currentTimeMillis() },
+            l2capChannelFactory = createL2capFactory(transport),
+            localL2capPsm = { transport.localL2capPsm }
+        )
+    }
+
+    /**
+     * Create a [MeshLink] instance wired with [IosBleTransport].
+     *
+     * Non-suspend version. The L2CAP PSM is read lazily from the transport
+     * when the advertisement payload is encoded (on [MeshLink.start]).
+     * CoreBluetooth publishes the PSM asynchronously — it is typically
+     * available within 100ms of creating the transport.
      */
     fun create(config: MeshLinkConfig = MeshLinkConfig.smallPayloadLowLatency()): MeshLink {
         val scope = CoroutineScope(Dispatchers.Main)
@@ -36,7 +61,8 @@ object MeshLinkFactory {
             crypto = CryptoProvider(),
             coroutineContext = EmptyCoroutineContext,
             clock = { currentTimeMillis() },
-            l2capChannelFactory = createL2capFactory(transport)
+            l2capChannelFactory = createL2capFactory(transport),
+            localL2capPsm = { transport.localL2capPsm }
         )
     }
 
@@ -50,7 +76,8 @@ object MeshLinkFactory {
             crypto = CryptoProvider(),
             coroutineContext = EmptyCoroutineContext,
             clock = { currentTimeMillis() },
-            l2capChannelFactory = createL2capFactory(transport)
+            l2capChannelFactory = createL2capFactory(transport),
+            localL2capPsm = { transport.localL2capPsm }
         )
     }
 

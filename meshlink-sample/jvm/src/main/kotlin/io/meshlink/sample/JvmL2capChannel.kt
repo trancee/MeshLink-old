@@ -166,12 +166,17 @@ class JvmL2capChannel private constructor(
             psm: Int,
             scope: CoroutineScope
         ): JvmL2capChannel? {
-            // L2CAP kernel sockets are Linux-only (AF_BLUETOOTH = 31).
-            // On macOS/Windows, return null — MeshLink falls back to GATT.
-            if (!IS_LINUX) return null
+            if (!IS_LINUX) {
+                println("[JvmL2cap] L2CAP not supported (not Linux)")
+                return null
+            }
 
+            println("[JvmL2cap] Connecting to $bdaddr PSM=$psm")
             val fd = socketHandle.invoke(AF_BLUETOOTH, SOCK_SEQPACKET, BTPROTO_L2CAP) as Int
-            if (fd < 0) return null
+            if (fd < 0) {
+                println("[JvmL2cap] socket() failed: fd=$fd")
+                return null
+            }
 
             val ok = Arena.ofConfined().use { arena ->
                 val addr = arena.allocate(SOCKADDR_L2_SIZE)
@@ -183,9 +188,11 @@ class JvmL2capChannel private constructor(
                 connectHandle.invoke(fd, addr, SOCKADDR_L2_SIZE.toInt()) as Int == 0
             }
             if (!ok) {
+                println("[JvmL2cap] connect() to $bdaddr PSM=$psm failed")
                 closeHandle.invoke(fd)
                 return null
             }
+            println("[JvmL2cap] Connected to $bdaddr PSM=$psm (fd=$fd)")
             return JvmL2capChannel(fd, psm, scope)
         }
 
@@ -196,6 +203,107 @@ class JvmL2capChannel private constructor(
                 // BLE addresses are stored in reverse byte order
                 seg.set(ValueLayout.JAVA_BYTE, offset + (5 - i), parts[i].toInt(16).toByte())
             }
+        }
+
+        // ── Server (bind + listen + accept) ──────────────────────
+
+        private val bindHandle: MethodHandle by lazy {
+            linker.downcallHandle(
+                libc.find("bind").orElseThrow(),
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT)
+            )
+        }
+
+        private val listenHandle: MethodHandle by lazy {
+            linker.downcallHandle(
+                libc.find("listen").orElseThrow(),
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT)
+            )
+        }
+
+        private val acceptHandle: MethodHandle by lazy {
+            linker.downcallHandle(
+                libc.find("accept").orElseThrow(),
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS)
+            )
+        }
+
+        private val getsocknameHandle: MethodHandle by lazy {
+            linker.downcallHandle(
+                libc.find("getsockname").orElseThrow(),
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS)
+            )
+        }
+
+        /**
+         * Start an L2CAP server: bind to PSM 0 (auto-assign), listen, and
+         * return the assigned PSM. Returns 0 on failure or non-Linux.
+         * Call [acceptConnection] to wait for an incoming connection.
+         */
+        fun startServer(): Pair<Int, Int>? {
+            if (!IS_LINUX) {
+                println("[JvmL2cap] L2CAP server not supported (not Linux)")
+                return null
+            }
+            val fd = socketHandle.invoke(AF_BLUETOOTH, SOCK_SEQPACKET, BTPROTO_L2CAP) as Int
+            if (fd < 0) {
+                println("[JvmL2cap] L2CAP server socket() failed: fd=$fd")
+                return null
+            }
+
+            val ok = Arena.ofConfined().use { arena ->
+                val addr = arena.allocate(SOCKADDR_L2_SIZE)
+                addr.set(ValueLayout.JAVA_SHORT, 0, AF_BLUETOOTH.toShort())
+                addr.set(ValueLayout.JAVA_SHORT, 2, 0.toShort()) // PSM 0 = auto-assign
+                // bdaddr = BDADDR_ANY (all zeros) — already zero-initialized
+                addr.set(ValueLayout.JAVA_SHORT, 10, 0.toShort()) // l2_cid
+                addr.set(ValueLayout.JAVA_BYTE, 12, BDADDR_LE_RANDOM.toByte())
+                bindHandle.invoke(fd, addr, SOCKADDR_L2_SIZE.toInt()) as Int == 0
+            }
+            if (!ok) {
+                println("[JvmL2cap] L2CAP server bind() failed")
+                closeHandle.invoke(fd)
+                return null
+            }
+
+            if ((listenHandle.invoke(fd, 1) as Int) < 0) {
+                println("[JvmL2cap] L2CAP server listen() failed")
+                closeHandle.invoke(fd)
+                return null
+            }
+
+            // Read back the assigned PSM
+            val psm = Arena.ofConfined().use { arena ->
+                val addr = arena.allocate(SOCKADDR_L2_SIZE)
+                val lenSeg = arena.allocate(ValueLayout.JAVA_INT)
+                lenSeg.set(ValueLayout.JAVA_INT, 0, SOCKADDR_L2_SIZE.toInt())
+                getsocknameHandle.invoke(fd, addr, lenSeg)
+                addr.get(ValueLayout.JAVA_SHORT, 2).toInt() and 0xFFFF
+            }
+
+            if (psm <= 0) {
+                println("[JvmL2cap] L2CAP server getsockname() returned PSM=$psm")
+                closeHandle.invoke(fd)
+                return null
+            }
+            println("[JvmL2cap] L2CAP server started: fd=$fd PSM=$psm")
+            return Pair(fd, psm)
+        }
+
+        /**
+         * Accept one incoming L2CAP connection on a server fd.
+         * Blocks until a connection arrives.
+         */
+        fun acceptConnection(serverFd: Int, psm: Int, scope: CoroutineScope): JvmL2capChannel? {
+            if (!IS_LINUX) return null
+            val clientFd = Arena.ofConfined().use { arena ->
+                val addr = arena.allocate(SOCKADDR_L2_SIZE)
+                val lenSeg = arena.allocate(ValueLayout.JAVA_INT)
+                lenSeg.set(ValueLayout.JAVA_INT, 0, SOCKADDR_L2_SIZE.toInt())
+                acceptHandle.invoke(serverFd, addr, lenSeg) as Int
+            }
+            if (clientFd < 0) return null
+            return JvmL2capChannel(clientFd, psm, scope)
         }
     }
 }

@@ -169,6 +169,26 @@ class IosBleTransport(
     private var centralManagerReady = false
     private var gattService: CBMutableService? = null
 
+    // -- L2CAP server --
+
+    /** The dynamically assigned L2CAP PSM, or 0 if not yet published. */
+    var localL2capPsm: Int = 0
+        private set
+
+    private val l2capPsmDeferred = kotlinx.coroutines.CompletableDeferred<Int>()
+
+    /**
+     * Suspend until the L2CAP server PSM is available.
+     * Returns 0 if L2CAP publishing failed or timed out.
+     */
+    suspend fun awaitL2capPsm(timeoutMillis: Long = 5_000): Int {
+        return try {
+            kotlinx.coroutines.withTimeout(timeoutMillis) { l2capPsmDeferred.await() }
+        } catch (_: Exception) {
+            0
+        }
+    }
+
     // -- Delegates (must be retained as strong references) --
 
     private val centralDelegate = CentralDelegate()
@@ -607,6 +627,9 @@ class IosBleTransport(
             if (peripheral.state == CBPeripheralManagerStatePoweredOn) {
                 peripheralManagerReady = true
                 setupGattService()
+                // Publish an insecure L2CAP channel to get a dynamic PSM.
+                // The PSM will be advertised in the BLE payload at byte 3.
+                peripheral.publishL2CAPChannelWithEncryption(false)
             }
         }
 
@@ -684,6 +707,22 @@ class IosBleTransport(
             } else {
                 logD("✅ Advertising started successfully")
             }
+        }
+
+        override fun peripheralManager(
+            peripheral: CBPeripheralManager,
+            didPublishL2CAPChannel: platform.CoreBluetooth.CBL2CAPPSM,
+            error: NSError?
+        ) {
+            if (error != null) {
+                logD("⚠️ L2CAP publish failed: ${error.localizedDescription}")
+                l2capPsmDeferred.complete(0)
+                return
+            }
+            val psm = didPublishL2CAPChannel.toInt()
+            logD("✅ L2CAP channel published (PSM=$psm)")
+            localL2capPsm = psm
+            l2capPsmDeferred.complete(psm)
         }
 
         @ObjCSignatureOverride

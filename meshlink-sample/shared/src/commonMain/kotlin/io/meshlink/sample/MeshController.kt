@@ -35,6 +35,7 @@ class MeshController(
     private val initialConfig: MeshLinkConfig,
     private val crypto: CryptoProvider,
     private val l2capChannelFactory: (suspend (peerId: ByteArray, psm: Int) -> L2capChannel?)? = null,
+    private val localL2capPsm: () -> Int = { 0 },
     private val clock: () -> Long = { currentTimeMillis() },
     private val maxLogLines: Int = 200
 ) {
@@ -47,7 +48,10 @@ class MeshController(
     val events: SharedFlow<MeshEvent> = _events.asSharedFlow()
 
     private var transport: BleTransport = transportFactory()
-    private var mesh: MeshLink = MeshLink(transport, initialConfig, crypto = crypto, l2capChannelFactory = l2capChannelFactory)
+    private var mesh: MeshLink = MeshLink(
+        transport, initialConfig, crypto = crypto,
+        l2capChannelFactory = l2capChannelFactory, localL2capPsm = localL2capPsm
+    )
     private var currentConfig: MeshLinkConfig = initialConfig
     private var collectorJob: Job? = null
     private var scope: CoroutineScope? = null
@@ -107,8 +111,10 @@ class MeshController(
                         localPublicKeyHex = mesh.localPublicKey?.toHex()
                     )
                 }
-                addLog("STARTED", "Mesh active — peer ID: ${_state.value.localPeerIdHex}")
-                CommandResult.Success("Mesh started — peer ID: ${_state.value.localPeerIdHex}")
+                val psm = localL2capPsm()
+                val psmSuffix = if (psm > 0) ", L2CAP PSM=$psm" else ""
+                addLog("STARTED", "Mesh active — peer ID: ${_state.value.localPeerIdHex}$psmSuffix")
+                CommandResult.Success("Mesh started — peer ID: ${_state.value.localPeerIdHex}$psmSuffix")
             },
             onFailure = {
                 addLog("ERROR", "Start failed: ${it.message}")
@@ -401,7 +407,10 @@ class MeshController(
         }
         currentConfig = newConfig
         transport = transportFactory()
-        mesh = MeshLink(transport, newConfig, crypto = crypto, l2capChannelFactory = l2capChannelFactory)
+        mesh = MeshLink(
+            transport, newConfig, crypto = crypto,
+            l2capChannelFactory = l2capChannelFactory, localL2capPsm = localL2capPsm
+        )
         _state.update { s ->
             s.copy(
                 currentPreset = cmd.preset,

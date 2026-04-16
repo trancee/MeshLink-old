@@ -160,8 +160,8 @@ class AdvertisementCodecTest {
         val encodedA = AdvertisementCodec.encode(1, 0, 0, hashA)
         val encodedB = AdvertisementCodec.encode(1, 0, 0, hashB)
 
-        val sliceA = encodedA.copyOfRange(2, 2 + AdvertisementCodec.KEY_HASH_SIZE)
-        val sliceB = encodedB.copyOfRange(2, 2 + AdvertisementCodec.KEY_HASH_SIZE)
+        val sliceA = encodedA.copyOfRange(4, 4 + AdvertisementCodec.KEY_HASH_SIZE)
+        val sliceB = encodedB.copyOfRange(4, 4 + AdvertisementCodec.KEY_HASH_SIZE)
 
         assertFalse(sliceA.contentEquals(sliceB), "Different keys must yield different hash prefixes")
     }
@@ -194,5 +194,122 @@ class AdvertisementCodecTest {
         assertEquals(2, decoded.versionMajor)
         assertEquals(7, decoded.versionMinor)
         assertEquals(1, decoded.powerMode)
+    }
+
+    // ── L2CAP PSM ────────────────────────────────────────────────────
+
+    @Test
+    fun l2capPsmRoundTrip() {
+        val encoded = AdvertisementCodec.encode(
+            versionMajor = 1,
+            versionMinor = 0,
+            powerMode = 0,
+            publicKeyHash = testKeyHash,
+            l2capPsm = 192,
+        )
+        val decoded = AdvertisementCodec.decode(encoded)
+        assertEquals(192, decoded.l2capPsm, "PSM should round-trip")
+    }
+
+    @Test
+    fun l2capPsmZeroMeansNotSupported() {
+        val encoded = AdvertisementCodec.encode(
+            versionMajor = 1,
+            versionMinor = 0,
+            powerMode = 0,
+            publicKeyHash = testKeyHash,
+            l2capPsm = 0,
+        )
+        val decoded = AdvertisementCodec.decode(encoded)
+        assertEquals(0, decoded.l2capPsm, "PSM 0 = L2CAP not supported")
+    }
+
+    @Test
+    fun l2capPsmAtByte3() {
+        val encoded = AdvertisementCodec.encode(
+            versionMajor = 1,
+            versionMinor = 0,
+            powerMode = 0,
+            publicKeyHash = testKeyHash,
+            l2capPsm = 0xC0, // 192
+        )
+        assertEquals(0xC0.toByte(), encoded[3], "PSM should be at byte 3")
+    }
+
+    @Test
+    fun l2capPsmClampedTo255() {
+        val encoded = AdvertisementCodec.encode(
+            versionMajor = 1,
+            versionMinor = 0,
+            powerMode = 0,
+            publicKeyHash = testKeyHash,
+            l2capPsm = 999,
+        )
+        val decoded = AdvertisementCodec.decode(encoded)
+        assertEquals(255, decoded.l2capPsm, "PSM > 255 should be clamped")
+    }
+
+    @Test
+    fun l2capPsmDefaultIsZero() {
+        val encoded = AdvertisementCodec.encode(
+            versionMajor = 1,
+            versionMinor = 0,
+            powerMode = 0,
+            publicKeyHash = testKeyHash,
+        )
+        val decoded = AdvertisementCodec.decode(encoded)
+        assertEquals(0, decoded.l2capPsm, "Default PSM should be 0")
+    }
+
+    // ── Mesh hash (8-bit) ───────────────────────────────────────────
+
+    @Test
+    fun meshHashRoundTrip() {
+        val hash = AdvertisementCodec.meshHash("my.app.id")
+        val encoded = AdvertisementCodec.encode(
+            versionMajor = 1,
+            versionMinor = 0,
+            powerMode = 0,
+            publicKeyHash = testKeyHash,
+            meshHash = hash,
+        )
+        val decoded = AdvertisementCodec.decode(encoded)
+        assertEquals(hash, decoded.meshHash)
+    }
+
+    @Test
+    fun meshHashNullAppIdReturnsZero() {
+        assertEquals(0u.toUByte(), AdvertisementCodec.meshHash(null))
+    }
+
+    @Test
+    fun meshHashAtByte2() {
+        val hash = AdvertisementCodec.meshHash("test")
+        assertTrue(hash != 0u.toUByte(), "Non-null appId should produce non-zero hash")
+        val encoded = AdvertisementCodec.encode(
+            versionMajor = 0,
+            versionMinor = 0,
+            powerMode = 0,
+            publicKeyHash = testKeyHash,
+            meshHash = hash,
+        )
+        assertEquals(hash.toByte(), encoded[2], "Mesh hash should be at byte 2")
+    }
+
+    @Test
+    fun meshHashAndPsmCoexist() {
+        val hash = AdvertisementCodec.meshHash("myapp")
+        val encoded = AdvertisementCodec.encode(
+            versionMajor = 1,
+            versionMinor = 0,
+            powerMode = 0,
+            publicKeyHash = testKeyHash,
+            meshHash = hash,
+            l2capPsm = 200,
+        )
+        val decoded = AdvertisementCodec.decode(encoded)
+        assertEquals(hash, decoded.meshHash, "Mesh hash preserved")
+        assertEquals(200, decoded.l2capPsm, "PSM preserved")
+        assertEquals(1, decoded.versionMajor, "Version preserved")
     }
 }

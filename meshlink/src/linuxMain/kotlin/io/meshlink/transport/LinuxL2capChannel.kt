@@ -15,6 +15,7 @@ import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.set
 import kotlinx.cinterop.sizeOf
 import kotlinx.cinterop.usePinned
+import kotlinx.cinterop.value
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -144,6 +145,64 @@ class LinuxL2capChannel private constructor(
                 // BLE addresses are stored in reverse byte order in bdaddr_t
                 dest.l2_bdaddr.b[5 - i] = parts[i].toInt(16).toUByte()
             }
+        }
+
+        /**
+         * Start an L2CAP server: bind to PSM 0 (auto-assign), listen, and
+         * return (serverFd, assignedPsm). Returns null on failure.
+         */
+        fun startServer(): Pair<Int, Int>? {
+            val fd = socket(AF_BLUETOOTH, SOCK_SEQPACKET, BTPROTO_L2CAP)
+            if (fd < 0) return null
+
+            val ok = memScoped {
+                val addr = alloc<sockaddr_l2>()
+                addr.l2_family = AF_BLUETOOTH.toUShort()
+                addr.l2_psm = 0u // auto-assign
+                addr.l2_bdaddr_type = BDADDR_LE_RANDOM.toUByte()
+                platform.posix.bind(
+                    fd,
+                    addr.ptr.reinterpret<sockaddr>(),
+                    sizeOf<sockaddr_l2>().convert()
+                ) == 0
+            }
+            if (!ok) {
+                close(fd)
+                return null
+            }
+
+            if (platform.posix.listen(fd, 1) < 0) {
+                close(fd)
+                return null
+            }
+
+            val psm = memScoped {
+                val addr = alloc<sockaddr_l2>()
+                val len = alloc<kotlinx.cinterop.UIntVar>()
+                len.value = sizeOf<sockaddr_l2>().convert()
+                platform.posix.getsockname(fd, addr.ptr.reinterpret<sockaddr>(), len.ptr)
+                addr.l2_psm.toInt()
+            }
+            if (psm <= 0) {
+                close(fd)
+                return null
+            }
+            return Pair(fd, psm)
+        }
+
+        /**
+         * Accept one incoming L2CAP connection on a server fd.
+         * Blocks until a connection arrives.
+         */
+        fun acceptConnection(serverFd: Int, psm: Int, scope: CoroutineScope): LinuxL2capChannel? {
+            val clientFd = memScoped {
+                val addr = alloc<sockaddr_l2>()
+                val len = alloc<kotlinx.cinterop.UIntVar>()
+                len.value = sizeOf<sockaddr_l2>().convert()
+                platform.posix.accept(serverFd, addr.ptr.reinterpret<sockaddr>(), len.ptr)
+            }
+            if (clientFd < 0) return null
+            return LinuxL2capChannel(clientFd, psm, scope)
         }
     }
 }

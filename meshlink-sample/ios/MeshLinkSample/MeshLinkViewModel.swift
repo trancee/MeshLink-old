@@ -233,7 +233,7 @@ final class MeshLinkViewModel: ObservableObject {
         isRunning = true
         isPaused = false
         startTime = Date()
-        log("🟢 Mesh started")
+        log("🟢 Mesh started — peer ID: \(localPeerId), L2CAP PSM=\(meshLink.getLocalL2capPsm())")
     }
 
     func stopMesh() {

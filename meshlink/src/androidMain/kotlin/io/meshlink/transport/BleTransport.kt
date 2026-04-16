@@ -216,6 +216,29 @@ class AndroidBleTransport(
         return knownPeers[peerId.toKey()]?.device
     }
 
+    /**
+     * Start an insecure L2CAP server and return the dynamically assigned PSM.
+     * Returns 0 if L2CAP is not supported (API < 29) or if the server fails to start.
+     * Call this before constructing [MeshLink] to pass the PSM via `localL2capPsm`.
+     */
+    @SuppressLint("MissingPermission")
+    fun startL2capServer(): Int {
+        if (!AndroidL2capChannel.isSupported()) return 0
+        return try {
+            val serverSocket = bluetoothAdapter.listenUsingInsecureL2capChannel()
+            l2capServerSocket = serverSocket
+            val psm = serverSocket.psm
+            logD { "L2CAP server started on PSM $psm" }
+            psm
+        } catch (e: Exception) {
+            logW { "⚠️ L2CAP server failed to start: ${e.message}" }
+            0
+        }
+    }
+
+    /** The L2CAP server socket, or null if not started. */
+    private var l2capServerSocket: android.bluetooth.BluetoothServerSocket? = null
+
     // =========================================================================
     // Advertising
     // =========================================================================

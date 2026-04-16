@@ -86,7 +86,8 @@ class MeshLink(
     private val trustStore: TrustStore? = null,
     cryptoDispatcher: CoroutineContext? = null,
     private val secureStorage: SecureStorage? = null,
-    l2capChannelFactory: (suspend (peerId: ByteArray, psm: Int) -> L2capChannel?)? = null
+    l2capChannelFactory: (suspend (peerId: ByteArray, psm: Int) -> L2capChannel?)? = null,
+    private val localL2capPsm: () -> Int = { 0 }
 ) : MeshLinkApi {
 
     private val effectiveCryptoDispatcher: CoroutineContext = cryptoDispatcher ?: coroutineContext
@@ -438,6 +439,9 @@ class MeshLink(
     // ── Public API ──────────────────────────────────────────────
 
     override val localPublicKey: ByteArray? get() = securityEngine?.localPublicKey
+
+    /** The local L2CAP PSM advertised to peers, or 0 if L2CAP is not available. */
+    fun getLocalL2capPsm(): Int = localL2capPsm()
     override fun peerPublicKey(peerIdHex: String): ByteArray? = peerQueryService.peerPublicKey(peerIdHex)
     override val broadcastPublicKey: ByteArray? get() = securityEngine?.localBroadcastPublicKey
     override fun peerDetail(peerIdHex: String): PeerDetail? = peerQueryService.peerDetail(peerIdHex)
@@ -474,6 +478,7 @@ class MeshLink(
             powerMode = powerManager.currentMode.ordinal,
             publicKeyHash = keyHash,
             meshHash = AdvertisementCodec.meshHash(config.appId),
+            l2capPsm = if (config.l2capEnabled) localL2capPsm() else 0,
         )
     }
 

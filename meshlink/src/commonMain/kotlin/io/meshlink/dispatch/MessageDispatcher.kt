@@ -72,6 +72,12 @@ internal class MessageDispatcher(
     suspend fun dispatch(fromPeerId: ByteArray, data: ByteArray) {
         if (data.isEmpty()) return
 
+        diagnosticSink.emit(
+            DiagnosticCode.TRANSPORT_MODE_CHANGED,
+            Severity.INFO,
+            "dispatch: ${data.size}B from ${fromPeerId.toKey()}, type=0x${(data[0].toInt() and 0xFF).toString(16)}",
+        )
+
         // Hop-by-hop Noise XX transport decryption
         val frame = decryptTransportFrame(fromPeerId, data) ?: return
         if (frame.isEmpty()) return

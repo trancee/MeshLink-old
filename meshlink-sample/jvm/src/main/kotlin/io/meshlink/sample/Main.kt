@@ -37,6 +37,17 @@ import kotlinx.coroutines.runBlocking
 fun main() {
     val transport = JvmBleTransport()
     val config = MeshLinkConfig.smallPayloadLowLatency { diagnosticsEnabled = true }
+
+    // Start L2CAP server to get a dynamically assigned PSM.
+    // The PSM is advertised in the BLE payload so peers can connect directly.
+    val l2capServer = JvmL2capChannel.startServer()
+    val localPsm = l2capServer?.second ?: 0
+    if (localPsm > 0) {
+        println("  ${Ansi.GREEN}\u2714${Ansi.RESET} L2CAP server started (PSM=$localPsm)")
+    } else {
+        println("  ${Ansi.YELLOW}\u26A0${Ansi.RESET} L2CAP server not available (GATT-only)")
+    }
+
     val controller = MeshController(
         transportFactory = { transport },
         initialConfig = config,
@@ -48,7 +59,8 @@ fun main() {
                 psm = psm,
                 scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO)
             )
-        }
+        },
+        localL2capPsm = { localPsm }
     )
 
     print(CLEAR_SCREEN)

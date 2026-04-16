@@ -538,6 +538,21 @@ class JvmBleTransport(
                     log("GATT server: frame too short (${bytes.size}B), ignoring")
                     return
                 }
+                // Register the sender in knownPeers if not already known.
+                // This handles the case where Android connects to our GATT
+                // server before we discover it via BLE scanning.
+                val devicePath = extractDevicePathFromOptions(options)
+                if (devicePath != null) {
+                    val peerHex = unframed.senderPeerId.toHexString()
+                    val existing = knownPeers.values.any { it.peerId.toHexString() == peerHex }
+                    if (!existing) {
+                        val now = io.meshlink.util.currentTimeMillis()
+                        knownPeers[devicePath] = TrackedPeer(
+                            unframed.senderPeerId, devicePath, now, ByteArray(0)
+                        )
+                        log("GATT server: registered unknown peer $peerHex at $devicePath")
+                    }
+                }
                 _incomingData.tryEmit(IncomingData(unframed.senderPeerId, unframed.payload))
             }
             override fun StartNotify() {}
