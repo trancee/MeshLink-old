@@ -204,6 +204,93 @@ class GattPeerIdFramingTest {
         val result = GattPeerIdFraming.meshPeerId(transport)
         assertContentEquals(transport.localPeerId, result, "Should fall back for short adv data")
     }
+
+    // ── List<Byte> ↔ ByteArray conversion (dbus-java compatibility) ───
+
+    @Test
+    fun frameAndUnframeViaListByteConversion() {
+        // Simulates the JVM dbus-java path: frame() produces ByteArray,
+        // which is sent as List<Byte> over D-Bus, received as List<Byte>,
+        // converted back to ByteArray, then unframe()'d.
+        val id = ByteArray(12) { (it + 0x20).toByte() }
+        val payload = byteArrayOf(0x00, 0x42, 0x43) // handshake type + data
+        val framed = GattPeerIdFraming.frame(id, payload)
+
+        // Simulate dbus-java List<Byte> round-trip
+        val asList: List<Byte> = framed.toList()
+        val backToBytes = ByteArray(asList.size) { asList[it] }
+
+        val result = GattPeerIdFraming.unframe(backToBytes)
+        assertNotNull(result)
+        assertContentEquals(id, result.senderPeerId, "Peer ID must survive List<Byte> conversion")
+        assertContentEquals(payload, result.payload, "Payload must survive List<Byte> conversion")
+    }
+
+    @Test
+    fun listByteConversionPreservesNegativeBytes() {
+        // Byte values > 127 are negative in signed representation.
+        // Ensure List<Byte> ↔ ByteArray preserves them.
+        val id = ByteArray(12) { 0xFF.toByte() }
+        val payload = byteArrayOf(0x80.toByte(), 0xFE.toByte(), 0x01)
+        val framed = GattPeerIdFraming.frame(id, payload)
+
+        val asList: List<Byte> = framed.toList()
+        val backToBytes = ByteArray(asList.size) { asList[it] }
+
+        val result = GattPeerIdFraming.unframe(backToBytes)
+        assertNotNull(result)
+        assertContentEquals(id, result.senderPeerId)
+        assertContentEquals(payload, result.payload)
+    }
+
+    // ── Full meshPeerId framing round-trip ──────────────────
+
+    @Test
+    fun meshPeerIdFramingRoundTrip() {
+        // Simulate a full send/receive cycle:
+        // 1. Sender sets advertisementServiceData with key hash
+        // 2. Sender frames data with meshPeerId
+        // 3. Receiver unframes and gets the key hash as sender ID
+        val senderTransport = TestStubTransport()
+        val keyHash = ByteArray(12) { (it + 0xA0).toByte() }
+        val adv = ByteArray(16)
+        adv[0] = 0x10 // version byte
+        keyHash.copyInto(adv, 4)
+        senderTransport.advertisementServiceData = adv
+
+        val meshId = GattPeerIdFraming.meshPeerId(senderTransport)
+        assertContentEquals(keyHash, meshId, "meshPeerId should be the key hash")
+
+        val payload = byteArrayOf(0x00, 0xDE.toByte(), 0xAD.toByte())
+        val framed = GattPeerIdFraming.frame(meshId, payload)
+
+        // Receiver side
+        val result = GattPeerIdFraming.unframe(framed)
+        assertNotNull(result)
+        assertContentEquals(keyHash, result.senderPeerId, "Receiver should get sender's key hash")
+        assertContentEquals(payload, result.payload)
+    }
+
+    @Test
+    fun meshPeerIdDiffersFromLocalPeerId() {
+        // Verify that meshPeerId is NOT the same as localPeerId
+        // when advertisement data is set (they should differ because
+        // localPeerId is random, meshPeerId is the crypto key hash).
+        val transport = TestStubTransport()
+        val keyHash = ByteArray(12) { (it + 0x50).toByte() }
+        val adv = ByteArray(16)
+        keyHash.copyInto(adv, 4)
+        transport.advertisementServiceData = adv
+
+        val meshId = GattPeerIdFraming.meshPeerId(transport)
+        val localId = transport.localPeerId
+
+        assertContentEquals(keyHash, meshId)
+        assertTrue(
+            !meshId.contentEquals(localId),
+            "meshPeerId (key hash) must differ from localPeerId (random)"
+        )
+    }
 }
 
 /** Minimal stub for testing [GattPeerIdFraming.meshPeerId]. */

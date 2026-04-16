@@ -883,29 +883,29 @@ class AndroidBleTransport(
 
         for (attempt in 0..retryDelays.size) {
             try {
-                val writeDeferred = CompletableDeferred<Unit>()
-                pendingWrites[address] = writeDeferred
-
                 characteristic.value = data
-                characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                // Use write-without-response for maximum cross-platform compatibility.
+                // BlueZ's D-Bus GATT server has latency sending ATT Write Responses
+                // via dbus-java, causing write-with-response to time out. Write-without-
+                // response avoids this. MeshLink's protocol layer (SACK, delivery ACK,
+                // Noise handshake) provides its own reliability guarantees.
+                characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
 
                 if (attempt == 0) {
-                    logD { "GATT client: writing ${data.size}B to $address (write-with-response)" }
+                    logD { "GATT client: writing ${data.size}B to $address (write-without-response)" }
                 } else {
                     logD { "GATT client: retry $attempt writing ${data.size}B to $address" }
                 }
 
                 if (!gatt.writeCharacteristic(characteristic)) {
-                    pendingWrites.remove(address)
                     throw BleTransportException(
                         "Write initiation failed for $address",
                         errorCategory = BleError.WRITE_FAILED,
                     )
                 }
 
-                withTimeout(BleConstants.GATT_WRITE_TIMEOUT_MS) {
-                    writeDeferred.await()
-                }
+                // Write-without-response completes immediately (fire-and-forget).
+                // No need to wait for onCharacteristicWrite callback.
                 return // success
             } catch (e: Exception) {
                 lastException = e

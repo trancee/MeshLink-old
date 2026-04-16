@@ -59,8 +59,8 @@ interface BluezLEAdvManager1 : DBusInterface {
 
 @DBusInterfaceName("org.bluez.GattCharacteristic1")
 interface BluezGattChar1 : DBusInterface {
-    fun ReadValue(options: Map<String, Variant<*>>): ByteArray
-    fun WriteValue(value: ByteArray, options: Map<String, Variant<*>>)
+    fun ReadValue(options: Map<String, Variant<*>>): List<Byte>
+    fun WriteValue(value: List<Byte>, options: Map<String, Variant<*>>)
     fun StartNotify()
     fun StopNotify()
 }
@@ -478,9 +478,9 @@ class JvmBleTransport(
                 )
             )
             val chars = listOf(
-                Triple("$SERVICE_PATH/char0", GattConstants.CONTROL_WRITE_UUID, arrayOf("write")),
+                Triple("$SERVICE_PATH/char0", GattConstants.CONTROL_WRITE_UUID, arrayOf("write", "write-without-response")),
                 Triple("$SERVICE_PATH/char1", GattConstants.CONTROL_NOTIFY_UUID, arrayOf("notify")),
-                Triple("$SERVICE_PATH/char2", GattConstants.DATA_WRITE_UUID, arrayOf("write")),
+                Triple("$SERVICE_PATH/char2", GattConstants.DATA_WRITE_UUID, arrayOf("write", "write-without-response")),
                 Triple("$SERVICE_PATH/char3", GattConstants.DATA_NOTIFY_UUID, arrayOf("notify"))
             )
             for ((path, uuid, flags) in chars) {
@@ -514,9 +514,9 @@ class JvmBleTransport(
 
     private val charPaths: Map<String, DBusInterface> by lazy {
         mapOf(
-            "$SERVICE_PATH/char0" to makeChar("$SERVICE_PATH/char0", GattConstants.CONTROL_WRITE_UUID, listOf("write"), true),
+            "$SERVICE_PATH/char0" to makeChar("$SERVICE_PATH/char0", GattConstants.CONTROL_WRITE_UUID, listOf("write", "write-without-response"), true),
             "$SERVICE_PATH/char1" to makeChar("$SERVICE_PATH/char1", GattConstants.CONTROL_NOTIFY_UUID, listOf("notify"), false),
-            "$SERVICE_PATH/char2" to makeChar("$SERVICE_PATH/char2", GattConstants.DATA_WRITE_UUID, listOf("write"), true),
+            "$SERVICE_PATH/char2" to makeChar("$SERVICE_PATH/char2", GattConstants.DATA_WRITE_UUID, listOf("write", "write-without-response"), true),
             "$SERVICE_PATH/char3" to makeChar("$SERVICE_PATH/char3", GattConstants.DATA_NOTIFY_UUID, listOf("notify"), false)
         )
     }
@@ -525,11 +525,19 @@ class JvmBleTransport(
         return object : BluezGattChar1, Properties {
             override fun getObjectPath() = path
             override fun isRemote() = false
-            override fun ReadValue(options: Map<String, Variant<*>>) = ByteArray(0)
-            override fun WriteValue(value: ByteArray, options: Map<String, Variant<*>>) {
-                if (!writable) return
-                // Strip the sender peer ID prefix added by sendToPeer.
-                val unframed = GattPeerIdFraming.unframe(value) ?: return
+            override fun ReadValue(options: Map<String, Variant<*>>) = emptyList<Byte>()
+            override fun WriteValue(value: List<Byte>, options: Map<String, Variant<*>>) {
+                if (!writable) {
+                    log("GATT server: WriteValue on non-writable char $path")
+                    return
+                }
+                val bytes = ByteArray(value.size) { value[it] }
+                log("GATT server: WriteValue ${bytes.size}B on $path")
+                val unframed = GattPeerIdFraming.unframe(bytes)
+                if (unframed == null) {
+                    log("GATT server: frame too short (${bytes.size}B), ignoring")
+                    return
+                }
                 _incomingData.tryEmit(IncomingData(unframed.senderPeerId, unframed.payload))
             }
             override fun StartNotify() {}
@@ -691,7 +699,7 @@ class JvmBleTransport(
         val conn = connection ?: return
         try {
             val char = conn.getRemoteObject(BLUEZ, charPath, BluezGattChar1::class.java)
-            char.WriteValue(data, mapOf("type" to Variant("request")))
+            char.WriteValue(data.toList(), mapOf("type" to Variant("request")))
         } catch (e: Exception) {
             log("WriteValue failed on $charPath: ${e.message}")
         }

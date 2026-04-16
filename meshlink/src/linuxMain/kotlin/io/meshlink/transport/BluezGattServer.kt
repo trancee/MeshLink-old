@@ -155,10 +155,30 @@ internal class BluezGattServer(
         val reply = replyPtr.value ?: return 0
         reply.openArray("{oa{sa{sv}}}")
         appendServiceObject(reply)
-        appendCharObject(reply, CONTROL_WRITE_PATH, GattConstants.CONTROL_WRITE_UUID, listOf("write"))
-        appendCharObject(reply, CONTROL_NOTIFY_PATH, GattConstants.CONTROL_NOTIFY_UUID, listOf("notify"))
-        appendCharObject(reply, DATA_WRITE_PATH, GattConstants.DATA_WRITE_UUID, listOf("write"))
-        appendCharObject(reply, DATA_NOTIFY_PATH, GattConstants.DATA_NOTIFY_UUID, listOf("notify"))
+        appendCharObject(
+            reply,
+            CONTROL_WRITE_PATH,
+            GattConstants.CONTROL_WRITE_UUID,
+            listOf("write", "write-without-response")
+        )
+        appendCharObject(
+            reply,
+            CONTROL_NOTIFY_PATH,
+            GattConstants.CONTROL_NOTIFY_UUID,
+            listOf("notify")
+        )
+        appendCharObject(
+            reply,
+            DATA_WRITE_PATH,
+            GattConstants.DATA_WRITE_UUID,
+            listOf("write", "write-without-response")
+        )
+        appendCharObject(
+            reply,
+            DATA_NOTIFY_PATH,
+            GattConstants.DATA_NOTIFY_UUID,
+            listOf("notify")
+        )
         reply.closeContainer()
         sd_bus_send(dbus.rawBus(), reply, null)
         sd_bus_message_unref(reply)
@@ -417,7 +437,7 @@ internal class BluezGattServer(
     }
 
     private fun charFlagsForPath(path: String): List<String> = when (path) {
-        CONTROL_WRITE_PATH, DATA_WRITE_PATH -> listOf("write")
+        CONTROL_WRITE_PATH, DATA_WRITE_PATH -> listOf("write", "write-without-response")
         CONTROL_NOTIFY_PATH, DATA_NOTIFY_PATH -> listOf("notify")
         else -> emptyList()
     }

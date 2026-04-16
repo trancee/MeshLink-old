@@ -151,15 +151,16 @@ The advertisement UUID uses the Bluetooth Base UUID suffix (`-00805f9b34fb`) so 
 | **Data Write** | Central → Peripheral | Data chunks, chunk ACKs, delivery ACKs |
 | **Data Notify** | Peripheral → Central | Data chunks, chunk ACKs, delivery ACKs |
 
-**GATT write type semantics:** All characteristics use **write-with-response** (ATT Write Request) by default. Both control and data write characteristics advertise `PROPERTY_WRITE | PROPERTY_WRITE_NO_RESPONSE` so clients may optionally use write-without-response for throughput-sensitive workloads, but the default transport implementation uses write-with-response for reliable delivery across all platforms. This ensures iOS CoreBluetooth's `didReceiveWriteRequests` delegate fires for every write, which is required for cross-platform interoperability.
+**GATT write type semantics:** All write characteristics declare both `PROPERTY_WRITE` and `PROPERTY_WRITE_NO_RESPONSE`. The transport implementations use **write-without-response** (ATT Write Command, opcode `0x52`) for all GATT writes. This avoids dependency on the remote GATT server's ATT Write Response timing — particularly important for BlueZ D-Bus servers where dbus-java's method return can be delayed, causing write-with-response to time out. MeshLink's protocol layer provides its own reliability: SACK-based retransmission for chunks, Noise XX handshake message exchange, and delivery ACKs for end-to-end confirmation.
 
-> **Design note:** An earlier design used write-without-response for data
-> characteristics to avoid the ~15ms ATT round-trip. In practice this caused
-> silent data loss on iOS (CoreBluetooth does not deliver write-without-response
-> data to the `didReceiveWriteRequests` callback when the characteristic only
-> declares `CBCharacteristicPropertyWriteWithoutResponse`). The throughput
-> impact of write-with-response is negligible at typical BLE mesh message sizes
-> and is compensated by SACK-based retransmission at the protocol layer.
+> **Design note:** An earlier design used write-with-response (ATT Write Request)
+> for guaranteed delivery. This worked for Android↔Android and iOS↔iOS, but
+> caused timeouts on Android↔Linux(BlueZ) connections where the D-Bus GATT
+> server's method return was delayed. Write-without-response resolves this
+> while iOS CoreBluetooth's `didReceiveWriteRequests` delegate correctly
+> delivers write-without-response data when the characteristic declares
+> `CBCharacteristicPropertyWrite` (which includes write-without-response
+> support in CoreBluetooth's implementation).
 
 Every write/notification carries a **1-byte type prefix** identifying the message type. See [wire-format-spec.md § Message Types](wire-format-spec.md#message-types) for the complete type table and byte layouts.
 
@@ -1070,7 +1071,7 @@ Both payloads are encrypted. Field encoding: `version` = uint16 **BE** (big-endi
 
 See [diagrams.md § Noise XX Handshake](diagrams.md#5-noise-xx-handshake) for the full 3-message sequence diagram.
 
-**Noise XX failure recovery:** If the handshake fails mid-way (partial bytes exchanged, invalid message, or `handshakeTimeout` expires after 8 seconds): discard all Noise state for that session, disconnect the GATT connection, and let normal BLE discovery re-establish contact. No immediate retry — the next connection attempt occurs when BLE scanning re-discovers the peer's advertisement. This avoids handshake storms when a peer is temporarily misbehaving. 8s tolerates real-world BLE 2.4 GHz congestion where GATT write-with-response latency can spike to 500ms–2s under WiFi interference. **Per-message failure behavior:** Message 1 invalid/corrupt → responder silently disconnects (no Noise state created). Message 2 invalid → initiator discards Noise state + disconnects + emits `HANDSHAKE_EVENT` diagnostic. Message 3 invalid → responder discards Noise state + disconnects + emits `HANDSHAKE_EVENT`. In all cases, the peer is NOT blocklisted — the next BLE discovery triggers a fresh handshake attempt.
+**Noise XX failure recovery:** If the handshake fails mid-way (partial bytes exchanged, invalid message, or `handshakeTimeout` expires after 8 seconds): discard all Noise state for that session, disconnect the GATT connection, and let normal BLE discovery re-establish contact. No immediate retry — the next connection attempt occurs when BLE scanning re-discovers the peer's advertisement. This avoids handshake storms when a peer is temporarily misbehaving. 8s tolerates real-world BLE 2.4 GHz congestion where GATT write latency can spike to 500ms–2s under WiFi interference. **Per-message failure behavior:** Message 1 invalid/corrupt → responder silently disconnects (no Noise state created). Message 2 invalid → initiator discards Noise state + disconnects + emits `HANDSHAKE_EVENT` diagnostic. Message 3 invalid → responder discards Noise state + disconnects + emits `HANDSHAKE_EVENT`. In all cases, the peer is NOT blocklisted — the next BLE discovery triggers a fresh handshake attempt.
 
 ### Replay Protection
 
@@ -1178,7 +1179,7 @@ meshLink.rotateIdentity()  // generates new Ed25519 keypair, broadcasts rotation
 - Signs a **rotation announcement** with the OLD private key: `{oldPubKey, newPubKey, timestamp, signature}`
 - **Rotation sequence (strict ordering):**
   1. Broadcast the rotation announcement to all connected neighbors
-  2. Wait for local neighbor delivery (write-with-response on Control Characteristic)
+  2. Wait for local neighbor delivery (write-without-response on Control Characteristic)
   3. **Accept messages encrypted with old key** until all old-key Noise XX sessions are torn down (event-driven, not time-based)
   4. Tear down all active Noise XX sessions using the old key
   5. Securely erase the old private key from memory (never persisted post-rotation)

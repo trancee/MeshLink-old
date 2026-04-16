@@ -83,4 +83,29 @@ class GattConstantsTest {
             )
         }
     }
+
+    // ── Payload UUID round-trip ────────────────────────────────────
+
+    @Test
+    fun payloadToUuidAndBack() {
+        val payload = ByteArray(16) { (it * 17).toByte() }
+        val uuid = GattConstants.payloadToUuid(payload)
+        val decoded = GattConstants.uuidToPayload(uuid)
+        assertTrue(
+            payload.contentEquals(decoded),
+            "payloadToUuid/uuidToPayload round-trip must preserve bytes"
+        )
+    }
+
+    @Test
+    fun writeCharacteristicsAreDistinctFromNotifyCharacteristics() {
+        // Write characteristics (control + data) must be different from notify
+        // characteristics so GATT servers can distinguish the direction.
+        val writeUuids = setOf(GattConstants.CONTROL_WRITE_UUID, GattConstants.DATA_WRITE_UUID)
+        val notifyUuids = setOf(GattConstants.CONTROL_NOTIFY_UUID, GattConstants.DATA_NOTIFY_UUID)
+        assertTrue(
+            writeUuids.intersect(notifyUuids).isEmpty(),
+            "Write and notify UUIDs must not overlap"
+        )
+    }
 }

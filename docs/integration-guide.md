@@ -580,9 +580,12 @@ for the full 6-state lifecycle and transition rules.
   transport catches these and logs a warning — the mesh starts in a degraded
   state (no GATT server) and recovers when permissions are granted and the
   mesh is restarted.
-- **GATT write type:** The transport uses write-with-response (ATT Write
-  Request) for reliable cross-platform delivery. Write-without-response caused
-  silent data loss on iOS receivers.
+- **GATT write type:** The transport uses write-without-response (ATT Write
+  Command) for all GATT writes. This avoids ATT response timeouts when
+  communicating with BlueZ-based GATT servers (Linux/JVM) where dbus-java's
+  method return can be delayed. MeshLink's protocol layer (SACK, delivery ACK)
+  provides its own reliability. Write characteristics declare both `write` and
+  `write-without-response` flags on all platforms.
 
 ### iOS
 
