@@ -684,12 +684,13 @@ class AndroidBleTransport(
                     // (see sendToPeer). Extract it to identify the sender regardless
                     // of BLE address rotation (Android uses different RPAs for
                     // advertising vs GATT connections).
-                    if (data.size <= BleConstants.LOCAL_PEER_ID_LENGTH) {
+                    val unframed = GattPeerIdFraming.unframe(data)
+                    if (unframed == null) {
                         logW { "GATT write too short to contain peer ID prefix: ${data.size}B" }
                         return
                     }
-                    val senderPeerId = data.copyOfRange(0, BleConstants.LOCAL_PEER_ID_LENGTH)
-                    val payload = data.copyOfRange(BleConstants.LOCAL_PEER_ID_LENGTH, data.size)
+                    val senderPeerId = unframed.senderPeerId
+                    val payload = unframed.payload
                     val peerKey = senderPeerId.toKey()
 
                     // Update the GATT address mapping for this peer so future
@@ -747,9 +748,7 @@ class AndroidBleTransport(
         // the sender regardless of BLE address rotation. Android uses different
         // RPAs for advertising vs GATT connections, so the receiver can't rely
         // on the BLE address to look up the peer.
-        val framed = ByteArray(localPeerId.size + data.size)
-        localPeerId.copyInto(framed, 0)
-        data.copyInto(framed, localPeerId.size)
+        val framed = GattPeerIdFraming.frame(localPeerId, data)
 
         mutex.withLock {
             val gatt = activeConnections[address] ?: connectToDevice(address)

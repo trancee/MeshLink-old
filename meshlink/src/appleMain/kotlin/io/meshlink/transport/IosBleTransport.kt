@@ -97,7 +97,6 @@ class IosBleTransport(
         private const val PEER_TIMEOUT_MS = 30_000L
         private const val PEER_SWEEP_INTERVAL_MS = 3_000L
         private const val USER_DEFAULTS_PEER_ID_KEY = "io.meshlink.localPeerId"
-        private const val PEER_ID_LENGTH = 12
 
         /**
          * Enable verbose BLE debug logging.
@@ -252,9 +251,7 @@ class IosBleTransport(
         // Prepend our local peer ID (12 bytes) so the receiver can identify
         // the sender regardless of BLE address rotation. iOS/Android use
         // different identifiers for scan (peripheral) vs GATT (central).
-        val framed = ByteArray(localPeerId.size + data.size)
-        localPeerId.copyInto(framed, 0)
-        data.copyInto(framed, localPeerId.size)
+        val framed = GattPeerIdFraming.frame(localPeerId, data)
 
         logD("sendToPeer: writing ${framed.size}B to ${peerId.toHex()} (${data.size}B + ${localPeerId.size}B prefix)")
         peripheral.writeValue(
@@ -600,12 +597,13 @@ class IosBleTransport(
                 // (see sendToPeer). Extract it to identify the sender regardless
                 // of CoreBluetooth identifier differences between peripheral
                 // (scan) and central (GATT connection) roles.
-                if (data.size <= PEER_ID_LENGTH) {
+                val unframed = GattPeerIdFraming.unframe(data)
+                if (unframed == null) {
                     logD("GATT write too short to contain peer ID prefix: ${data.size}B")
                     continue
                 }
-                val senderPeerId = data.copyOfRange(0, PEER_ID_LENGTH)
-                val payload = data.copyOfRange(PEER_ID_LENGTH, data.size)
+                val senderPeerId = unframed.senderPeerId
+                val payload = unframed.payload
                 val peerKey = senderPeerId.toKey()
 
                 // Update the central UUID mapping for this peer.

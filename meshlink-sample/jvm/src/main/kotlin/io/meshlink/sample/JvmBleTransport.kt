@@ -3,6 +3,7 @@ package io.meshlink.sample
 import io.meshlink.transport.AdvertisementEvent
 import io.meshlink.transport.BleTransport
 import io.meshlink.transport.GattConstants
+import io.meshlink.transport.GattPeerIdFraming
 import io.meshlink.transport.IncomingData
 import io.meshlink.transport.PeerLostEvent
 import kotlinx.coroutines.CoroutineScope
@@ -185,9 +186,7 @@ class JvmBleTransport(
         // Prepend our local peer ID (12 bytes) so the receiver can identify
         // the sender regardless of BLE address changes. Matches Android/iOS
         // transports which require this for RPA rotation handling.
-        val framed = ByteArray(localPeerId.size + data.size)
-        localPeerId.copyInto(framed, 0)
-        data.copyInto(framed, localPeerId.size)
+        val framed = GattPeerIdFraming.frame(localPeerId, data)
         writeCharacteristic(charPath, framed)
     }
 
@@ -529,11 +528,9 @@ class JvmBleTransport(
             override fun ReadValue(options: Map<String, Variant<*>>) = ByteArray(0)
             override fun WriteValue(value: ByteArray, options: Map<String, Variant<*>>) {
                 if (!writable) return
-                // Strip the 12-byte sender peer ID prefix added by sendToPeer.
-                if (value.size <= 12) return
-                val senderPeerId = value.copyOfRange(0, 12)
-                val payload = value.copyOfRange(12, value.size)
-                _incomingData.tryEmit(IncomingData(senderPeerId, payload))
+                // Strip the sender peer ID prefix added by sendToPeer.
+                val unframed = GattPeerIdFraming.unframe(value) ?: return
+                _incomingData.tryEmit(IncomingData(unframed.senderPeerId, unframed.payload))
             }
             override fun StartNotify() {}
             override fun StopNotify() {}

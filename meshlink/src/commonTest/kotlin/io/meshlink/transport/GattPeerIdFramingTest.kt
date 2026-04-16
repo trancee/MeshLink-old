@@ -1,0 +1,174 @@
+package io.meshlink.transport
+
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * Tests for [GattPeerIdFraming] — the 12-byte sender peer ID prefix
+ * applied to every GATT characteristic write for BLE address rotation
+ * resilience (Android RPA, iOS central/peripheral identifier mismatch).
+ */
+class GattPeerIdFramingTest {
+
+    private val peerId = ByteArray(12) { (it + 0xA0).toByte() }
+
+    // ── frame() ──────────────────────────────────────────────────
+
+    @Test
+    fun framePrependsExactly12BytePeerId() {
+        val payload = byteArrayOf(0x00, 0x01, 0x02)
+        val framed = GattPeerIdFraming.frame(peerId, payload)
+        assertEquals(12 + 3, framed.size)
+        assertContentEquals(peerId, framed.copyOfRange(0, 12))
+        assertContentEquals(payload, framed.copyOfRange(12, 15))
+    }
+
+    @Test
+    fun frameWithEmptyPayload() {
+        val framed = GattPeerIdFraming.frame(peerId, ByteArray(0))
+        assertEquals(12, framed.size)
+        assertContentEquals(peerId, framed)
+    }
+
+    @Test
+    fun frameWithLargePayload() {
+        val payload = Random(42).nextBytes(512)
+        val framed = GattPeerIdFraming.frame(peerId, payload)
+        assertEquals(12 + 512, framed.size)
+        assertContentEquals(peerId, framed.copyOfRange(0, 12))
+        assertContentEquals(payload, framed.copyOfRange(12, 524))
+    }
+
+    @Test
+    fun frameRejectsTooShortPeerId() {
+        assertFailsWith<IllegalArgumentException> {
+            GattPeerIdFraming.frame(ByteArray(11), byteArrayOf(0x01))
+        }
+    }
+
+    @Test
+    fun frameRejectsTooLongPeerId() {
+        assertFailsWith<IllegalArgumentException> {
+            GattPeerIdFraming.frame(ByteArray(13), byteArrayOf(0x01))
+        }
+    }
+
+    // ── unframe() ────────────────────────────────────────────────
+
+    @Test
+    fun unframeExtractsPeerIdAndPayload() {
+        val payload = byteArrayOf(0x05, 0x06, 0x07)
+        val framed = GattPeerIdFraming.frame(peerId, payload)
+        val result = GattPeerIdFraming.unframe(framed)
+        assertNotNull(result)
+        assertContentEquals(peerId, result.senderPeerId)
+        assertContentEquals(payload, result.payload)
+    }
+
+    @Test
+    fun unframeReturnsNullForDataShorterThanPrefix() {
+        assertNull(GattPeerIdFraming.unframe(ByteArray(11)))
+        assertNull(GattPeerIdFraming.unframe(ByteArray(0)))
+    }
+
+    @Test
+    fun unframeReturnsNullForDataExactlyPrefixSize() {
+        // Exactly 12 bytes = peer ID only, no payload → invalid
+        assertNull(GattPeerIdFraming.unframe(ByteArray(12)))
+    }
+
+    @Test
+    fun unframeWithSingleBytePayload() {
+        val framed = GattPeerIdFraming.frame(peerId, byteArrayOf(0xFF.toByte()))
+        val result = GattPeerIdFraming.unframe(framed)
+        assertNotNull(result)
+        assertContentEquals(peerId, result.senderPeerId)
+        assertEquals(1, result.payload.size)
+        assertEquals(0xFF.toByte(), result.payload[0])
+    }
+
+    // ── Round-trip ───────────────────────────────────────────────
+
+    @Test
+    fun roundTripPreservesPayloadExactly() {
+        val rng = Random(42)
+        repeat(100) {
+            val id = rng.nextBytes(12)
+            val payload = rng.nextBytes(rng.nextInt(1, 300))
+            val framed = GattPeerIdFraming.frame(id, payload)
+            val result = GattPeerIdFraming.unframe(framed)
+            assertNotNull(result, "Round-trip should succeed for payload size ${payload.size}")
+            assertContentEquals(id, result.senderPeerId)
+            assertContentEquals(payload, result.payload)
+        }
+    }
+
+    @Test
+    fun differentPeerIdsProduceDifferentFrames() {
+        val payload = byteArrayOf(0x42)
+        val id1 = ByteArray(12) { 0x01 }
+        val id2 = ByteArray(12) { 0x02 }
+        val framed1 = GattPeerIdFraming.frame(id1, payload)
+        val framed2 = GattPeerIdFraming.frame(id2, payload)
+        assertTrue(!framed1.contentEquals(framed2), "Different peer IDs should produce different frames")
+        // But payloads should be identical
+        val r1 = GattPeerIdFraming.unframe(framed1)!!
+        val r2 = GattPeerIdFraming.unframe(framed2)!!
+        assertContentEquals(r1.payload, r2.payload)
+    }
+
+    // ── Frame isolation (no mutation) ────────────────────────────
+
+    @Test
+    fun frameDoesNotMutateInputs() {
+        val originalId = peerId.copyOf()
+        val originalPayload = byteArrayOf(0x01, 0x02, 0x03)
+        val payloadCopy = originalPayload.copyOf()
+        GattPeerIdFraming.frame(peerId, originalPayload)
+        assertContentEquals(originalId, peerId, "frame() must not mutate peerId")
+        assertContentEquals(payloadCopy, originalPayload, "frame() must not mutate payload")
+    }
+
+    @Test
+    fun unframeDoesNotMutateInput() {
+        val framed = GattPeerIdFraming.frame(peerId, byteArrayOf(0x01))
+        val framedCopy = framed.copyOf()
+        GattPeerIdFraming.unframe(framed)
+        assertContentEquals(framedCopy, framed, "unframe() must not mutate input")
+    }
+
+    // ── Wire format golden vector ────────────────────────────────
+
+    @Test
+    fun goldenVectorMatchesExpectedBytes() {
+        // Peer ID: 00 01 02 03 04 05 06 07 08 09 0a 0b
+        // Payload: 0x00 (handshake type byte) + 0xDE 0xAD
+        val id = ByteArray(12) { it.toByte() }
+        val payload = byteArrayOf(0x00, 0xDE.toByte(), 0xAD.toByte())
+        val framed = GattPeerIdFraming.frame(id, payload)
+
+        val expected = byteArrayOf(
+            0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, // peer ID bytes 0-7
+            0x08, 0x09, 0x0A, 0x0B,                         // peer ID bytes 8-11
+            0x00, 0xDE.toByte(), 0xAD.toByte()               // payload (type + data)
+        )
+        assertContentEquals(expected, framed, "Golden vector mismatch")
+
+        val result = GattPeerIdFraming.unframe(framed)!!
+        assertContentEquals(id, result.senderPeerId)
+        assertContentEquals(payload, result.payload)
+    }
+
+    // ── PREFIX_SIZE constant ─────────────────────────────────────
+
+    @Test
+    fun prefixSizeIs12() {
+        assertEquals(12, GattPeerIdFraming.PREFIX_SIZE)
+    }
+}
