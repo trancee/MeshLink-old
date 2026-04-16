@@ -97,6 +97,7 @@ class IosBleTransport(
         private const val PEER_TIMEOUT_MS = 30_000L
         private const val PEER_SWEEP_INTERVAL_MS = 3_000L
         private const val USER_DEFAULTS_PEER_ID_KEY = "io.meshlink.localPeerId"
+        private const val PEER_ID_LENGTH = 12
 
         /**
          * Enable verbose BLE debug logging.
@@ -248,9 +249,16 @@ class IosBleTransport(
             return
         }
 
-        logD("sendToPeer: writing ${data.size}B to ${peerId.toHex()}")
+        // Prepend our local peer ID (12 bytes) so the receiver can identify
+        // the sender regardless of BLE address rotation. iOS/Android use
+        // different identifiers for scan (peripheral) vs GATT (central).
+        val framed = ByteArray(localPeerId.size + data.size)
+        localPeerId.copyInto(framed, 0)
+        data.copyInto(framed, localPeerId.size)
+
+        logD("sendToPeer: writing ${framed.size}B to ${peerId.toHex()} (${data.size}B + ${localPeerId.size}B prefix)")
         peripheral.writeValue(
-            data.toNSData(),
+            framed.toNSData(),
             forCharacteristic = writeChar,
             type = CBCharacteristicWriteWithoutResponse,
         )
@@ -485,17 +493,18 @@ class IosBleTransport(
                 )
 
                 // Replay any GATT writes that arrived before this peer was scanned.
-                for ((centralId, buffered) in pendingGattWrites) {
-                    knownPeers[peerKey]?.centralUUID = centralId
+                // pendingGattWrites is keyed by peer ID (from the sender prefix),
+                // so the match is exact — no address guessing needed.
+                val peerKeyStr = peerKey.toString()
+                val buffered = pendingGattWrites.remove(peerKeyStr)
+                if (buffered != null) {
                     logD(
                         "Replaying ${buffered.size} buffered GATT write(s)" +
-                            " from $centralId for peer ${peerId.toHex()}"
+                            " for peer ${peerId.toHex()}"
                     )
                     for (msg in buffered) {
                         _incomingData.tryEmit(IncomingData(peerId, msg))
                     }
-                    pendingGattWrites.remove(centralId)
-                    break
                 }
             }
 
@@ -587,33 +596,36 @@ class IosBleTransport(
 
                 logD("GATT server: write from $centralId, ${data.size}B")
 
-                // Look up the real peer ID for this central.
-                var entry = knownPeers.entries
-                    .firstOrNull { it.value.peripheralUUID == centralId }
-                if (entry == null) {
-                    entry = knownPeers.entries
-                        .firstOrNull { it.value.centralUUID == centralId }
+                // Every GATT write is prefixed with the sender's 12-byte peer ID
+                // (see sendToPeer). Extract it to identify the sender regardless
+                // of CoreBluetooth identifier differences between peripheral
+                // (scan) and central (GATT connection) roles.
+                if (data.size <= PEER_ID_LENGTH) {
+                    logD("GATT write too short to contain peer ID prefix: ${data.size}B")
+                    continue
                 }
-                if (entry == null) {
-                    // Associate with a peer that has no central UUID yet.
-                    entry = knownPeers.entries
-                        .firstOrNull { it.value.centralUUID == null }
-                    if (entry != null) {
-                        entry.value.centralUUID = centralId
-                        logD("Associated central $centralId with peer ${entry.key}")
-                    }
-                }
-                if (entry == null) {
-                    // Peer not yet discovered via scan. Buffer the write
+                val senderPeerId = data.copyOfRange(0, PEER_ID_LENGTH)
+                val payload = data.copyOfRange(PEER_ID_LENGTH, data.size)
+                val peerKey = senderPeerId.toKey()
+
+                // Update the central UUID mapping for this peer.
+                val entry = knownPeers[peerKey]
+                if (entry != null) {
+                    entry.centralUUID = centralId
+                    entry.lastSeenMillis = io.meshlink.util.currentTimeMillis()
+                } else {
+                    // Peer not yet discovered via scan. Buffer the payload
                     // and replay it once didDiscoverPeripheral registers the peer.
-                    logD("Buffering GATT write from unscanned central $centralId (${data.size}B)")
-                    pendingGattWrites.getOrPut(centralId) { mutableListOf() }.add(data.copyOf())
+                    logD(
+                        "Buffering GATT write from unscanned peer " +
+                            "${senderPeerId.toHex()} ($centralId, ${payload.size}B)"
+                    )
+                    pendingGattWrites.getOrPut(peerKey.toString()) { mutableListOf() }.add(payload.copyOf())
                     continue
                 }
 
-                entry.value.lastSeenMillis = io.meshlink.util.currentTimeMillis()
                 _incomingData.tryEmit(
-                    IncomingData(peerId = entry.key.bytes, data = data),
+                    IncomingData(peerId = senderPeerId, data = payload),
                 )
             }
 

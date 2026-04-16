@@ -182,7 +182,13 @@ class JvmBleTransport(
             log("No DATA_WRITE characteristic for $peerHex")
             return
         }
-        writeCharacteristic(charPath, data)
+        // Prepend our local peer ID (12 bytes) so the receiver can identify
+        // the sender regardless of BLE address changes. Matches Android/iOS
+        // transports which require this for RPA rotation handling.
+        val framed = ByteArray(localPeerId.size + data.size)
+        localPeerId.copyInto(framed, 0)
+        data.copyInto(framed, localPeerId.size)
+        writeCharacteristic(charPath, framed)
     }
 
     // ── Permission check ─────────────────────────────────────────
@@ -523,9 +529,11 @@ class JvmBleTransport(
             override fun ReadValue(options: Map<String, Variant<*>>) = ByteArray(0)
             override fun WriteValue(value: ByteArray, options: Map<String, Variant<*>>) {
                 if (!writable) return
-                val devicePath = extractDevicePathFromOptions(options)
-                val peerId = devicePath?.let { derivePeerIdFromDevicePath(it) } ?: ByteArray(12)
-                _incomingData.tryEmit(IncomingData(peerId, value))
+                // Strip the 12-byte sender peer ID prefix added by sendToPeer.
+                if (value.size <= 12) return
+                val senderPeerId = value.copyOfRange(0, 12)
+                val payload = value.copyOfRange(12, value.size)
+                _incomingData.tryEmit(IncomingData(senderPeerId, payload))
             }
             override fun StartNotify() {}
             override fun StopNotify() {}

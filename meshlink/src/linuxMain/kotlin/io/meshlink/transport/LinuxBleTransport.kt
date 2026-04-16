@@ -145,7 +145,13 @@ class LinuxBleTransport(
         val devicePath = resolveDevicePath(peerHex) ?: return
         ensureDeviceConnected(peerHex, devicePath)
         val charPath = findCharacteristic(devicePath, GattConstants.DATA_WRITE_UUID) ?: return
-        writeCharacteristic(charPath, data)
+        // Prepend our local peer ID (12 bytes) so the receiver can identify
+        // the sender regardless of BLE address changes. Matches Android/iOS
+        // transports which require this for RPA rotation handling.
+        val framed = ByteArray(localPeerId.size + data.size)
+        localPeerId.copyInto(framed, 0)
+        data.copyInto(framed, localPeerId.size)
+        writeCharacteristic(charPath, framed)
     }
 
     // ── Permission check ─────────────────────────────────────────
@@ -228,8 +234,13 @@ class LinuxBleTransport(
     }
 
     private fun registerGattServer(): Boolean {
-        val server = BluezGattServer(dbus) { peerId, data ->
-            _incomingData.tryEmit(IncomingData(peerId, data))
+        val server = BluezGattServer(dbus) { _, data ->
+            // Strip the 12-byte sender peer ID prefix added by sendToPeer.
+            // This identifies the sender regardless of BLE address changes.
+            if (data.size <= 12) return@BluezGattServer
+            val senderPeerId = data.copyOfRange(0, 12)
+            val payload = data.copyOfRange(12, data.size)
+            _incomingData.tryEmit(IncomingData(senderPeerId, payload))
         }
         if (server.register(adapterPath!!)) {
             gattServer = server

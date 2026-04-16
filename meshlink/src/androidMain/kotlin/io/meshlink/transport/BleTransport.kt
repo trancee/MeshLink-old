@@ -496,17 +496,14 @@ class AndroidBleTransport(
         }
 
         // Replay any GATT writes that arrived before this peer was scanned.
-        // Try all pending addresses — we can't know which GATT address maps
-        // to this scan address until we see a match.
-        if (knownPeers[peerKey]?.gattAddress == null) {
-            for ((gattAddr, buffered) in pendingGattWrites) {
-                knownPeers[peerKey]?.gattAddress = gattAddr
-                logD { "Replaying ${buffered.size} buffered GATT write(s) from $gattAddr for peer ${peerId.toHex()}" }
-                for (msg in buffered) {
-                    _incomingData.tryEmit(IncomingData(peerId, msg))
-                }
-                pendingGattWrites.remove(gattAddr)
-                break // only associate with the first buffered address
+        // pendingGattWrites is keyed by peer ID (from the sender prefix), so
+        // the match is exact — no address guessing needed.
+        val peerKeyStr = peerKey.toString()
+        val buffered = pendingGattWrites.remove(peerKeyStr)
+        if (buffered != null) {
+            logD { "Replaying ${buffered.size} buffered GATT write(s) for peer ${peerId.toHex()}" }
+            for (msg in buffered) {
+                _incomingData.tryEmit(IncomingData(peerId, msg))
             }
         }
 
@@ -683,40 +680,34 @@ class AndroidBleTransport(
                 controlWriteUuid, dataWriteUuid -> {
                     val address = device.address
 
-                    // Look up the real peer ID for this address.
-                    var entry = knownPeers.entries
-                        .firstOrNull { it.value.address == address }
+                    // Every GATT write is prefixed with the sender's 12-byte peer ID
+                    // (see sendToPeer). Extract it to identify the sender regardless
+                    // of BLE address rotation (Android uses different RPAs for
+                    // advertising vs GATT connections).
+                    if (data.size <= BleConstants.LOCAL_PEER_ID_LENGTH) {
+                        logW { "GATT write too short to contain peer ID prefix: ${data.size}B" }
+                        return
+                    }
+                    val senderPeerId = data.copyOfRange(0, BleConstants.LOCAL_PEER_ID_LENGTH)
+                    val payload = data.copyOfRange(BleConstants.LOCAL_PEER_ID_LENGTH, data.size)
+                    val peerKey = senderPeerId.toKey()
 
-                    // If not found, the remote device may have connected
-                    // from a different BLE address than it advertises with
-                    // (common on iOS and Android with MAC rotation). Store
-                    // the GATT address so future writes are recognized.
-                    if (entry == null) {
-                        entry = knownPeers.entries
-                            .firstOrNull { it.value.gattAddress == address }
-                    }
-                    if (entry == null) {
-                        // First write from this address — find the most
-                        // recently discovered peer that has no GATT address
-                        // yet and associate this connection with it.
-                        entry = knownPeers.entries
-                            .firstOrNull { it.value.gattAddress == null }
-                        if (entry != null) {
-                            entry.value.gattAddress = address
-                            logD { "Associated GATT address $address with peer ${entry.key}" }
-                        }
-                    }
-                    if (entry == null) {
+                    // Update the GATT address mapping for this peer so future
+                    // lookups by address (e.g. connection state changes) work.
+                    val entry = knownPeers[peerKey]
+                    if (entry != null) {
+                        entry.gattAddress = address
+                        entry.lastSeenMillis = System.currentTimeMillis()
+                    } else {
                         // Peer not yet discovered via scan. Buffer the write
                         // and replay it once handleScanResult registers the peer.
-                        logD { "Buffering GATT write from unscanned device $address (${data.size}B)" }
-                        pendingGattWrites.getOrPut(address) { mutableListOf() }.add(data.copyOf())
+                        logD { "Buffering GATT write from unscanned peer ${senderPeerId.toHex()} at $address (${payload.size}B)" }
+                        pendingGattWrites.getOrPut(peerKey.toString()) { mutableListOf() }.add(payload.copyOf())
                         checkScanFilterFallback()
                         return
                     }
 
-                    entry.value.lastSeenMillis = System.currentTimeMillis()
-                    _incomingData.tryEmit(IncomingData(entry.key.bytes, data))
+                    _incomingData.tryEmit(IncomingData(senderPeerId, payload))
                 }
             }
         }
@@ -752,9 +743,17 @@ class AndroidBleTransport(
         val address = peer.address
         val mutex = connectionMutexes.getOrPut(address) { Mutex() }
 
+        // Prepend our local peer ID (12 bytes) so the receiver can identify
+        // the sender regardless of BLE address rotation. Android uses different
+        // RPAs for advertising vs GATT connections, so the receiver can't rely
+        // on the BLE address to look up the peer.
+        val framed = ByteArray(localPeerId.size + data.size)
+        localPeerId.copyInto(framed, 0)
+        data.copyInto(framed, localPeerId.size)
+
         mutex.withLock {
             val gatt = activeConnections[address] ?: connectToDevice(address)
-            writeToDataCharacteristic(gatt, address, data)
+            writeToDataCharacteristic(gatt, address, framed)
         }
     }
 
