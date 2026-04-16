@@ -18,7 +18,7 @@ import io.meshlink.diagnostics.MeshHealthSnapshot
 import io.meshlink.diagnostics.MeshStateManager
 import io.meshlink.diagnostics.Severity
 import io.meshlink.engine.MeshEngine
-import io.meshlink.engine.TransportActions
+import io.meshlink.engine.TransportSender
 import io.meshlink.model.KeyChangeEvent
 import io.meshlink.model.Message
 import io.meshlink.model.MessageId
@@ -48,7 +48,6 @@ import io.meshlink.util.DeliveryOutcome
 import io.meshlink.util.PauseManager
 import io.meshlink.util.PlatformLock
 import io.meshlink.util.RateLimitPolicy
-import io.meshlink.util.RateLimitResult
 import io.meshlink.util.currentTimeMillis
 import io.meshlink.util.toBytes
 import io.meshlink.util.toHex
@@ -56,10 +55,7 @@ import io.meshlink.util.toKey
 import io.meshlink.util.withLock
 import io.meshlink.util.zeroize
 import io.meshlink.wire.AdvertisementCodec
-import io.meshlink.wire.ControlCodec
-import io.meshlink.wire.NackReason
 import io.meshlink.wire.RotationAnnouncement
-import io.meshlink.wire.WireConstants
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -90,13 +86,6 @@ class MeshLink(
 
     private val effectiveCryptoDispatcher: CoroutineContext = cryptoDispatcher ?: coroutineContext
     private val sendLock = PlatformLock()
-
-    /**
-     * Cache of [ByteArrayKey] instances for known peer IDs.
-     * Avoids repeated heap allocation of [ByteArrayKey] wrappers in hot
-     * paths like [safeSend] (called on every outbound frame).
-     */
-    private val peerKeyCache = HashMap<Int, ByteArrayKey>(16)
 
     private val rateLimitPolicy = RateLimitPolicy(config, clock)
 
@@ -300,16 +289,18 @@ class MeshLink(
         routingEngine = routingEngine,
         diagnosticSink = diagnosticSink,
         keepaliveIntervalMillis = config.keepaliveIntervalMillis,
-        sendFrame = { peerId, frame -> safeSend(peerId, frame) },
+        sendFrame = { peerId, frame -> transportSender.sendFrame(peerId, frame) },
         clock = clock,
     )
 
-    private val transportActions = object : TransportActions {
-        override suspend fun sendFrame(peerId: ByteArray, frame: ByteArray) = safeSend(peerId, frame)
-        override suspend fun requestConnectionPriority(peerId: ByteArray, highPriority: Boolean) {
-            transport.requestConnectionPriority(peerId, highPriority)
-        }
-    }
+    private val transportSender = TransportSender(
+        bleTransport = transport,
+        securityEngine = securityEngine,
+        l2capManager = l2capManager,
+        rateLimitPolicy = rateLimitPolicy,
+        diagnosticSink = diagnosticSink,
+        l2capEnabled = config.l2capEnabled,
+    )
 
     private val meshEngine = MeshEngine(
         securityEngine = securityEngine,
@@ -325,7 +316,7 @@ class MeshLink(
         localPeerId = transport.localPeerId,
         rateLimitPolicy = rateLimitPolicy,
         routeCoordinator = routeCoordinator,
-        transport = transportActions,
+        transport = transportSender,
         cryptoDispatcher = effectiveCryptoDispatcher,
     )
 
@@ -368,7 +359,7 @@ class MeshLink(
         localKeyHash = { localPublicKeyHash().copyOfRange(0, AdvertisementCodec.KEY_HASH_SIZE) },
         localMeshHash = AdvertisementCodec.meshHash(config.appId),
         isPaused = { pauseManager.isPaused },
-        transport = transportActions,
+        transport = transportSender,
         events = object : io.meshlink.engine.PeerEventSink {
             override suspend fun emitPeerEvent(event: PeerEvent) = safeEmit(_peers, event, "peers")
             override fun emitKeyChange(event: io.meshlink.model.KeyChangeEvent) { /* via MeshEngine */ }
@@ -577,7 +568,7 @@ class MeshLink(
         val s = scope
         if (s != null) {
             for (peerId in routingEngine.presence.allPeerIds()) {
-                s.launch { safeSend(peerId.bytes, announcement) }
+                s.launch { transportSender.sendFrame(peerId.bytes, announcement) }
             }
         }
 
@@ -600,7 +591,6 @@ class MeshLink(
     private fun clearState() {
         stateManager.clearAll()
         meshEngine.clearPending()
-        peerKeyCache.clear()
     }
 
     override fun pause() {
@@ -628,7 +618,7 @@ class MeshLink(
             meshEngine.send(s, recipient, payload)
         }
         for (relay in snapshot.pendingRelays) {
-            s.launch { safeSend(relay.nextHop, relay.frame) }
+            s.launch { transportSender.sendFrame(relay.nextHop, relay.frame) }
         }
     }
 
@@ -717,72 +707,12 @@ class MeshLink(
     internal fun wrapPayloadEnvelope(payload: ByteArray): ByteArray = meshEngine.wrapPayloadEnvelope(payload)
     internal fun unwrapPayloadEnvelope(envelope: ByteArray): ByteArray = meshEngine.unwrapPayloadEnvelope(envelope)
 
-    // ── Shared transport ────────────────────────────────────────
-
-    private fun cachedKey(peerId: ByteArray): ByteArrayKey {
-        val hash = peerId.contentHashCode()
-        return peerKeyCache.getOrPut(hash) { peerId.toKey() }
-    }
-
-    private suspend fun safeSend(peerId: ByteArray, data: ByteArray) {
-        if (rateLimitPolicy.checkNeighborAggregate(cachedKey(peerId)) is RateLimitResult.Limited) {
-            diagnosticSink.emit(
-                DiagnosticCode.RATE_LIMIT_HIT,
-                Severity.WARN,
-                "neighbor aggregate limit exceeded, peer=${peerId.toHex()}"
-            )
-            return
-        }
-        // Hop-by-hop Noise XX transport encryption: encrypt the frame
-        // if a transport cipher is installed for this peer.
-        // Handshake messages (type 0x00) are NOT encrypted — they are
-        // part of the Noise XX handshake itself.
-        val isHandshake = data.isNotEmpty() && data[0] == WireConstants.TYPE_HANDSHAKE
-        val frame = if (!isHandshake) {
-            securityEngine?.transportEncrypt(peerId, data) ?: data
-        } else {
-            data
-        }
-        try {
-            // Prefer L2CAP channel when available (higher throughput)
-            val l2cap = if (config.l2capEnabled) l2capManager.getChannel(peerId) else null
-            if (l2cap != null && l2cap.isOpen) {
-                l2cap.write(frame)
-            } else {
-                transport.sendToPeer(peerId, frame)
-            }
-        } catch (e: Exception) {
-            rateLimitPolicy.recordTransportFailure()
-            diagnosticSink.emit(
-                DiagnosticCode.SEND_FAILED,
-                Severity.WARN,
-                "peer=${peerId.toHex()}, error=${e.message}"
-            )
-        }
-    }
-
     internal fun sendNack(
         peerId: ByteArray,
         messageId: ByteArray,
-        reason: NackReason = NackReason.UNKNOWN,
+        reason: io.meshlink.wire.NackReason = io.meshlink.wire.NackReason.UNKNOWN,
     ) {
-        val peerKey = peerId.toKey()
-        if (rateLimitPolicy.checkNack(peerKey) is RateLimitResult.Limited) {
-            diagnosticSink.emit(
-                DiagnosticCode.RATE_LIMIT_HIT,
-                Severity.WARN,
-                "NACK rate limit exceeded, peer=$peerKey"
-            )
-            return
-        }
-        val frame = ControlCodec.encodeNack(messageId, reason)
-        scope?.launch { safeSend(peerId, frame) }
+        val s = scope ?: return
+        transportSender.sendNack(s, peerId, messageId, reason)
     }
-
-    /**
-     * Attempt L2CAP channel upgrade after handshake completes.
-     *
-     * Checks the peer's HandshakePayload for L2CAP capability and PSM.
-     * If both sides support L2CAP, opens a channel via [L2capManager].
-     */
 }
