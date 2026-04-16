@@ -58,6 +58,9 @@ class LinuxBleTransport(
         private const val TAG = "LinuxBle"
         private const val PEER_TIMEOUT_MS = 10_000L
         private const val PEER_SWEEP_INTERVAL_MS = 3_000L
+
+        /** Bluetooth Base UUID suffix — all SIG-assigned UUIDs (GAP, GATT, etc.) end with this. */
+        private const val BT_BASE_UUID_SUFFIX = "-0000-1000-8000-00805f9b34fb"
     }
 
     override val localPeerId: ByteArray = Random.nextBytes(12)
@@ -772,11 +775,14 @@ class LinuxBleTransport(
         while (true) {
             val uuid = msg.readString() ?: break
             val lower = uuid.lowercase()
-            if (lower != advUuid && lower != svcUuid && lower.length == 36) {
-                try {
-                    payload = GattConstants.uuidToPayload(lower)
-                } catch (_: Exception) { /* not a valid payload UUID */ }
-            }
+            if (lower == advUuid || lower == svcUuid) continue
+            if (lower.length != 36) continue
+            // Skip standard Bluetooth SIG UUIDs (GAP, GATT, etc.) which share
+            // the Base UUID suffix. Only MeshLink payload UUIDs should pass.
+            if (lower.endsWith(BT_BASE_UUID_SUFFIX)) continue
+            try {
+                payload = GattConstants.uuidToPayload(lower)
+            } catch (_: Exception) { /* not a valid payload UUID */ }
         }
         msg.exitContainer() // array
         msg.exitContainer() // variant
