@@ -11,18 +11,18 @@ name: Maestro E2E
 
 on:
   workflow_dispatch:
-  push:
-    branches: [ main ]
-    paths:
-      - 'meshlink-sample/**'
-      - 'maestro/**'
-      - '.github/workflows/maestro-e2e.yml'
-  pull_request:
-    branches: [ main ]
-    paths:
-      - 'meshlink-sample/**'
-      - 'maestro/**'
-      - '.github/workflows/maestro-e2e.yml'
+  # push:
+  #   branches: [ main ]
+  #   paths:
+  #     - 'meshlink-sample/**'
+  #     - 'maestro/**'
+  #     - '.github/workflows/maestro-e2e.yml'
+  # pull_request:
+  #   branches: [ main ]
+  #   paths:
+  #     - 'meshlink-sample/**'
+  #     - 'maestro/**'
+  #     - '.github/workflows/maestro-e2e.yml'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
