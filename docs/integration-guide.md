@@ -568,6 +568,13 @@ for the full 6-state lifecycle and transition rules.
   UUID filtering. This is transparent to the consuming app.
 - **GATT write retry:** Write failures are retried up to 3 times with
   exponential backoff (100ms, 200ms, 400ms) before emitting `SEND_FAILED`.
+- **GATT peer ID framing:** Every GATT write is prefixed with the sender's
+  12-byte peer ID. This is required because Android uses different Resolvable
+  Private Addresses (RPAs) for advertising vs. GATT connections — the BLE
+  address seen by the scanner differs from the address in
+  `onCharacteristicWriteRequest`. The peer ID prefix allows the receiver to
+  identify the sender without relying on BLE addresses. The framing is applied
+  and stripped transparently by the transport layer.
 - **GATT server permissions:** `openGattServer()` and `getConnectedDevices()`
   can throw `SecurityException` if `BLUETOOTH_CONNECT` is not granted. The
   transport catches these and logs a warning — the mesh starts in a degraded
@@ -582,6 +589,11 @@ for the full 6-state lifecycle and transition rules.
 - **Bluetooth permission:** The system Bluetooth permission dialog appears when
   the app first accesses CoreBluetooth (on `start()`). This is a one-time
   dialog per app install.
+- **GATT peer ID framing:** Same as Android — every GATT write carries a
+  12-byte sender peer ID prefix. On iOS, CoreBluetooth assigns different
+  identifiers for peripheral (scan) and central (GATT connection) roles, so
+  BLE-address-based sender lookup is unreliable. The peer ID framing solves
+  this identically to Android.
 - **BLE advertisement service data:** The `kCBAdvDataServiceData` dictionary
   must use `CBUUID.UUIDString` (NSString) keys, not `CBUUID` objects.
   CoreBluetooth's internal XPC serialization calls `UTF8String` on dictionary

@@ -70,7 +70,7 @@ RFC-validated).
 
 - **BLE Radio → BleTransport**: Raw bytes from any BLE device. No authentication, no encryption at this boundary. Channel: BLE GATT write / L2CAP CoC. Validation: none (type byte checked later in MessageDispatcher).
 
-- **BleTransport → MessageDispatcher**: `IncomingData(peerId, data)` emitted via Kotlin Flow. Trust: peerId derived from BLE address only (spoofable). Rate limiting: none at this boundary.
+- **BleTransport → MessageDispatcher**: `IncomingData(peerId, data)` emitted via Kotlin Flow. Trust: peerId derived from sender's self-declared 12-byte peer ID prefix in each GATT write (not from BLE address, which rotates). The prefix is unauthenticated at the transport layer — a nearby attacker could forge it. Authentication occurs at the Noise XX layer (hop-by-hop) and Noise K layer (end-to-end). Rate limiting: none at this boundary.
 
 - **MessageDispatcher → SecurityEngine**: Handshake messages dispatched for Noise XX processing. Broadcast/rotation messages dispatched for signature verification. Trust: signature verification occurs here. Validation: bounds checks on all wire format fields.
 

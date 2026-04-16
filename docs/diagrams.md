@@ -122,13 +122,20 @@ packet
 
 ### GATT Message Type Prefix
 
-```mermaid
----
-title: "MeshLink Message Types (1-byte prefix)"
----
-packet
-    0-7: "Type"
+Every GATT characteristic write includes a **12-byte sender peer ID prefix**
+followed by the 1-byte message type and payload:
+
 ```
+Offset  Size  Field
+0       12    Sender Peer ID (truncated SHA-256 of X25519 public key)
+12      1     Type byte (message discriminator)
+13      var   Message payload
+```
+
+The peer ID prefix handles BLE address rotation — Android and iOS use different
+Resolvable Private Addresses (RPAs) for advertising vs. GATT connections.
+L2CAP channels do **not** use this prefix (peer identity is known from the
+Noise XX session).
 
 | Code | Type |
 |------|------|

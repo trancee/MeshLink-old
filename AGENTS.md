@@ -270,6 +270,11 @@ Key features:
 Custom binary protocol — no protobuf. All parsers in `WireCodec.kt`.
 
 - **Type byte** at offset 0: `0x00` Handshake through `0x0B` DeliveryAck
+- **GATT transport framing:** Every GATT write is prefixed with a 12-byte
+  sender peer ID before the type byte. This handles BLE address rotation
+  (Android/iOS use different RPAs for advertising vs GATT). The prefix is
+  applied by `sendToPeer()` and stripped by the GATT write handler on all
+  platforms. L2CAP channels do not use this framing.
 - **Endianness:** little-endian for chunk offsets, replay counters, SACK
   bitmasks; big-endian for protocol version, timestamps, PSM
 - **Key sizes:** 12-byte peer IDs (truncated SHA-256), 32-byte Ed25519/X25519

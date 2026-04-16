@@ -163,6 +163,14 @@ The advertisement UUID uses the Bluetooth Base UUID suffix (`-00805f9b34fb`) so 
 
 Every write/notification carries a **1-byte type prefix** identifying the message type. See [wire-format-spec.md § Message Types](wire-format-spec.md#message-types) for the complete type table and byte layouts.
 
+**GATT Peer ID Framing:** Every GATT write is prefixed with the sender's **12-byte peer ID** before the message type byte. This allows the receiving transport to identify the sender regardless of BLE address rotation:
+
+```
+[12-byte sender peer ID][1-byte type][message payload...]
+```
+
+Android and iOS rotate their Resolvable Private Addresses (RPAs) independently for advertising vs. GATT connections, so the BLE address seen by the scanner differs from the address seen by the GATT server callback. The peer ID prefix provides a stable, cryptographically-derived identifier that both sides can match against `knownPeers` from the scan phase. The framing is applied by `sendToPeer()` and stripped by the GATT server's write handler on all platforms (Android, iOS, Linux, JVM). Overhead: 12 bytes per GATT write — negligible relative to typical message sizes.
+
 **Reserved codes:** `0x0C-0xFF` are reserved for future use. Receiving a reserved message type code → drop the message + emit `UNKNOWN_MESSAGE_TYPE` diagnostic event.
 
 **Relay forward compatibility:** Relays never inspect the inner message type of routed messages - they forward opaquely based on routing headers only. Unknown type inspection and drop happens only at the **final destination**. This enables incremental mesh upgrades: v2 nodes can use new message types through v1 relays.

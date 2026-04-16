@@ -24,6 +24,36 @@ messages, the protocol defines a **16-byte BLE advertisement payload** and a
 | **Key hashes** | Peer identifiers and visited-list entries are 12-byte values (truncated SHA-256, 96-bit collision resistance). |
 | **Message IDs** | 16-byte random identifiers generated from platform CSPRNG (128-bit entropy). |
 | **Signature blocks** | Ed25519 signatures are 64 bytes; Ed25519 public keys are 32 bytes. |
+| **GATT framing** | Every GATT write is prefixed with a 12-byte sender peer ID before the type byte (see [GATT Transport Framing](#gatt-transport-framing)). |
+
+---
+
+## GATT Transport Framing
+
+Every GATT characteristic write is prefixed with the sender's **12-byte peer
+ID** before the message type byte:
+
+```
+Offset  Size  Field
+0       12    Sender Peer ID (truncated SHA-256 of X25519 public key)
+12      1     Type byte (message discriminator)
+13      var   Message payload (per message type)
+```
+
+This framing exists because Android and iOS use **Resolvable Private Addresses
+(RPAs)** that rotate independently for advertising vs. GATT connections. The
+BLE address seen by the scanner differs from the address seen by the GATT
+server's write callback, making BLE-address-based sender identification
+unreliable. The 12-byte peer ID provides a stable, cryptographically-derived
+identifier that the receiver matches against `knownPeers` from the scan phase.
+
+The framing is applied by `BleTransport.sendToPeer()` and stripped by the
+GATT server write handler on all platforms (Android, iOS, Linux, JVM).
+Overhead: 12 bytes per GATT write.
+
+> **Note:** L2CAP channels do NOT use this framing — L2CAP connections are
+> established after the Noise XX handshake, so the peer identity is already
+> known from the encrypted session.
 
 ---
 
