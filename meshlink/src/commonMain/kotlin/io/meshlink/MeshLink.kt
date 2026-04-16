@@ -17,8 +17,9 @@ import io.meshlink.diagnostics.MeshEngines
 import io.meshlink.diagnostics.MeshHealthSnapshot
 import io.meshlink.diagnostics.MeshStateManager
 import io.meshlink.diagnostics.Severity
-import io.meshlink.dispatch.MessageDispatcher
 import io.meshlink.dispatch.OutboundTracker
+import io.meshlink.engine.MeshEngine
+import io.meshlink.engine.TransportActions
 import io.meshlink.model.KeyChangeEvent
 import io.meshlink.model.Message
 import io.meshlink.model.MessageId
@@ -35,7 +36,6 @@ import io.meshlink.power.PowerManager
 import io.meshlink.power.PowerMode
 import io.meshlink.routing.RouteCoordinator
 import io.meshlink.routing.RoutingEngine
-import io.meshlink.send.SendCoordinator
 import io.meshlink.storage.SecureStorage
 import io.meshlink.transfer.TransferEngine
 import io.meshlink.transfer.TransferUpdate
@@ -43,7 +43,6 @@ import io.meshlink.transport.BleTransport
 import io.meshlink.transport.L2capChannel
 import io.meshlink.transport.L2capManager
 import io.meshlink.transport.ScanDutyCycleController
-import io.meshlink.util.AppIdFilter
 import io.meshlink.util.ByteArrayKey
 import io.meshlink.util.Compressor
 import io.meshlink.util.DeliveryOutcome
@@ -108,18 +107,13 @@ class MeshLink(
     }
 
     private val _peers = MutableSharedFlow<PeerEvent>(replay = 64)
-    private val _messages = MutableSharedFlow<Message>(extraBufferCapacity = 64)
-    private val _deliveryConfirmations = MutableSharedFlow<MessageId>(extraBufferCapacity = 64)
-    private val _transferFailures = MutableSharedFlow<TransferFailure>(extraBufferCapacity = 64)
-    private val _transferProgress = MutableSharedFlow<TransferProgress>(extraBufferCapacity = 64)
-    private val _keyChanges = MutableSharedFlow<KeyChangeEvent>(extraBufferCapacity = 64)
 
     override val peers: Flow<PeerEvent> = _peers.asSharedFlow()
-    override val messages: Flow<Message> = _messages.asSharedFlow()
-    override val deliveryConfirmations: Flow<MessageId> = _deliveryConfirmations.asSharedFlow()
-    override val transferFailures: Flow<TransferFailure> = _transferFailures.asSharedFlow()
-    override val transferProgress: Flow<TransferProgress> = _transferProgress.asSharedFlow()
-    override val keyChanges: Flow<KeyChangeEvent> = _keyChanges.asSharedFlow()
+    override val messages: Flow<Message> get() = meshEngine.messages
+    override val deliveryConfirmations: Flow<MessageId> get() = meshEngine.deliveryConfirmations
+    override val transferFailures: Flow<TransferFailure> get() = meshEngine.transferFailures
+    override val transferProgress: Flow<TransferProgress> get() = meshEngine.transferProgress
+    override val keyChanges: Flow<KeyChangeEvent> get() = meshEngine.keyChanges
 
     // Callback isolation: catch exceptions from downstream collectors to prevent
     // a misbehaving subscriber from crashing the mesh engine.
@@ -138,9 +132,9 @@ class MeshLink(
     private fun flushPendingMessages(peerId: ByteArrayKey, s: CoroutineScope) {
         val flushed = deliveryPipeline.flushPending(peerId, config.pendingMessageTtlMillis)
         for (msg in flushed) {
-            sendCoordinator.send(s, msg.recipient, msg.payload)
+            meshEngine.send(s, msg.recipient, msg.payload)
         }
-        sendCoordinator.flushPendingFor(peerId, s)
+        meshEngine.flushPendingFor(peerId, s)
     }
 
     private fun resumeTransfers(peerId: ByteArray, s: CoroutineScope, eligibleKeys: Set<ByteArrayKey>) {
@@ -151,7 +145,7 @@ class MeshLink(
             if (recipientKey == peerKey && !info.isComplete && !info.isFailed) {
                 val update = transferEngine.onAck(key, -1, 0uL)
                 if (update is TransferUpdate.Progress) {
-                    sendCoordinator.dispatchChunks(
+                    meshEngine.dispatchChunks(
                         s,
                         outboundTracker.recipient(key)!!,
                         update.chunksToSend,
@@ -255,8 +249,6 @@ class MeshLink(
         thresholds = config.powerModeThresholds,
     )
 
-    private val appIdFilter = AppIdFilter(config.appId)
-
     private val l2capManager = L2capManager(
         channelFactory = l2capChannelFactory ?: { _, _ -> null },
         maxRetries = config.l2capRetryAttempts,
@@ -309,7 +301,7 @@ class MeshLink(
         config = config,
         diagnosticSink = diagnosticSink,
         clock = clock,
-        transferFailures = _transferFailures,
+        emitTransferFailure = { failure: TransferFailure -> meshEngine.emitTransferFailure(failure) },
     )
 
     override val meshHealthFlow: StateFlow<MeshHealthSnapshot> = stateManager.meshHealthFlow
@@ -324,25 +316,36 @@ class MeshLink(
         clock = clock,
     )
 
-    private val sendCoordinator = SendCoordinator(
-        transferEngine = transferEngine,
-        outboundTracker = outboundTracker,
-        deliveryPipeline = deliveryPipeline,
+    private val transportActions = object : TransportActions {
+        override suspend fun sendFrame(peerId: ByteArray, frame: ByteArray) = safeSend(peerId, frame)
+        override suspend fun requestConnectionPriority(peerId: ByteArray, highPriority: Boolean) {
+            transport.requestConnectionPriority(peerId, highPriority)
+        }
+    }
+
+    private val meshEngine = MeshEngine(
+        securityEngine = securityEngine,
         routingEngine = routingEngine,
-        routeCoordinator = routeCoordinator,
+        transferEngine = transferEngine,
+        deliveryPipeline = deliveryPipeline,
+        outboundTracker = outboundTracker,
         pauseManager = pauseManager,
         payloadEnvelope = payloadEnvelope,
-        securityEngine = securityEngine,
         diagnosticSink = diagnosticSink,
         config = config,
         localPeerId = transport.localPeerId,
         rateLimitPolicy = rateLimitPolicy,
-        transportSend = { peerId, frame -> safeSend(peerId, frame) },
-        emitFailure = { _transferFailures.tryEmit(it) },
-        emitMessage = { safeEmit(_messages, it, "messages") },
-        onBufferPressure = { stateManager.checkBufferPressure() },
-        requestHighPriority = { transport.requestConnectionPriority(it, highPriority = true) },
+        routeCoordinator = routeCoordinator,
+        transport = transportActions,
+        cryptoDispatcher = effectiveCryptoDispatcher,
     )
+
+    init {
+        meshEngine.emitHealthUpdate = {
+            stateManager.checkBufferPressure()
+            stateManager.emitHealthUpdate()
+        }
+    }
 
     private val effectiveTrustStore: Any? = when {
         trustStore != null -> trustStore
@@ -376,64 +379,18 @@ class MeshLink(
         localKeyHash = { localPublicKeyHash().copyOfRange(0, AdvertisementCodec.KEY_HASH_SIZE) },
         localMeshHash = AdvertisementCodec.meshHash(config.appId),
         isPaused = { pauseManager.isPaused },
-        emitPeerEvent = { event -> safeEmit(_peers, event, "peers") },
-        emitKeyChange = { event -> _keyChanges.tryEmit(event) },
-        emitHealthUpdate = { stateManager.emitHealthUpdate() },
-        transportSend = { peerId, frame -> safeSend(peerId, frame) },
-        onNewPeer = { peerId, s ->
-            val peerKey = peerId.toKey()
-            val preExistingTransferKeys = outboundTracker.allRecipientKeys()
-            flushPendingMessages(peerKey, s)
-            resumeTransfers(peerId, s, preExistingTransferKeys)
-        },
-    )
-
-    private val messageDispatcher = MessageDispatcher(
-        securityEngine = securityEngine,
-        routingEngine = routingEngine,
-        transferEngine = transferEngine,
-        deliveryPipeline = deliveryPipeline,
-        pauseManager = pauseManager,
-        diagnosticSink = diagnosticSink,
-        localPeerId = transport.localPeerId,
-        config = config,
-        outboundTracker = outboundTracker,
-        rateLimitPolicy = rateLimitPolicy,
-        appIdFilter = appIdFilter,
-        onMessageReceived = { senderId, payload ->
-            safeEmit(_messages, Message(senderId = senderId, payload = payload), "messages")
-        },
-        onTransferProgress = { messageId, chunksAcked, totalChunks ->
-            safeEmit(
-                _transferProgress,
-                TransferProgress(
-                    messageId = MessageId.fromBytes(messageId),
-                    chunksAcked = chunksAcked,
-                    totalChunks = totalChunks,
-                ),
-                "transferProgress",
-            )
-        },
-        onDeliveryConfirmed = { messageId ->
-            val key = messageId.toKey()
-            outboundTracker.removeNextHop(key)?.let { nextHop ->
-                routingEngine.recordNextHopSuccess(nextHop)
+        transport = transportActions,
+        events = object : io.meshlink.engine.PeerEventSink {
+            override suspend fun emitPeerEvent(event: PeerEvent) = safeEmit(_peers, event, "peers")
+            override fun emitKeyChange(event: io.meshlink.model.KeyChangeEvent) { /* via MeshEngine */ }
+            override fun emitHealthUpdate() = stateManager.emitHealthUpdate()
+            override suspend fun onNewPeer(peerId: ByteArray, scope: CoroutineScope) {
+                val peerKey = peerId.toKey()
+                val preExistingTransferKeys = outboundTracker.allRecipientKeys()
+                flushPendingMessages(peerKey, scope)
+                resumeTransfers(peerId, scope, preExistingTransferKeys)
             }
-            safeEmit(_deliveryConfirmations, MessageId.fromBytes(messageId), "deliveryConfirmations")
         },
-        onKeyChanged = { event -> _keyChanges.tryEmit(event) },
-        sendFrame = { peerId, frame -> safeSend(peerId, frame) },
-        dispatchChunks = { recipient, chunks, messageId ->
-            sendCoordinator.dispatchChunks(scope!!, recipient, chunks, messageId)
-        },
-        onOutboundComplete = { key, _ ->
-            outboundTracker.recipient(key)?.let { recipient ->
-                scope?.launch { transport.requestConnectionPriority(recipient, highPriority = false) }
-            }
-            stateManager.emitHealthUpdate()
-        },
-        unwrapPayload = payloadEnvelope::unwrap,
-        cryptoDispatcher = effectiveCryptoDispatcher,
     )
 
     // ── Public API ──────────────────────────────────────────────
@@ -523,6 +480,7 @@ class MeshLink(
         }
         val newScope = CoroutineScope(baseContext + SupervisorJob() + exceptionHandler)
         scope = newScope
+        meshEngine.setScope(newScope)
 
         transport.advertisementServiceData = encodeAdvertisementPayload()
         launchEventCollectors(newScope)
@@ -550,7 +508,7 @@ class MeshLink(
         }
         s.launch {
             transport.incomingData.collect { incoming ->
-                messageDispatcher.dispatch(incoming.peerId, incoming.data)
+                meshEngine.dispatch(incoming.peerId, incoming.data)
             }
         }
         // Start scanning: use duty cycling when keepalive is enabled
@@ -588,17 +546,18 @@ class MeshLink(
         deliveryPipeline.cancelAllDeadlines()
         for (key in outboundTracker.allRecipientKeys()) {
             if (deliveryPipeline.recordFailure(key, DeliveryOutcome.FAILED_DELIVERY_TIMEOUT)) {
-                _transferFailures.tryEmit(
+                meshEngine.emitTransferFailure(
                     TransferFailure(MessageId.fromBytes(key.bytes), DeliveryOutcome.FAILED_DELIVERY_TIMEOUT)
                 )
             }
         }
         for ((_, _) in pauseManager.drainSendQueue()) {
-            _transferFailures.tryEmit(
+            meshEngine.emitTransferFailure(
                 TransferFailure(MessageId.random(), DeliveryOutcome.FAILED_DELIVERY_TIMEOUT)
             )
         }
         clearState()
+        meshEngine.setScope(null)
         scope = null
     }
 
@@ -657,7 +616,7 @@ class MeshLink(
 
     private fun clearState() {
         stateManager.clearAll()
-        sendCoordinator.clearPending()
+        meshEngine.clearPending()
         peerKeyCache.clear()
     }
 
@@ -683,7 +642,7 @@ class MeshLink(
             s.launch { transport.startAdvertisingAndScanning() }
         }
         for ((recipient, payload) in snapshot.pendingSends) {
-            sendCoordinator.send(s, recipient, payload)
+            meshEngine.send(s, recipient, payload)
         }
         for (relay in snapshot.pendingRelays) {
             s.launch { safeSend(relay.nextHop, relay.frame) }
@@ -763,12 +722,12 @@ class MeshLink(
 
     override fun broadcast(payload: ByteArray, maxHops: UByte, priority: Byte): Result<MessageId> {
         checkRunningOrPaused()
-        return sendCoordinator.broadcast(requireScope(), payload, maxHops, priority)
+        return meshEngine.broadcast(requireScope(), payload, maxHops, priority)
     }
 
     override fun send(recipient: ByteArray, payload: ByteArray, priority: Byte): Result<SendResult> {
         checkRunningOrPaused()
-        return sendLock.withLock { sendCoordinator.send(requireScope(), recipient, payload, priority) }
+        return sendLock.withLock { meshEngine.send(requireScope(), recipient, payload, priority) }
     }
 
     // Keep internal visibility for CompressionIntegrationTest

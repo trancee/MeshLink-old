@@ -10,9 +10,8 @@ import io.meshlink.util.currentTimeMillis
  * pressure thresholds, and tiered shedding strategy. Callers interact
  * with [currentMode], [profile], and three methods.
  *
- * Replaces the shallow `PowerCoordinator` → `PowerModeEngine` →
- * `PowerProfile.forMode()` → `TieredShedder` call chain with a single
- * deep module (Ousterhout, "A Philosophy of Software Design").
+ * Hides: hysteresis engine, dead-zone logic, mode→profile mapping,
+ * pressure thresholds, and tiered shedding strategy.
  */
 class PowerManager(
     thresholds: List<Int> = listOf(80, 30),

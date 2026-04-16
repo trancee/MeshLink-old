@@ -10,7 +10,6 @@ import io.meshlink.routing.RoutingEngine
 import io.meshlink.transfer.TransferEngine
 import io.meshlink.util.PauseManager
 import io.meshlink.util.toKey
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -43,7 +42,7 @@ class MeshStateManagerTest {
             config = config,
             diagnosticSink = diagnosticSink,
             clock = { 0L },
-            transferFailures = MutableSharedFlow(),
+            emitTransferFailure = {},
         )
         return Pair(manager, engines)
     }

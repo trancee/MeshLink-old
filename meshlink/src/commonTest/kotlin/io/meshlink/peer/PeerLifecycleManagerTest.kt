@@ -2,6 +2,8 @@ package io.meshlink.peer
 
 import io.meshlink.config.MeshLinkConfig
 import io.meshlink.diagnostics.DiagnosticSink
+import io.meshlink.engine.PeerEventSink
+import io.meshlink.engine.TransportActions
 import io.meshlink.model.KeyChangeEvent
 import io.meshlink.model.PeerEvent
 import io.meshlink.power.PowerMode
@@ -45,13 +47,18 @@ class PeerLifecycleManagerTest {
             rateLimitPolicy = { RateLimitResult.Allowed },
             verifyTrust = null,
             connectionLimiter = null,
-            emitPeerEvent = { peerEvents.add(it) },
-            emitKeyChange = {},
-            emitHealthUpdate = {},
-            transportSend = { peerId, frame ->
-                sentFrames.add(peerId.toKey().toString() to frame)
+            transport = object : TransportActions {
+                override suspend fun sendFrame(peerId: ByteArray, frame: ByteArray) {
+                    sentFrames.add(peerId.toKey().toString() to frame)
+                }
+                override suspend fun requestConnectionPriority(peerId: ByteArray, highPriority: Boolean) {}
             },
-            onNewPeer = { _, _ -> },
+            events = object : PeerEventSink {
+                override suspend fun emitPeerEvent(event: PeerEvent) { peerEvents.add(event) }
+                override fun emitKeyChange(event: KeyChangeEvent) {}
+                override fun emitHealthUpdate() {}
+                override suspend fun onNewPeer(peerId: ByteArray, scope: CoroutineScope) {}
+            },
         )
     }
 

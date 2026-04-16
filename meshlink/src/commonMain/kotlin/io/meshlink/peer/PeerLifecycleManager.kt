@@ -7,6 +7,8 @@ import io.meshlink.crypto.VerifyResult
 import io.meshlink.diagnostics.DiagnosticCode
 import io.meshlink.diagnostics.DiagnosticSink
 import io.meshlink.diagnostics.Severity
+import io.meshlink.engine.PeerEventSink
+import io.meshlink.engine.TransportActions
 import io.meshlink.model.KeyChangeEvent
 import io.meshlink.model.PeerEvent
 import io.meshlink.power.ConnectionLimiter
@@ -44,12 +46,8 @@ internal class PeerLifecycleManager(
     private val localKeyHash: () -> ByteArray = { ByteArray(0) },
     private val localMeshHash: UByte = 0u,
     private val isPaused: () -> Boolean = { false },
-    // Callbacks for MeshLink-owned side effects
-    private val emitPeerEvent: suspend (PeerEvent) -> Unit,
-    private val emitKeyChange: (KeyChangeEvent) -> Unit,
-    private val emitHealthUpdate: () -> Unit,
-    private val transportSend: suspend (peerId: ByteArray, frame: ByteArray) -> Unit,
-    private val onNewPeer: suspend (peerId: ByteArray, scope: CoroutineScope) -> Unit,
+    private val transport: TransportActions,
+    private val events: PeerEventSink,
 ) {
 
     private val protocolVersion = config.protocolVersion
@@ -66,10 +64,10 @@ internal class PeerLifecycleManager(
             is PeerAction.Rejected,
             is PeerAction.Skipped -> { /* no-op */ }
             is PeerAction.Accepted -> {
-                action.keyChangeEvent?.let { emitKeyChange(it) }
+                action.keyChangeEvent?.let { events.emitKeyChange(it) }
                 if (action.isNewPeer) {
-                    emitPeerEvent(PeerEvent.Found(action.peerId))
-                    emitHealthUpdate()
+                    events.emitPeerEvent(PeerEvent.Found(action.peerId))
+                    events.emitHealthUpdate()
                     val peerKey = action.peerId.toKey()
                     securityEngine?.peerPublicKey(peerKey)?.let { pubKey ->
                         routingEngine.registerPublicKey(peerKey, pubKey)
@@ -79,7 +77,7 @@ internal class PeerLifecycleManager(
                     } else if (config.l2capEnabled) {
                         tryL2capUpgrade(action.peerId, scope)
                     }
-                    onNewPeer(action.peerId, scope)
+                    events.onNewPeer(action.peerId, scope)
                 }
                 if (action.handshakeRateLimited) {
                     diagnosticSink.emit(
@@ -88,7 +86,7 @@ internal class PeerLifecycleManager(
                         "handshake rate limit exceeded, peer=${action.peerId.toHex()}",
                     )
                 }
-                action.handshakeMessage?.let { scope.launch { transportSend(action.peerId, it) } }
+                action.handshakeMessage?.let { scope.launch { transport.sendFrame(action.peerId, it) } }
             }
         }
     }
@@ -100,13 +98,13 @@ internal class PeerLifecycleManager(
         routingEngine.presence.markDisconnected(peerId.toKey())
         securityEngine?.clearPeer(peerId)
         l2capManager.closeChannel(peerId)
-        emitPeerEvent(PeerEvent.Lost(peerId))
-        emitHealthUpdate()
+        events.emitPeerEvent(PeerEvent.Lost(peerId))
+        events.emitHealthUpdate()
         val lostKey = peerId.toKey()
         val retraction = routingEngine.buildRetraction(lostKey)
         for (connectedId in routingEngine.presence.connectedPeerIds()) {
             if (connectedId != lostKey) {
-                scope.launch { transportSend(connectedId.bytes, retraction) }
+                scope.launch { transport.sendFrame(connectedId.bytes, retraction) }
             }
         }
     }

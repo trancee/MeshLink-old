@@ -14,7 +14,6 @@ import io.meshlink.util.ByteArrayKey
 import io.meshlink.util.DeliveryOutcome
 import io.meshlink.util.PauseManager
 import io.meshlink.util.toBytes
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -49,7 +48,7 @@ internal class MeshStateManager(
     private val config: MeshLinkConfig,
     private val diagnosticSink: DiagnosticSink,
     private val clock: () -> Long,
-    private val transferFailures: MutableSharedFlow<TransferFailure>,
+    private val emitTransferFailure: (TransferFailure) -> Unit,
     private val healthThrottleMillis: Long = 500L,
 ) {
 
@@ -136,7 +135,7 @@ internal class MeshStateManager(
                 }
             }
             if (engines.deliveryPipeline.recordFailure(key, DeliveryOutcome.FAILED_ACK_TIMEOUT)) {
-                transferFailures.tryEmit(
+                emitTransferFailure(
                     TransferFailure(MessageId.fromBytes(key.bytes), DeliveryOutcome.FAILED_ACK_TIMEOUT)
                 )
             }
@@ -150,7 +149,7 @@ internal class MeshStateManager(
     fun sweepExpiredPendingMessages(): Int {
         val expired = engines.deliveryPipeline.sweepExpiredPending(config.pendingMessageTtlMillis)
         repeat(expired) {
-            transferFailures.tryEmit(
+            emitTransferFailure(
                 TransferFailure(MessageId.random(), DeliveryOutcome.FAILED_DELIVERY_TIMEOUT)
             )
         }
