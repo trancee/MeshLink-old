@@ -31,6 +31,7 @@ import io.meshlink.transfer.TransferEngine
 import io.meshlink.transfer.TransferUpdate
 import io.meshlink.util.AppIdFilter
 import io.meshlink.util.ByteArrayKey
+import io.meshlink.util.Compressor
 import io.meshlink.util.DeliveryOutcome
 import io.meshlink.util.PauseManager
 import io.meshlink.util.PayloadEnvelope
@@ -52,6 +53,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
 
+private const val NEXTHOP_UNRELIABLE_THRESHOLD = 0.5
+private const val NEXTHOP_MIN_SAMPLES = 3
+
 /**
  * Owns the complete message lifecycle: inbound frame dispatch (type
  * routing, validation, decryption, reassembly) and outbound message
@@ -69,9 +73,9 @@ internal class MeshEngine(
     private val routingEngine: RoutingEngine,
     private val transferEngine: TransferEngine,
     private val deliveryPipeline: DeliveryPipeline,
-    private val outboundTracker: OutboundTracker,
     private val pauseManager: PauseManager,
-    private val payloadEnvelope: PayloadEnvelope,
+    replayAdvance: () -> ULong = { 0uL },
+    compressor: Compressor? = null,
     private val diagnosticSink: DiagnosticSink,
     private val config: MeshLinkConfig,
     private val localPeerId: ByteArray,
@@ -82,6 +86,15 @@ internal class MeshEngine(
 ) {
     /** Set after construction to break the stateManager ↔ meshEngine init cycle. */
     var emitHealthUpdate: () -> Unit = {}
+
+    private val outboundTracker = OutboundTracker(replayAdvance = replayAdvance)
+
+    private val payloadEnvelope = PayloadEnvelope(
+        compressor = if (config.compressionEnabled) compressor else null,
+        compressionMinBytes = config.compressionMinBytes,
+        compressionEnabled = config.compressionEnabled,
+        paddingBlockSize = config.paddingBlockSize,
+    )
     // ── Event flows (owned, not injected) ───────────────────────
 
     private val _messages = MutableSharedFlow<Message>(extraBufferCapacity = 64)
@@ -313,6 +326,73 @@ internal class MeshEngine(
     fun clearPending() {
         pendingMessages.clear()
     }
+
+    // ── Outbound tracking (read-only view for external consumers) ──
+
+    /** Returns the set of all tracked outbound message keys. */
+    fun outboundRecipientKeys(): Set<ByteArrayKey> = outboundTracker.allRecipientKeys()
+
+    /** Returns the recipient peer ID for a tracked outbound message, or null. */
+    fun outboundRecipient(key: ByteArrayKey): ByteArray? = outboundTracker.recipient(key)
+
+    /**
+     * Fail all tracked outbound sends with delivery timeout.
+     * Called during stop to clean up in-flight transfers.
+     * Returns the number of failures recorded.
+     */
+    fun failAllOutbound(): Int {
+        val keys = outboundTracker.allRecipientKeys()
+        var count = 0
+        for (key in keys) {
+            if (deliveryPipeline.recordFailure(key, DeliveryOutcome.FAILED_DELIVERY_TIMEOUT)) {
+                _transferFailures.tryEmit(
+                    TransferFailure(MessageId.fromBytes(key.bytes), DeliveryOutcome.FAILED_DELIVERY_TIMEOUT)
+                )
+                count++
+            }
+        }
+        return count
+    }
+
+    /**
+     * Sweep stale outbound transfers older than [maxAgeMillis].
+     * Cleans up outbound tracker, records next-hop failures, and emits
+     * diagnostics for unreliable relays. Returns the number swept.
+     */
+    fun sweepStaleOutbound(maxAgeMillis: Long): Int {
+        val staleKeys = transferEngine.sweepStaleOutbound(maxAgeMillis)
+        for (key in staleKeys) {
+            outboundTracker.removeRecipient(key)
+            outboundTracker.removeNextHop(key)?.let { nextHop ->
+                routingEngine.recordNextHopFailure(nextHop)
+                if (routingEngine.nextHopFailureRate(nextHop) > NEXTHOP_UNRELIABLE_THRESHOLD &&
+                    routingEngine.nextHopFailureCount(nextHop) >= NEXTHOP_MIN_SAMPLES
+                ) {
+                    diagnosticSink.emit(
+                        DiagnosticCode.NEXTHOP_UNRELIABLE,
+                        Severity.WARN,
+                        "nextHop=$nextHop, failureRate=" +
+                            "${((routingEngine.nextHopFailureRate(nextHop) * 100).toInt())}%"
+                    )
+                }
+            }
+            if (deliveryPipeline.recordFailure(key, DeliveryOutcome.FAILED_ACK_TIMEOUT)) {
+                _transferFailures.tryEmit(
+                    TransferFailure(MessageId.fromBytes(key.bytes), DeliveryOutcome.FAILED_ACK_TIMEOUT)
+                )
+            }
+        }
+        return staleKeys.size
+    }
+
+    /** Clear all outbound tracking state. Called during lifecycle cleanup. */
+    fun clearOutbound() {
+        outboundTracker.clear()
+    }
+
+    // Keep internal visibility for CompressionIntegrationTest
+    internal fun wrapPayloadEnvelope(payload: ByteArray): ByteArray = payloadEnvelope.wrap(payload)
+    internal fun unwrapPayloadEnvelope(envelope: ByteArray): ByteArray = payloadEnvelope.unwrap(envelope)
 
     // ── Chunk dispatch ──────────────────────────────────────────
 

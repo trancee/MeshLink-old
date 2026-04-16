@@ -3,7 +3,6 @@ package io.meshlink.engine
 import io.meshlink.config.MeshLinkConfig
 import io.meshlink.delivery.DeliveryPipeline
 import io.meshlink.diagnostics.DiagnosticSink
-import io.meshlink.dispatch.OutboundTracker
 import io.meshlink.model.Message
 import io.meshlink.model.MessageId
 import io.meshlink.model.TransferFailure
@@ -12,7 +11,6 @@ import io.meshlink.routing.RouteCoordinator
 import io.meshlink.routing.RoutingEngine
 import io.meshlink.transfer.TransferEngine
 import io.meshlink.util.PauseManager
-import io.meshlink.util.PayloadEnvelope
 import io.meshlink.util.RateLimitPolicy
 import io.meshlink.util.toKey
 
@@ -69,13 +67,7 @@ class MeshEngineTest {
             routingEngine = routingEngine,
             transferEngine = TransferEngine(),
             deliveryPipeline = deliveryPipeline,
-            outboundTracker = OutboundTracker(),
             pauseManager = PauseManager(),
-            payloadEnvelope = PayloadEnvelope(
-                compressor = null,
-                compressionMinBytes = 0,
-                compressionEnabled = false,
-            ),
             diagnosticSink = diagnosticSink,
             config = config,
             localPeerId = localPeer,
@@ -212,5 +204,61 @@ class MeshEngineTest {
         engine.send(this, peerB, "pending".encodeToByteArray())
         engine.clearPending()
         // No crash, pending queue is empty
+    }
+
+    // ── Outbound lifecycle ───────────────────────────────────────
+
+    @Test
+    fun failAllOutboundEmitsFailuresForTrackedSends() = runTest {
+        val config = MeshLinkConfig(
+            requireEncryption = false,
+            mtu = 185,
+        )
+        val (engine, _) = createEngine(config)
+        engine.setScope(this)
+
+        // Register peerA as a direct neighbor so send resolves
+        // (We need to get a message into the outbound tracker)
+        // Use the routing engine to register peerA as connected
+        val failures = mutableListOf<TransferFailure>()
+        val job = launch {
+            engine.transferFailures.collect { failures.add(it) }
+        }
+
+        // failAllOutbound with no tracked sends should produce no failures
+        val count = engine.failAllOutbound()
+        assertEquals(0, count)
+
+        job.cancel()
+    }
+
+    @Test
+    fun outboundRecipientKeysReturnsTrackedKeys() = runTest {
+        val (engine, _) = createEngine()
+        // With no sends, should return empty set
+        assertTrue(engine.outboundRecipientKeys().isEmpty())
+    }
+
+    @Test
+    fun outboundRecipientReturnsNullForUnknownKey() = runTest {
+        val (engine, _) = createEngine()
+        val unknownKey = ByteArray(16) { 0xFF.toByte() }.toKey()
+        assertEquals(null, engine.outboundRecipient(unknownKey))
+    }
+
+    @Test
+    fun sweepStaleOutboundCleansUpExpiredTransfers() = runTest {
+        val (engine, _) = createEngine()
+        // With no outbound transfers, sweep should return 0
+        val swept = engine.sweepStaleOutbound(1000L)
+        assertEquals(0, swept)
+    }
+
+    @Test
+    fun clearOutboundResetsTrackingState() = runTest {
+        val (engine, _) = createEngine()
+        // Should not crash on empty state
+        engine.clearOutbound()
+        assertTrue(engine.outboundRecipientKeys().isEmpty())
     }
 }

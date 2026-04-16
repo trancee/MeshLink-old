@@ -17,7 +17,6 @@ import io.meshlink.diagnostics.MeshEngines
 import io.meshlink.diagnostics.MeshHealthSnapshot
 import io.meshlink.diagnostics.MeshStateManager
 import io.meshlink.diagnostics.Severity
-import io.meshlink.dispatch.OutboundTracker
 import io.meshlink.engine.MeshEngine
 import io.meshlink.engine.TransportActions
 import io.meshlink.model.KeyChangeEvent
@@ -47,7 +46,6 @@ import io.meshlink.util.ByteArrayKey
 import io.meshlink.util.Compressor
 import io.meshlink.util.DeliveryOutcome
 import io.meshlink.util.PauseManager
-import io.meshlink.util.PayloadEnvelope
 import io.meshlink.util.PlatformLock
 import io.meshlink.util.RateLimitPolicy
 import io.meshlink.util.RateLimitResult
@@ -142,13 +140,13 @@ class MeshLink(
         val peerKey = peerId.toKey()
         for (key in eligibleKeys) {
             val info = transferEngine.getOutboundRecipientInfo(key) ?: continue
-            val recipientKey = outboundTracker.recipient(key)?.toKey() ?: continue
+            val recipientKey = meshEngine.outboundRecipient(key)?.toKey() ?: continue
             if (recipientKey == peerKey && !info.isComplete && !info.isFailed) {
                 val update = transferEngine.onAck(key, -1, 0uL)
                 if (update is TransferUpdate.Progress) {
                     meshEngine.dispatchChunks(
                         s,
-                        outboundTracker.recipient(key)!!,
+                        meshEngine.outboundRecipient(key)!!,
                         update.chunksToSend,
                         info.messageId,
                     )
@@ -216,11 +214,6 @@ class MeshLink(
 
     private val inMemoryReplayGuard = ReplayGuard()
 
-    private val outboundTracker = OutboundTracker(
-        replayAdvance = persistedReplayGuard?.let { prg -> { prg.advance() } }
-            ?: { inMemoryReplayGuard.advance() },
-    )
-
     private val pauseManager = PauseManager(
         sendQueueCapacity = config.pendingMessageCapacity,
         relayQueueCapacity = config.relayQueueCapacity,
@@ -277,13 +270,6 @@ class MeshLink(
 
     // ── Extracted helpers ───────────────────────────────────────
 
-    private val payloadEnvelope = PayloadEnvelope(
-        compressor = if (config.compressionEnabled) Compressor() else null,
-        compressionMinBytes = config.compressionMinBytes,
-        compressionEnabled = config.compressionEnabled,
-        paddingBlockSize = config.paddingBlockSize,
-    )
-
     private val peerQueryService = PeerQueryService(
         routingEngine = routingEngine,
         securityEngine = securityEngine,
@@ -293,7 +279,6 @@ class MeshLink(
         engines = MeshEngines(
             routingEngine = routingEngine,
             transferEngine = transferEngine,
-            outboundTracker = outboundTracker,
             deliveryPipeline = deliveryPipeline,
             powerManager = powerManager,
             pauseManager = pauseManager,
@@ -303,6 +288,8 @@ class MeshLink(
         diagnosticSink = diagnosticSink,
         clock = clock,
         emitTransferFailure = { failure: TransferFailure -> meshEngine.emitTransferFailure(failure) },
+        sweepOutbound = { maxAgeMillis: Long -> meshEngine.sweepStaleOutbound(maxAgeMillis) },
+        clearOutbound = { meshEngine.clearOutbound() },
     )
 
     override val meshHealthFlow: StateFlow<MeshHealthSnapshot> = stateManager.meshHealthFlow
@@ -329,9 +316,10 @@ class MeshLink(
         routingEngine = routingEngine,
         transferEngine = transferEngine,
         deliveryPipeline = deliveryPipeline,
-        outboundTracker = outboundTracker,
         pauseManager = pauseManager,
-        payloadEnvelope = payloadEnvelope,
+        replayAdvance = persistedReplayGuard?.let { prg -> { prg.advance() } }
+            ?: { inMemoryReplayGuard.advance() },
+        compressor = if (config.compressionEnabled) Compressor() else null,
         diagnosticSink = diagnosticSink,
         config = config,
         localPeerId = transport.localPeerId,
@@ -387,7 +375,7 @@ class MeshLink(
             override fun emitHealthUpdate() = stateManager.emitHealthUpdate()
             override suspend fun onNewPeer(peerId: ByteArray, scope: CoroutineScope) {
                 val peerKey = peerId.toKey()
-                val preExistingTransferKeys = outboundTracker.allRecipientKeys()
+                val preExistingTransferKeys = meshEngine.outboundRecipientKeys()
                 flushPendingMessages(peerKey, scope)
                 resumeTransfers(peerId, scope, preExistingTransferKeys)
             }
@@ -545,13 +533,7 @@ class MeshLink(
             withTimeoutOrNull(STOP_TIMEOUT_MILLIS) { transport.stopAll() }
         }
         deliveryPipeline.cancelAllDeadlines()
-        for (key in outboundTracker.allRecipientKeys()) {
-            if (deliveryPipeline.recordFailure(key, DeliveryOutcome.FAILED_DELIVERY_TIMEOUT)) {
-                meshEngine.emitTransferFailure(
-                    TransferFailure(MessageId.fromBytes(key.bytes), DeliveryOutcome.FAILED_DELIVERY_TIMEOUT)
-                )
-            }
-        }
+        meshEngine.failAllOutbound()
         for ((_, _) in pauseManager.drainSendQueue()) {
             meshEngine.emitTransferFailure(
                 TransferFailure(MessageId.random(), DeliveryOutcome.FAILED_DELIVERY_TIMEOUT)
@@ -732,8 +714,8 @@ class MeshLink(
     }
 
     // Keep internal visibility for CompressionIntegrationTest
-    internal fun wrapPayloadEnvelope(payload: ByteArray): ByteArray = payloadEnvelope.wrap(payload)
-    internal fun unwrapPayloadEnvelope(envelope: ByteArray): ByteArray = payloadEnvelope.unwrap(envelope)
+    internal fun wrapPayloadEnvelope(payload: ByteArray): ByteArray = meshEngine.wrapPayloadEnvelope(payload)
+    internal fun unwrapPayloadEnvelope(envelope: ByteArray): ByteArray = meshEngine.unwrapPayloadEnvelope(envelope)
 
     // ── Shared transport ────────────────────────────────────────
 

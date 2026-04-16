@@ -3,7 +3,6 @@ package io.meshlink.diagnostics
 import io.meshlink.config.MeshLinkConfig
 import io.meshlink.crypto.SecurityEngine
 import io.meshlink.delivery.DeliveryPipeline
-import io.meshlink.dispatch.OutboundTracker
 import io.meshlink.model.MessageId
 import io.meshlink.model.TransferFailure
 import io.meshlink.power.PowerManager
@@ -18,9 +17,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-private const val NEXTHOP_UNRELIABLE_THRESHOLD = 0.5
-private const val NEXTHOP_MIN_SAMPLES = 3
-
 /**
  * All engine references needed by state management operations.
  * Passed as a single object to reduce constructor parameter count.
@@ -28,7 +24,6 @@ private const val NEXTHOP_MIN_SAMPLES = 3
 internal data class MeshEngines(
     val routingEngine: RoutingEngine,
     val transferEngine: TransferEngine,
-    val outboundTracker: OutboundTracker,
     val deliveryPipeline: DeliveryPipeline,
     val powerManager: PowerManager,
     val pauseManager: PauseManager,
@@ -49,6 +44,8 @@ internal class MeshStateManager(
     private val diagnosticSink: DiagnosticSink,
     private val clock: () -> Long,
     private val emitTransferFailure: (TransferFailure) -> Unit,
+    private val sweepOutbound: (Long) -> Int = { 0 },
+    private val clearOutbound: () -> Unit = {},
     private val healthThrottleMillis: Long = 500L,
 ) {
 
@@ -117,31 +114,7 @@ internal class MeshStateManager(
         return presenceEvicted.map { it.toString() }.toSet()
     }
 
-    fun sweepStaleTransfers(maxAgeMillis: Long): Int {
-        val staleKeys = engines.transferEngine.sweepStaleOutbound(maxAgeMillis)
-        for (key in staleKeys) {
-            engines.outboundTracker.removeRecipient(key)
-            engines.outboundTracker.removeNextHop(key)?.let { nextHop ->
-                engines.routingEngine.recordNextHopFailure(nextHop)
-                if (engines.routingEngine.nextHopFailureRate(nextHop) > NEXTHOP_UNRELIABLE_THRESHOLD &&
-                    engines.routingEngine.nextHopFailureCount(nextHop) >= NEXTHOP_MIN_SAMPLES
-                ) {
-                    diagnosticSink.emit(
-                        DiagnosticCode.NEXTHOP_UNRELIABLE,
-                        Severity.WARN,
-                        "nextHop=$nextHop, failureRate=" +
-                            "${((engines.routingEngine.nextHopFailureRate(nextHop) * 100).toInt())}%"
-                    )
-                }
-            }
-            if (engines.deliveryPipeline.recordFailure(key, DeliveryOutcome.FAILED_ACK_TIMEOUT)) {
-                emitTransferFailure(
-                    TransferFailure(MessageId.fromBytes(key.bytes), DeliveryOutcome.FAILED_ACK_TIMEOUT)
-                )
-            }
-        }
-        return staleKeys.size
-    }
+    fun sweepStaleTransfers(maxAgeMillis: Long): Int = sweepOutbound(maxAgeMillis)
 
     fun sweepStaleReassemblies(maxAgeMillis: Long): Int =
         engines.transferEngine.sweepStaleInbound(maxAgeMillis).size
@@ -193,7 +166,7 @@ internal class MeshStateManager(
 
     fun clearAll() {
         engines.transferEngine.clearAll()
-        engines.outboundTracker.clear()
+        clearOutbound()
         engines.routingEngine.clear()
         engines.pauseManager.clear()
         engines.deliveryPipeline.clear()

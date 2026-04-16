@@ -2,7 +2,6 @@ package io.meshlink.diagnostics
 
 import io.meshlink.config.MeshLinkConfig
 import io.meshlink.delivery.DeliveryPipeline
-import io.meshlink.dispatch.OutboundTracker
 import io.meshlink.model.TransferFailure
 import io.meshlink.power.PowerManager
 import io.meshlink.power.PowerMode
@@ -31,7 +30,6 @@ class MeshStateManagerTest {
         val engines = MeshEngines(
             routingEngine = routingEngine,
             transferEngine = TransferEngine(),
-            outboundTracker = OutboundTracker(),
             deliveryPipeline = DeliveryPipeline(diagnosticSink = diagnosticSink),
             powerManager = PowerManager(),
             pauseManager = PauseManager(),
