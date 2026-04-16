@@ -54,6 +54,28 @@ discovered automatically via Babel (RFC 8966). See [Design](docs/design.md) and
 | Linux | arm64, x64 | Raw HCI/L2CAP sockets via BlueZ kernel API |
 | JVM | Java 21 | Java native JCA crypto |
 
+## Tech Stack
+
+| Category | Technology | Version |
+|----------|------------|---------|
+| **Language** | Kotlin (Multiplatform) | 2.3.20 |
+| **Build System** | Gradle (Kotlin DSL) | 9.4.1 |
+| **JVM** | Java (Zulu recommended) | 21 |
+| **Android** | Android Gradle Plugin | 9.1.1 |
+| | compileSdk / minSdk | 36 / 26 |
+| **Apple** | Xcode / Swift (CryptoKit bridge) | 15+ |
+| **Linux** | BlueZ (HCI/L2CAP/D-Bus) | kernel API |
+| **Concurrency** | kotlinx-coroutines | 1.10.2 |
+| **Encryption** | Noise XX (hop-by-hop) + Noise K (end-to-end) | `25519_ChaChaPoly_SHA256` |
+| **Crypto primitives** | Pure-Kotlin Ed25519/X25519, platform-native SHA-256 & ChaCha20-Poly1305 | — |
+| **Compression** | Raw DEFLATE (RFC 1951) | — |
+| **Wire format** | Custom binary protocol (TLV-extensible) | — |
+| **Linting** | detekt | 1.23.8 |
+| **Testing** | kotlin.test + Power Assert plugin | — |
+| **UI tests** | Maestro | — |
+| **iOS/macOS distribution** | XCFramework via Swift Package Manager | — |
+| **Publishing** | Maven Central (Sonatype) | — |
+
 ## Quick Start
 
 ```kotlin
