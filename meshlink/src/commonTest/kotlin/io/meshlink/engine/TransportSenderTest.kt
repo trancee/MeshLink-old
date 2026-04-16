@@ -70,9 +70,7 @@ class TransportSenderTest {
         val config = MeshLinkConfig(
             requireEncryption = false,
             l2capEnabled = false,
-            advanced = io.meshlink.config.MeshLinkInternalConfig(
-                neighborAggregateLimitPerMin = 1,
-            ),
+            neighborAggregateLimitPerMin = 1,
         )
         val fakeBle = FakeBleTransport()
         val sender = TransportSender(
