@@ -60,7 +60,6 @@ class LinuxBleTransport(
         private const val PEER_SWEEP_INTERVAL_MS = 3_000L
 
         /** Bluetooth Base UUID suffix — all SIG-assigned UUIDs (GAP, GATT, etc.) end with this. */
-        private const val BT_BASE_UUID_SUFFIX = "-0000-1000-8000-00805f9b34fb"
     }
 
     override val localPeerId: ByteArray = Random.nextBytes(12)
@@ -638,22 +637,6 @@ class LinuxBleTransport(
 
     // ── GATT client operations ───────────────────────────────────
 
-    /**
-     * Resolve a BlueZ device path to the payload-derived peer ID.
-     * Matches the device path against knownPeers (discovered via advertisement),
-     * or checks the parent path for GATT characteristic writes where the
-     * device path includes service/char subpaths.
-     */
-    private fun resolvePeerIdFromDevicePath(devicePath: String?): ByteArray? {
-        if (devicePath == null) return null
-        // Direct match
-        knownPeers[devicePath]?.let { return it.peerId }
-        // Match parent path (e.g., /org/bluez/hci0/dev_XX/serviceXX → /org/bluez/hci0/dev_XX)
-        val devPath = knownPeers.keys.firstOrNull { devicePath.startsWith(it) }
-        if (devPath != null) return knownPeers[devPath]?.peerId
-        return null
-    }
-
     private fun resolveDevicePath(peerHex: String): String? {
         val direct = connectedDevices[peerHex]
         if (direct != null) return direct
@@ -983,7 +966,6 @@ class LinuxBleTransport(
         val advUuid = GattConstants.ADVERTISEMENT_UUID.lowercase()
         val svcUuid = GattConstants.SERVICE_UUID.lowercase()
         if (uuid == advUuid || uuid == svcUuid) return false
-        // Exclude standard Bluetooth Base UUIDs (xxxx-0000-1000-8000-00805f9b34fb)
         if (uuid.endsWith("-0000-1000-8000-00805f9b34fb")) return false
         return true
     }

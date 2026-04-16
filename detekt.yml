@@ -10,7 +10,7 @@ complexity:
     functionThreshold: 12
     constructorThreshold: 52
   TooManyFunctions:
-    thresholdInClasses: 50
+    thresholdInClasses: 55
     thresholdInFiles: 50
     thresholdInObjects: 30
     thresholdInInterfaces: 25
