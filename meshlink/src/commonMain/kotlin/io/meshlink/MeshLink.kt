@@ -4,11 +4,9 @@ import io.meshlink.config.MeshLinkConfig
 import io.meshlink.crypto.CryptoProvider
 import io.meshlink.crypto.HandshakePayload
 import io.meshlink.crypto.PersistedReplayGuard
-import io.meshlink.crypto.PersistedTrustStore
 import io.meshlink.crypto.ReplayGuard
 import io.meshlink.crypto.SecurityEngine
 import io.meshlink.crypto.TrustStore
-import io.meshlink.crypto.VerifyResult
 import io.meshlink.delivery.DeliveryPipeline
 import io.meshlink.diagnostics.DiagnosticCode
 import io.meshlink.diagnostics.DiagnosticEvent
@@ -17,6 +15,7 @@ import io.meshlink.diagnostics.MeshEngines
 import io.meshlink.diagnostics.MeshHealthSnapshot
 import io.meshlink.diagnostics.MeshStateManager
 import io.meshlink.diagnostics.Severity
+import io.meshlink.engine.IdentityManager
 import io.meshlink.engine.MeshEngine
 import io.meshlink.engine.TransportSender
 import io.meshlink.model.KeyChangeEvent
@@ -53,9 +52,7 @@ import io.meshlink.util.toBytes
 import io.meshlink.util.toHex
 import io.meshlink.util.toKey
 import io.meshlink.util.withLock
-import io.meshlink.util.zeroize
 import io.meshlink.wire.AdvertisementCodec
-import io.meshlink.wire.RotationAnnouncement
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -264,6 +261,15 @@ class MeshLink(
         securityEngine = securityEngine,
     )
 
+    private val identityManager = IdentityManager(
+        securityEngine = securityEngine,
+        crypto = crypto,
+        trustMode = config.trustMode,
+        secureStorage = secureStorage,
+        externalTrustStore = trustStore,
+        peerPublicKey = { peerQueryService.peerPublicKey(it) },
+    )
+
     private val stateManager = MeshStateManager(
         engines = MeshEngines(
             routingEngine = routingEngine,
@@ -327,20 +333,6 @@ class MeshLink(
         }
     }
 
-    private val effectiveTrustStore: Any? = when {
-        trustStore != null -> trustStore
-        crypto != null && secureStorage != null -> PersistedTrustStore(config.trustMode, secureStorage)
-        crypto != null -> TrustStore(config.trustMode)
-        else -> null
-    }
-
-    /** Verify a peer's trust pin via the effective trust store (in-memory or persisted). */
-    private fun verifyTrust(peerId: String, publicKey: ByteArray): VerifyResult = when (val ts = effectiveTrustStore) {
-        is PersistedTrustStore -> ts.verify(peerId, publicKey)
-        is TrustStore -> ts.verify(peerId, publicKey)
-        else -> VerifyResult.FirstSeen
-    }
-
     // ConnectionLimiter is created but only passed to the coordinator
     // when keepalive is enabled (indicating active power management on
     // real hardware). Test configurations with keepaliveIntervalMillis=0
@@ -353,10 +345,10 @@ class MeshLink(
         config = config,
         localPeerId = transport.localPeerId,
         rateLimitPolicy = { rateLimitPolicy.checkHandshake(it) },
-        verifyTrust = if (crypto != null) ::verifyTrust else null,
+        verifyTrust = if (crypto != null) { id, key -> identityManager.verifyTrust(id, key) } else null,
         connectionLimiter = if (config.keepaliveIntervalMillis > 0) ConnectionLimiter() else null,
         localPowerMode = { powerManager.currentMode.ordinal },
-        localKeyHash = { localPublicKeyHash().copyOfRange(0, AdvertisementCodec.KEY_HASH_SIZE) },
+        localKeyHash = { identityManager.localPublicKeyHash().copyOfRange(0, AdvertisementCodec.KEY_HASH_SIZE) },
         localMeshHash = AdvertisementCodec.meshHash(config.appId),
         isPaused = { pauseManager.isPaused },
         transport = transportSender,
@@ -375,49 +367,26 @@ class MeshLink(
 
     // ── Public API ──────────────────────────────────────────────
 
-    override val localPublicKey: ByteArray? get() = securityEngine?.localPublicKey
+    override val localPublicKey: ByteArray? get() = identityManager.localPublicKey
 
     /** The local L2CAP PSM advertised to peers, or 0 if L2CAP is not available. */
     fun getLocalL2capPsm(): Int = localL2capPsm()
     override fun peerPublicKey(peerIdHex: String): ByteArray? = peerQueryService.peerPublicKey(peerIdHex)
-    override val broadcastPublicKey: ByteArray? get() = securityEngine?.localBroadcastPublicKey
+    override val broadcastPublicKey: ByteArray? get() = identityManager.broadcastPublicKey
     override fun peerDetail(peerIdHex: String): PeerDetail? = peerQueryService.peerDetail(peerIdHex)
     override fun allPeerDetails(): List<PeerDetail> = peerQueryService.allPeerDetails()
 
-    override fun peerFingerprint(peerIdHex: String): String? {
-        val localKey = localPublicKey ?: return null
-        val peerKey = peerPublicKey(peerIdHex) ?: return null
-        val crypto = crypto ?: return null
-
-        // Sort keys so both sides compute the same fingerprint
-        val cmp = localKey.zip(peerKey).map { (a, b) -> (a.toInt() and 0xFF) - (b.toInt() and 0xFF) }
-            .firstOrNull { it != 0 } ?: 0
-        val (first, second) = if (cmp <= 0) localKey to peerKey else peerKey to localKey
-        val hash = crypto.sha256(first + second)
-        // Convert first 6 bytes to a 12-digit numeric string
-        val sb = StringBuilder(12)
-        for (i in 0 until 6) {
-            val value = hash[i].toInt() and 0xFF
-            sb.append((value % 100).toString().padStart(2, '0'))
-        }
-        return sb.toString()
-    }
+    override fun peerFingerprint(peerIdHex: String): String? = identityManager.peerFingerprint(peerIdHex)
 
     /** Compute the SHA-256 hash of the local public key (for advertisement and peer ID). */
-    private fun localPublicKeyHash(): ByteArray =
-        securityEngine?.let { se -> crypto?.sha256(se.localPublicKey) } ?: ByteArray(AdvertisementCodec.KEY_HASH_SIZE)
-
-    private fun encodeAdvertisementPayload(): ByteArray {
-        val keyHash = localPublicKeyHash()
-        return AdvertisementCodec.encode(
-            versionMajor = config.protocolVersion.major,
-            versionMinor = config.protocolVersion.minor,
-            powerMode = powerManager.currentMode.ordinal,
-            publicKeyHash = keyHash,
-            meshHash = AdvertisementCodec.meshHash(config.appId),
-            l2capPsm = if (config.l2capEnabled) localL2capPsm() else 0,
-        )
-    }
+    private fun encodeAdvertisementPayload(): ByteArray = identityManager.encodeAdvertisementPayload(
+        versionMajor = config.protocolVersion.major,
+        versionMinor = config.protocolVersion.minor,
+        powerModeOrdinal = powerManager.currentMode.ordinal,
+        appId = config.appId,
+        l2capEnabled = config.l2capEnabled,
+        l2capPsm = localL2capPsm(),
+    )
 
     override fun start(): Result<Unit> {
         when (lifecycleState) {
@@ -536,33 +505,8 @@ class MeshLink(
     }
 
     override fun rotateIdentity(): Result<Unit> {
-        val se = securityEngine ?: return Result.failure(IllegalStateException("Crypto not enabled"))
-        val c = crypto ?: return Result.failure(IllegalStateException("Crypto not enabled"))
-
-        val rotation = se.rotateIdentity()
-
-        // Build and broadcast the rotation announcement (signed with OLD Ed25519 key)
-        val timestampMillis = clock().toULong()
-        val signable = RotationAnnouncement.buildSignablePayload(
-            oldX25519Key = rotation.oldX25519PublicKey,
-            newX25519Key = rotation.newX25519PublicKey,
-            oldEd25519Key = rotation.oldEd25519PublicKey,
-            newEd25519Key = rotation.newEd25519PublicKey,
-            timestampMillis = timestampMillis,
-        )
-        val signature = c.sign(rotation.oldEd25519PrivateKey, signable)
-
-        // Security: zeroize old Ed25519 private key after signing
-        zeroize(rotation.oldEd25519PrivateKey)
-
-        val announcement = RotationAnnouncement.encode(
-            oldX25519Key = rotation.oldX25519PublicKey,
-            newX25519Key = rotation.newX25519PublicKey,
-            oldEd25519Key = rotation.oldEd25519PublicKey,
-            newEd25519Key = rotation.newEd25519PublicKey,
-            timestampMillis = timestampMillis,
-            signature = signature,
-        )
+        val announcementResult = identityManager.rotateIdentity(clock)
+        val announcement = announcementResult.getOrElse { return Result.failure(it) }
 
         // Broadcast to all connected peers
         val s = scope
@@ -575,18 +519,7 @@ class MeshLink(
         return Result.success(Unit)
     }
 
-    override fun repinKey(peerIdHex: String): Result<Unit> {
-        val ts = effectiveTrustStore
-            ?: return Result.failure(IllegalStateException("Crypto not enabled — no trust store"))
-        val publicKey = peerPublicKey(peerIdHex)
-            ?: return Result.failure(IllegalStateException("Unknown peer: $peerIdHex"))
-        when (ts) {
-            is PersistedTrustStore -> ts.repin(peerIdHex, publicKey)
-            is TrustStore -> ts.repin(peerIdHex, publicKey)
-            else -> return Result.failure(IllegalStateException("No trust store"))
-        }
-        return Result.success(Unit)
-    }
+    override fun repinKey(peerIdHex: String): Result<Unit> = identityManager.repinKey(peerIdHex)
 
     private fun clearState() {
         stateManager.clearAll()
