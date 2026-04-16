@@ -205,11 +205,10 @@ stateDiagram-v2
 
 For usage examples and configuration presets, see [Integration Guide § Configuration](integration-guide.md#configuration).
 
-Immutable configuration data class. **Public API** parameters (commonly tuned
-by consuming apps) are direct constructor parameters. **Internal** protocol
-parameters live in the `advanced: MeshLinkInternalConfig` property and are
-accessible via `config.advanced.fieldName` or convenience delegate properties
-on `MeshLinkConfig` itself (e.g., `config.keepaliveIntervalMillis`).
+Immutable configuration data class. All parameters — both commonly tuned
+and advanced protocol settings — are direct constructor parameters on
+`MeshLinkConfig`. Use `meshLinkConfig { ... }` DSL builder for ergonomic
+construction, or the data class constructor for Java interop.
 
 ### Fields
 
@@ -916,7 +915,8 @@ Implements custom `equals()` / `hashCode()` using `contentEquals()` for byte arr
 
 Internal codec for encoding and decoding the TLV extension area appended to
 fixed-length wire messages. Not typically called directly by consumers — the
-`WireCodec` encode/decode functions handle TLV extensions via the `extensions`
+Wire codec encode/decode functions (ChunkCodec, ControlCodec, MessagingCodec)
+handle TLV extensions via the `extensions`
 parameter.
 
 ```kotlin

@@ -59,7 +59,7 @@ RFC-validated).
 | **SecurityEngine** | Stateful engine | `crypto/SecurityEngine.kt` | Noise XX/K seal/unseal, trust store, replay guard |
 | **RoutingEngine** | Stateful engine | `routing/RoutingEngine.kt` | Babel route table, feasibility distances, route validation |
 | **TransferEngine** | Stateful engine | `transfer/TransferEngine.kt` | Chunking, reassembly, SACK, AIMD congestion control |
-| **MessageDispatcher** | Policy chain | `dispatch/MessageDispatcher.kt` | Inbound frame decode, type dispatch, validation |
+| **MeshEngine** | Policy chain | `engine/MeshEngine.kt` | Inbound frame decode, type dispatch, validation |
 | **SendPolicyChain** | Policy chain | `send/SendPolicyChain.kt` | Outbound pre-flight checks (buffer, rate, circuit breaker) |
 | **RouteCoordinator** | Orchestrator | `routing/RouteCoordinator.kt` | Keepalive, route maintenance |
 | **PeerLifecycleManager** | Orchestrator | `peer/PeerLifecycleManager.kt` | BLE discovery, handshake initiation, connection eviction |
@@ -68,13 +68,13 @@ RFC-validated).
 
 ### Data flows and trust boundaries
 
-- **BLE Radio → BleTransport**: Raw bytes from any BLE device. No authentication, no encryption at this boundary. Channel: BLE GATT write / L2CAP CoC. Validation: none (type byte checked later in MessageDispatcher).
+- **BLE Radio → BleTransport**: Raw bytes from any BLE device. No authentication, no encryption at this boundary. Channel: BLE GATT write / L2CAP CoC. Validation: none (type byte checked later in MeshEngine).
 
-- **BleTransport → MessageDispatcher**: `IncomingData(peerId, data)` emitted via Kotlin Flow. Trust: peerId derived from sender's self-declared 12-byte peer ID prefix in each GATT write (not from BLE address, which rotates). The prefix is unauthenticated at the transport layer — a nearby attacker could forge it. Authentication occurs at the Noise XX layer (hop-by-hop) and Noise K layer (end-to-end). Rate limiting: none at this boundary.
+- **BleTransport → MeshEngine**: `IncomingData(peerId, data)` emitted via Kotlin Flow. Trust: peerId derived from sender's self-declared 12-byte peer ID prefix in each GATT write (not from BLE address, which rotates). The prefix is unauthenticated at the transport layer — a nearby attacker could forge it. Authentication occurs at the Noise XX layer (hop-by-hop) and Noise K layer (end-to-end). Rate limiting: none at this boundary.
 
-- **MessageDispatcher → SecurityEngine**: Handshake messages dispatched for Noise XX processing. Broadcast/rotation messages dispatched for signature verification. Trust: signature verification occurs here. Validation: bounds checks on all wire format fields.
+- **MeshEngine → SecurityEngine**: Handshake messages dispatched for Noise XX processing. Broadcast/rotation messages dispatched for signature verification. Trust: signature verification occurs here. Validation: bounds checks on all wire format fields.
 
-- **MessageDispatcher → TransferEngine**: Chunks dispatched for reassembly. Trust: no per-chunk authentication. Validation: sequence number bounds only.
+- **MeshEngine → TransferEngine**: Chunks dispatched for reassembly. Trust: no per-chunk authentication. Validation: sequence number bounds only.
 
 - **SecurityEngine → SecureStorage**: Private keys persisted to platform secure storage. Trust: platform Keystore/Keychain. Encryption: AES-256-GCM (Android) / Keychain ACL (iOS).
 
@@ -96,7 +96,7 @@ flowchart TD
     end
 
     subgraph Core["MeshLink Core"]
-        MD["MessageDispatcher"]
+        MD["MeshEngine"]
         SE["SecurityEngine"]
         TE["TransferEngine"]
         RE["RoutingEngine"]
@@ -170,9 +170,9 @@ flowchart TD
 |---------|------------|---------------|-------|----------|
 | **BLE GATT write** | Any BLE device writes to GATT characteristic | Untrusted → Transport | No auth before accept | `BleTransport.kt` (Android:496, Apple:393) |
 | **BLE advertisement** | Any device advertises matching UUID | Untrusted → Transport | 16-byte payload parsed without auth | `PeerLifecycleManager.kt` |
-| **Chunk ingestion** | First byte = 0x06 in GATT write | Transport → TransferEngine | Creates reassembly state, no rate limit | `MessageDispatcher.kt:123` |
-| **Broadcast relay** | First byte = 0x0A in GATT write | Transport → all peers | Signature checked but relayed to all neighbors | `MessageDispatcher.kt:185` |
-| **Handshake initiation** | First byte = 0x00 in GATT write | Transport → SecurityEngine | Rate limited (1/sec) but no peer pre-auth | `MessageDispatcher.kt:83` |
+| **Chunk ingestion** | First byte = 0x06 in GATT write | Transport → TransferEngine | Creates reassembly state, no rate limit | `MeshEngine.kt:123` |
+| **Broadcast relay** | First byte = 0x0A in GATT write | Transport → all peers | Signature checked but relayed to all neighbors | `MeshEngine.kt:185` |
+| **Handshake initiation** | First byte = 0x00 in GATT write | Transport → SecurityEngine | Rate limited (1/sec) but no peer pre-auth | `MeshEngine.kt:83` |
 | **Rotation announcement** | First byte = 0x02 in GATT write | Transport → SecurityEngine | Signed by old key; no timestamp freshness check | `RotationAnnouncement.kt:91` |
 | **Config defaults** | Consuming app uses `MeshLinkConfig()` | App → Library | All rate limits disabled by default | `MeshLinkConfig.kt:5-40` |
 
@@ -288,7 +288,7 @@ quadrantChart
 | TM-005 | Rogue BLE device | BLE proximity, large mesh | Send signed broadcast with maxHops=255 in 500-peer mesh | Exponential message multiplication, battery drain, bandwidth saturation | Battery, network availability | Dedup prevents re-relay of same message; hop limit per message | No rate limit on broadcast relay; maxHops defaults to 255 | Default maxHops to 10; add per-peer broadcast relay rate limit | Monitor broadcast relay count per interval; alert on >100/minute | Medium — needs large mesh | High — network-wide DoS | **High** |
 | TM-006 | Platform PRNG weakness | Kotlin/Native or JVM without secure random | Predict `kotlin.random.Random` output to derive private keys | Full identity compromise, impersonation | Private keys, trust pins | Android BleTransport uses `SecureRandom` for peer ID (`BleTransport.kt:180`) | `Ed25519.kt:16` and `X25519.kt:26` use `kotlin.random.Random` — NOT cryptographically secure | Implement `expect fun secureRandomBytes(size: Int): ByteArray` with platform-specific `SecureRandom`/`SecRandomCopyBytes` | N/A — preventive only | Medium — platform-dependent | High — full identity compromise | **High** |
 | TM-007 | Attacker with captured announcement | Previously captured valid rotation announcement | Replay rotation announcement to force peer to re-pin old key | Key rollback, potential impersonation with old key | Trust pins, peer identity | Signature verified by old key (`RotationAnnouncement.kt:135`) | No timestamp freshness check; no monotonic counter | Add timestamp validation (±30s window); persist last-seen rotation timestamp per peer | Log rotation events with timestamps; alert on rotation for recently-rotated peer | Low — requires prior capture | High — identity compromise | **Medium** |
-| TM-008 | Rogue BLE device | BLE proximity | Send garbled ciphertext; decryption fails silently and returns raw bytes to app | App processes attacker-controlled data | Message integrity | Diagnostic event emitted (`MessageDispatcher.kt:364`) | `UnsealResult.Failed` returns `originalPayload` to app; `UnsealResult.TooShort` also falls through | Drop messages on decryption failure instead of returning raw bytes; add `wasDecrypted: Boolean` flag to `Message` | Monitor DECRYPTION_FAILED diagnostic rate | Medium — easy to send bad data | Medium — app-dependent impact | **Medium** |
+| TM-008 | Rogue BLE device | BLE proximity | Send garbled ciphertext; decryption fails silently and returns raw bytes to app | App processes attacker-controlled data | Message integrity | Diagnostic event emitted (`MeshEngine.kt:364`) | `UnsealResult.Failed` returns `originalPayload` to app; `UnsealResult.TooShort` also falls through | Drop messages on decryption failure instead of returning raw bytes; add `wasDecrypted: Boolean` flag to `Message` | Monitor DECRYPTION_FAILED diagnostic rate | Medium — easy to send bad data | Medium — app-dependent impact | **Medium** |
 | TM-009 | Rogue BLE device | BLE proximity | Trigger exception in crypto path; exception message leaked via DiagnosticSink | Internal state leakage (class names, partial state) | Implementation details | Exception handler emits `throwable.message` (`MeshLink.kt:312`) | Full exception message exposed | Sanitize exception messages in diagnostic handler; emit only error code and category | Review diagnostic logs for sensitive content | Low — requires triggering specific exception | Low — limited info value | **Low** |
 | TM-010 | Malicious app code | Runs in same process | Enable `AndroidBleTransport.debugLogging = true` at runtime | BLE addresses and connection details logged to logcat | Peer metadata | Default is `false` (`BleTransport.kt:68`) | Public mutable companion object; any code in process can enable | Make `debugLogging` internal; gate on `BuildConfig.DEBUG` | N/A | Low — requires malicious code in same process | Low — only metadata, no payloads | **Low** |
 

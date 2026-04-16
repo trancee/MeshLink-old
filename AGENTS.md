@@ -123,7 +123,7 @@ diagnostics.
 **File size guideline:** Keep production files under **500 lines**. Test files
 may be longer (golden vector suites, integration scenarios). If a file exceeds
 500 lines, propose a logical split before adding more code. Current exceptions:
-`MeshLink.kt` (~860 lines),
+`MeshEngine.kt` (~830 lines — complete message lifecycle, coherent single responsibility),
 platform BLE transports (~800 lines each — inherently monolithic due to
 platform callback structure), and pure-Kotlin crypto primitives (~550 lines
 each — algorithmic, not decomposable).
@@ -178,10 +178,15 @@ layout. Key points for agents:
 
 | File | Purpose |
 |---|---|
-| `MeshLink.kt` | Main orchestrator (~860 lines) — start here |
+| `MeshLink.kt` | Lifecycle shell (~420 lines) — start here |
 | `MeshLinkApi.kt` | Public API interface (all methods consumers call) |
-| `MeshLinkConfig.kt` | 40+ config fields with DSL builder and presets |
-| `WireCodec.kt` | Binary encode/decode + message type constants |
+| `MeshLinkConfig.kt` | 50+ config fields (flat) with DSL builder and presets |
+| `MeshEngine.kt` | Inbound dispatch + outbound send pipeline (~830 lines) |
+| `MeshLinkComponents.kt` | Composition root — creates and wires all engines |
+| `TransportSender.kt` | Frame-level transport: rate limiting, hop-by-hop encryption, L2CAP preference |
+| `IdentityManager.kt` | Key accessors, fingerprints, identity rotation, trust |
+| `WireConstants.kt` | Message type codes + field size constants |
+| `ChunkCodec.kt` / `ControlCodec.kt` / `MessagingCodec.kt` / `RoutingCodec.kt` | Wire encode/decode per message category |
 | `TlvCodec.kt` | TLV extension area encoder/decoder for wire message extensibility |
 | `SecurityEngine.kt` | Noise K (E2E) + Noise XX (hop-by-hop) encryption |
 | `RoutingEngine.kt` | Babel routing: Hello/Update propagation, feasibility condition, route cache |
@@ -271,7 +276,9 @@ Key features:
 
 ## Wire Format
 
-Custom binary protocol — no protobuf. All parsers in `WireCodec.kt`.
+Custom binary protocol — no protobuf. Parsers split across sub-codecs:
+`ChunkCodec`, `ControlCodec`, `MessagingCodec`, `RoutingCodec`. Constants
+in `WireConstants`.
 
 - **Type byte** at offset 0: `0x00` Handshake through `0x0B` DeliveryAck
 - **GATT transport framing:** Every GATT write is prefixed with a 12-byte
@@ -288,8 +295,9 @@ Custom binary protocol — no protobuf. All parsers in `WireCodec.kt`.
   extension areas for backward-compatible schema evolution. Tags `0x00`–`0x7F`
   reserved for protocol; `0x80`–`0xFF` for applications. See `TlvCodec.kt`.
 
-When adding a message type: assign next code in `WireCodec`, add `encode`/`decode`
-pair, add golden vector test, add fuzz test case.
+When adding a message type: assign next code in `WireConstants`, add
+`encode`/`decode` pair in the appropriate sub-codec, add golden vector
+test, add fuzz test case.
 
 When adding a TLV extension tag: assign next tag code, update encode/decode to
 populate the `extensions` list, add unit test in `TlvCodecTest`, add integration

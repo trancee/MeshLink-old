@@ -29,7 +29,7 @@ KMP abstracts shared protocol logic (~85% of codebase); platform-specific BLE tr
 
 **KMP/Native FFI boundary:** Platform BLE layers (CoreBluetooth delegates, Android BluetoothGattCallback) communicate with the shared Kotlin code via **function-type dependency injection** through the `BleTransport` interface. Platform implementations post lightweight value-type events (e.g., `BleEvent.PeerDiscovered`, `BleEvent.GattWriteComplete`) through the `BleTransport` abstraction - the only FFI surface. No retain cycles, no cross-FFI exception propagation, no lifecycle coupling.
 
-**Module instantiation:** The `MeshLink` orchestrator creates all modules via **constructor injection**: engines (SecurityEngine, RoutingEngine, TransferEngine, DeliveryPipeline), coordinators (PowerManager, RouteCoordinator, PeerLifecycleManager), and policy chains (SendPolicyChain, BroadcastPolicyChain, MessageDispatcher). Each module receives its dependencies as constructor parameters. No DI frameworks - the wiring is explicit code. `BleTransport` is a constructor parameter: production passes `AndroidBleTransport` / `IosBleTransport`, tests pass `VirtualMeshTransport`.
+**Module instantiation:** The `createComponents()` factory function in `MeshLinkComponents.kt` creates all modules via **constructor injection**: engines (SecurityEngine, RoutingEngine, TransferEngine, DeliveryPipeline), coordinators (PowerManager, RouteCoordinator, PeerLifecycleManager), the message pipeline (MeshEngine), transport (TransportSender), and identity (IdentityManager). `MeshLink` is a thin lifecycle shell (~420 lines) that delegates to the pre-built `MeshLinkComponents`. No DI frameworks — the wiring is explicit code. `BleTransport` is a constructor parameter: production passes `AndroidBleTransport` / `IosBleTransport`, tests pass `VirtualMeshTransport`.
 
 **Architecture:**
 
@@ -112,7 +112,7 @@ The core is organized into **stateful engines** (SecurityEngine, RoutingEngine,
 TransferEngine, DeliveryPipeline) that own domain state and return sealed
 result types, **coordinators** (PowerManager, RouteCoordinator,
 PeerLifecycleManager) that orchestrate multi-step workflows, and
-**policy chains** (SendPolicyChain, BroadcastPolicyChain, MessageDispatcher)
+**message pipeline** (MeshEngine with internal SendPolicyChain, BroadcastPolicyChain, InboundValidator)
 that apply rules and produce decisions. `MeshLink.kt` is the sole wiring
 layer - no module sends messages directly to another. See the source tree
 and [API Reference](api-reference.md) for the full module inventory.
@@ -629,7 +629,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    BLE["BLE Transport incomingData"] --> Decode["WireCodec.decode (type byte)"]
+    BLE["BLE Transport incomingData"] --> Decode["Wire codec decode (type byte)"]
 
     Decode --> |"0x00 HANDSHAKE"| Handshake["PeerHandshakeManager"]
     Decode --> |"0x05 CHUNK"| ChunkPipeline
@@ -1253,7 +1253,7 @@ as plaintext, which could deliver attacker-controlled bytes as legitimate
 content.
 
 **Rule:** `InboundValidator.unsealOrDrop()` returns `null` on decryption
-failure. `MessageDispatcher` performs an early return. The only exception:
+failure. `MeshEngine` performs an early return. The only exception:
 when no `SecurityEngine` is configured (plaintext mode), raw payloads are
 delivered.
 
@@ -1264,7 +1264,7 @@ correct. The sender's delivery timeout triggers a retry.
 
 #### H2: Pre-Handshake Message Gate
 
-`MessageDispatcher` **MUST** reject direct transfer message types from peers
+`MeshEngine` **MUST** reject direct transfer message types from peers
 that have not completed the Noise XX handshake. Only handshake, keepalive,
 routed messages, broadcasts, and routing control messages are accepted
 before authentication.
@@ -1704,7 +1704,7 @@ for the module interaction diagram.
 |----------|---------|------|
 | **Engines** | SecurityEngine, RoutingEngine, TransferEngine, DeliveryPipeline | Own domain state, return sealed result types |
 | **Coordinators** | PowerManager, RouteCoordinator, PeerLifecycleManager | Orchestrate multi-step workflows |
-| **Policy Chains** | SendPolicyChain, BroadcastPolicyChain, MessageDispatcher | Apply rules, produce decisions |
+| **Message Pipeline** | MeshEngine (internal: SendPolicyChain, BroadcastPolicyChain, InboundValidator) | Apply rules, produce decisions |
 
 All mutable state is confined to a single coroutine scope per engine —
 no locks, no shared mutable state between modules. The `lifecycleState`

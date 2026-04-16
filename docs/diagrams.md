@@ -184,7 +184,7 @@ flowchart TB
         subgraph Policies["Policy Chains"]
             SPC["SendPolicyChain<br/>Rate limit, Circuit breaker"]
             BPC["BroadcastPolicyChain<br/>Buffer, Rate limit"]
-            MD["MessageDispatcher<br/>Inbound decode + dispatch"]
+            MD["MeshEngine<br/>Inbound decode + outbound send"]
         end
 
         subgraph Security["Security Layer"]
@@ -409,7 +409,7 @@ flowchart TD
     subgraph Chains["Policy Chains (pure functions)"]
         SPC["SendPolicyChain<br/>→ SendDecision"]
         BPC["BroadcastPolicyChain<br/>→ BroadcastDecision"]
-        MD["MessageDispatcher<br/>→ InboundValidator + dispatch"]
+        MD["MeshEngine<br/>→ InboundValidator + dispatch"]
     end
 
     BLE["BLE Transport"]
