@@ -83,7 +83,7 @@ class TransferRoundTripTest {
 
         // Final result should be complete with matching payload
         assertIs<ChunkAcceptResult.MessageComplete>(lastResult)
-        assertContentEquals(payload, (lastResult as ChunkAcceptResult.MessageComplete).reassembledPayload)
+        assertContentEquals(payload, lastResult.reassembledPayload)
     }
 
     @Test

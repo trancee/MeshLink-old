@@ -119,7 +119,7 @@ class SendCoordinatorBoundaryTest {
         assertTrue(result.isSuccess)
         val sendResult = result.getOrNull()
         assertTrue(sendResult is SendResult.Queued)
-        assertEquals(QueueReason.PAUSED, (sendResult as SendResult.Queued).reason)
+        assertEquals(QueueReason.PAUSED, sendResult.reason)
     }
 
     @Test

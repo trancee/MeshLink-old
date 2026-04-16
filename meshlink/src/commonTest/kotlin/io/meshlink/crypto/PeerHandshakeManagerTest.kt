@@ -144,7 +144,7 @@ class PeerHandshakeManagerTest {
         if (aliceYielded) {
             // Alice is now responder, Bob is initiator.
             // Alice sent msg2 (aliceResponse), Bob processes it.
-            val bobMsg3 = bobManager.handleIncoming(aliceId, aliceResponse!!)
+            val bobMsg3 = bobManager.handleIncoming(aliceId, aliceResponse)
             assertNotNull(bobMsg3, "Bob (initiator) should produce msg3")
             val aliceFinal = aliceManager.handleIncoming(bobId, bobMsg3)
             assertNull(aliceFinal, "Alice (responder) should complete with no response")

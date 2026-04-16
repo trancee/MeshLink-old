@@ -45,7 +45,7 @@ class RoutingBoundaryTest {
 
         val result = e.resolveNextHop(destination)
         assertTrue(result is NextHopResult.ViaRoute)
-        assertEquals(neighbor, (result as NextHopResult.ViaRoute).nextHop)
+        assertEquals(neighbor, result.nextHop)
     }
 
     @Test
