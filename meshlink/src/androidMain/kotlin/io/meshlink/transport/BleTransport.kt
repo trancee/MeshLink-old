@@ -97,7 +97,7 @@ class AndroidBleTransport(
 
     // --- Event flows ---
 
-    private val _advertisementEvents = MutableSharedFlow<AdvertisementEvent>(extraBufferCapacity = 64)
+    private val _advertisementEvents = MutableSharedFlow<AdvertisementEvent>(replay = 1, extraBufferCapacity = 64)
     private val _incomingData = MutableSharedFlow<IncomingData>(extraBufferCapacity = 64)
     private val _peerLostEvents = MutableSharedFlow<PeerLostEvent>(extraBufferCapacity = 64)
 

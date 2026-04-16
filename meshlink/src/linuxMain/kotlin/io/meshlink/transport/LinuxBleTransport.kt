@@ -65,7 +65,7 @@ class LinuxBleTransport(
     override val localPeerId: ByteArray = Random.nextBytes(12)
     override var advertisementServiceData: ByteArray = ByteArray(0)
 
-    private val _advertisementEvents = MutableSharedFlow<AdvertisementEvent>(extraBufferCapacity = 64)
+    private val _advertisementEvents = MutableSharedFlow<AdvertisementEvent>(replay = 1, extraBufferCapacity = 64)
     override val advertisementEvents: Flow<AdvertisementEvent> = _advertisementEvents.asSharedFlow()
 
     private val _peerLostEvents = MutableSharedFlow<PeerLostEvent>(extraBufferCapacity = 64)
