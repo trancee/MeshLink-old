@@ -1,5 +1,7 @@
 package io.meshlink.transport
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -171,4 +173,47 @@ class GattPeerIdFramingTest {
     fun prefixSizeIs12() {
         assertEquals(12, GattPeerIdFraming.PREFIX_SIZE)
     }
+
+    // ── meshPeerId() ─────────────────────────────────────────────
+
+    @Test
+    fun meshPeerIdExtractsKeyHashFromAdvertisement() {
+        val transport = TestStubTransport()
+        // 16-byte advertisement payload: [4 bytes header][12 bytes key hash]
+        val keyHash = ByteArray(12) { (it + 0x10).toByte() }
+        val adv = ByteArray(16)
+        keyHash.copyInto(adv, 4)
+        transport.advertisementServiceData = adv
+
+        val result = GattPeerIdFraming.meshPeerId(transport)
+        assertContentEquals(keyHash, result, "Should extract bytes 4-15 from advertisement")
+    }
+
+    @Test
+    fun meshPeerIdFallsBackToLocalPeerIdWhenNoAdvertisement() {
+        val transport = TestStubTransport()
+        transport.advertisementServiceData = ByteArray(0)
+        val result = GattPeerIdFraming.meshPeerId(transport)
+        assertContentEquals(transport.localPeerId, result, "Should fall back to localPeerId")
+    }
+
+    @Test
+    fun meshPeerIdFallsBackForShortAdvertisement() {
+        val transport = TestStubTransport()
+        transport.advertisementServiceData = ByteArray(10) // too short (need >= 16)
+        val result = GattPeerIdFraming.meshPeerId(transport)
+        assertContentEquals(transport.localPeerId, result, "Should fall back for short adv data")
+    }
+}
+
+/** Minimal stub for testing [GattPeerIdFraming.meshPeerId]. */
+private class TestStubTransport : BleTransport {
+    override val localPeerId: ByteArray = ByteArray(12) { it.toByte() }
+    override var advertisementServiceData: ByteArray = ByteArray(0)
+    override suspend fun startAdvertisingAndScanning() {}
+    override suspend fun stopAll() {}
+    override val advertisementEvents: Flow<AdvertisementEvent> = emptyFlow()
+    override val peerLostEvents: Flow<PeerLostEvent> = emptyFlow()
+    override suspend fun sendToPeer(peerId: ByteArray, data: ByteArray) {}
+    override val incomingData: Flow<IncomingData> = emptyFlow()
 }

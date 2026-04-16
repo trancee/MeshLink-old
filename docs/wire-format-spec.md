@@ -31,11 +31,12 @@ messages, the protocol defines a **16-byte BLE advertisement payload** and a
 ## GATT Transport Framing
 
 Every GATT characteristic write is prefixed with the sender's **12-byte peer
-ID** before the message type byte:
+ID** (the public key hash from the advertisement payload) before the message
+type byte:
 
 ```
 Offset  Size  Field
-0       12    Sender Peer ID (truncated SHA-256 of X25519 public key)
+0       12    Sender Key Hash (SHA-256(X25519 public key)[0..12], from advertisement payload bytes 4–15)
 12      1     Type byte (message discriminator)
 13      var   Message payload (per message type)
 ```
@@ -44,8 +45,9 @@ This framing exists because Android and iOS use **Resolvable Private Addresses
 (RPAs)** that rotate independently for advertising vs. GATT connections. The
 BLE address seen by the scanner differs from the address seen by the GATT
 server's write callback, making BLE-address-based sender identification
-unreliable. The 12-byte peer ID provides a stable, cryptographically-derived
-identifier that the receiver matches against `knownPeers` from the scan phase.
+unreliable. The key hash is extracted from `advertisementServiceData[4..16]`
+via `GattPeerIdFraming.meshPeerId(transport)` — this matches the peer ID that
+other devices derive from the advertisement UUID.
 
 The framing is applied by `BleTransport.sendToPeer()` and stripped by the
 GATT server write handler on all platforms (Android, iOS, Linux, JVM).

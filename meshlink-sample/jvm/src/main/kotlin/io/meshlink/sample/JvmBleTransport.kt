@@ -186,7 +186,7 @@ class JvmBleTransport(
         // Prepend our local peer ID (12 bytes) so the receiver can identify
         // the sender regardless of BLE address changes. Matches Android/iOS
         // transports which require this for RPA rotation handling.
-        val framed = GattPeerIdFraming.frame(localPeerId, data)
+        val framed = GattPeerIdFraming.frame(GattPeerIdFraming.meshPeerId(this), data)
         writeCharacteristic(charPath, framed)
     }
 

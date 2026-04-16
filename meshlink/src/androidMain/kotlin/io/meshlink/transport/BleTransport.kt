@@ -757,7 +757,7 @@ class AndroidBleTransport(
         // the sender regardless of BLE address rotation. Android uses different
         // RPAs for advertising vs GATT connections, so the receiver can't rely
         // on the BLE address to look up the peer.
-        val framed = GattPeerIdFraming.frame(localPeerId, data)
+        val framed = GattPeerIdFraming.frame(GattPeerIdFraming.meshPeerId(this), data)
 
         mutex.withLock {
             val gatt = activeConnections[address] ?: connectToDevice(address)

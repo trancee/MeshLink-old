@@ -292,7 +292,7 @@ class IosBleTransport(
         // Prepend our local peer ID (12 bytes) so the receiver can identify
         // the sender regardless of BLE address rotation. iOS/Android use
         // different identifiers for scan (peripheral) vs GATT (central).
-        val framed = GattPeerIdFraming.frame(localPeerId, data)
+        val framed = GattPeerIdFraming.frame(GattPeerIdFraming.meshPeerId(this), data)
 
         logD("sendToPeer: writing ${framed.size}B to ${peerId.toHex()} (${data.size}B + ${localPeerId.size}B prefix)")
         peripheral.writeValue(

@@ -23,6 +23,30 @@ object GattPeerIdFraming {
     /** Size of the peer ID prefix in bytes. */
     const val PREFIX_SIZE = 12
 
+    /** Offset of the key hash within the 16-byte advertisement payload. */
+    private const val ADV_KEY_HASH_OFFSET = 4
+
+    /**
+     * Extract the mesh-visible peer ID (key hash) from the transport's
+     * [BleTransport.advertisementServiceData].
+     *
+     * The 16-byte advertisement payload has the 12-byte key hash at bytes 4–15.
+     * This is the peer ID that other devices know us by after decoding our
+     * advertisement. **Must** be used for framing instead of
+     * [BleTransport.localPeerId] (which is a random transport-level ID).
+     *
+     * Falls back to [BleTransport.localPeerId] if advertisement data is not
+     * yet set (pre-start).
+     */
+    fun meshPeerId(transport: BleTransport): ByteArray {
+        val adv = transport.advertisementServiceData
+        return if (adv.size >= ADV_KEY_HASH_OFFSET + PREFIX_SIZE) {
+            adv.copyOfRange(ADV_KEY_HASH_OFFSET, ADV_KEY_HASH_OFFSET + PREFIX_SIZE)
+        } else {
+            transport.localPeerId
+        }
+    }
+
     /**
      * Wrap [payload] with the sender's [localPeerId] prefix.
      *
