@@ -11,6 +11,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class IdentityManagerTest {
 
@@ -96,7 +97,7 @@ class IdentityManagerTest {
     fun repinFailsForUnknownPeer() {
         val im = createManager()
         val result = im.repinKey("aabbccddeeff00112233")
-        assert(result.isFailure)
+        assertTrue(result.isFailure)
     }
 
     @Test
@@ -109,7 +110,7 @@ class IdentityManagerTest {
             peerPublicKey = { null },
         )
         val result = im.repinKey("some_peer")
-        assert(result.isFailure)
+        assertTrue(result.isFailure)
     }
 
     @Test
@@ -122,14 +123,14 @@ class IdentityManagerTest {
             peerPublicKey = { null },
         )
         val result = im.rotateIdentity { 0L }
-        assert(result.isFailure)
+        assertTrue(result.isFailure)
     }
 
     @Test
     fun rotateIdentityReturnsAnnouncementBytes() {
         val im = createManager()
         val result = im.rotateIdentity { 12345L }
-        assert(result.isSuccess)
+        assertTrue(result.isSuccess)
         val announcement = result.getOrThrow()
         // Rotation announcement starts with TYPE_ROTATION (0x02)
         assertEquals(0x02, announcement[0].toInt())
