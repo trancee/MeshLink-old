@@ -164,9 +164,10 @@ class RoutingEngine(
      * Handle an inbound Hello. Returns Update frames to send back
      * (full routing table for new neighbors, empty for known ones).
      */
+    @Suppress("UnusedParameter")
     fun handleHello(
         fromPeerId: ByteArrayKey,
-        @Suppress("UNUSED_PARAMETER") senderSeqNo: UShort,
+        senderSeqNo: UShort,
     ): List<ByteArray> {
         val isNew = presence.state(fromPeerId) == null
         presence.peerSeen(fromPeerId)

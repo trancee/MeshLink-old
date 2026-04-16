@@ -9,9 +9,6 @@ import io.meshlink.util.currentTimeMillis
  * Hides: hysteresis engine, dead-zone logic, mode→profile mapping,
  * pressure thresholds, and tiered shedding strategy. Callers interact
  * with [currentMode], [profile], and three methods.
- *
- * Hides: hysteresis engine, dead-zone logic, mode→profile mapping,
- * pressure thresholds, and tiered shedding strategy.
  */
 class PowerManager(
     thresholds: List<Int> = listOf(80, 30),

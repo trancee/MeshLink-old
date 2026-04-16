@@ -759,7 +759,7 @@ internal class MeshEngine(
 
     // ── Internal: outbound send methods ─────────────────────────
 
-    @Suppress("UNUSED_PARAMETER")
+    @Suppress("UnusedParameter")
     private fun doDirectSend(
         scope: CoroutineScope,
         recipient: ByteArray,

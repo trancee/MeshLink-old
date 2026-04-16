@@ -6,7 +6,6 @@ import io.meshlink.diagnostics.DiagnosticSink
 import io.meshlink.diagnostics.Severity
 import io.meshlink.transport.BleTransport
 import io.meshlink.transport.L2capManager
-import io.meshlink.util.ByteArrayKey
 import io.meshlink.util.RateLimitPolicy
 import io.meshlink.util.RateLimitResult
 import io.meshlink.util.toHex
@@ -34,19 +33,8 @@ internal class TransportSender(
     private val l2capEnabled: Boolean,
 ) : TransportActions {
 
-    /**
-     * Cache of [ByteArrayKey] instances for known peer IDs.
-     * Avoids repeated heap allocation in the hot send path.
-     */
-    private val peerKeyCache = HashMap<Int, ByteArrayKey>(16)
-
-    private fun cachedKey(peerId: ByteArray): ByteArrayKey {
-        val hash = peerId.contentHashCode()
-        return peerKeyCache.getOrPut(hash) { peerId.toKey() }
-    }
-
     override suspend fun sendFrame(peerId: ByteArray, frame: ByteArray) {
-        if (rateLimitPolicy.checkNeighborAggregate(cachedKey(peerId)) is RateLimitResult.Limited) {
+        if (rateLimitPolicy.checkNeighborAggregate(peerId.toKey()) is RateLimitResult.Limited) {
             diagnosticSink.emit(
                 DiagnosticCode.RATE_LIMIT_HIT,
                 Severity.WARN,
