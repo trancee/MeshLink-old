@@ -207,6 +207,15 @@ class AndroidBleTransport(
         return newId
     }
 
+    /**
+     * Resolve a peer ID to the [BluetoothDevice] from the scan result.
+     * Used by the L2CAP channel factory to open insecure L2CAP channels.
+     * Returns null if the peer is not known.
+     */
+    fun resolveBluetoothDevice(peerId: ByteArray): BluetoothDevice? {
+        return knownPeers[peerId.toKey()]?.device
+    }
+
     // =========================================================================
     // Advertising
     // =========================================================================

@@ -92,9 +92,7 @@ class LinuxBleTransport(
         val peerId: ByteArray,
         val devicePath: String,
         var lastSeenMillis: Long,
-        var advertisementPayload: ByteArray,
-        var connected: Boolean = false,
-        var dataWriteCharPath: String? = null
+        var advertisementPayload: ByteArray
     )
 
     // ── BleTransport lifecycle ───────────────────────────────────
@@ -554,38 +552,12 @@ class LinuxBleTransport(
                         sdbus.sd_bus_message_skip(msg, "v")
                     }
                 }
-                "Connected" -> handleDeviceBooleanProperty(path, "Connected", msg)
-                "ServicesResolved" -> handleDeviceBooleanProperty(path, "ServicesResolved", msg)
+                "Connected", "ServicesResolved" -> sdbus.sd_bus_message_skip(msg, "v")
                 else -> sdbus.sd_bus_message_skip(msg, "v")
             }
             msg.exitContainer()
         }
         msg.exitContainer()
-    }
-
-    private fun handleDeviceBooleanProperty(
-        path: String,
-        propName: String,
-        msg: CPointer<sd_bus_message>
-    ) {
-        if (!msg.enterVariant()) {
-            sdbus.sd_bus_message_skip(msg, "v")
-            return
-        }
-        val value = msg.readBoolean() ?: false
-        msg.exitContainer()
-        val peer = knownPeers[path] ?: return
-        when (propName) {
-            "Connected" -> {
-                peer.connected = value
-                if (!value) peer.dataWriteCharPath = null
-            }
-            "ServicesResolved" -> {
-                if (value && peer.dataWriteCharPath == null) {
-                    peer.dataWriteCharPath = findCharacteristic(path, GattConstants.DATA_WRITE_UUID)
-                }
-            }
-        }
     }
 
     private fun handleDeviceDiscovered(devicePath: String, advertisementPayload: ByteArray) {
@@ -622,17 +594,6 @@ class LinuxBleTransport(
                 advertisementPayload = advertisementPayload
             )
         )
-        // Trigger GATT connection immediately on discovery while the
-        // address is freshest. Run async to not block the signal handler.
-        val peer = knownPeers[devicePath]
-        if (peer != null && !peer.connected && peer.dataWriteCharPath == null) {
-            scope.launch(Dispatchers.IO) {
-                if (!isDeviceConnected(devicePath)) {
-                    log("Auto-connecting to $peerHex at $devicePath")
-                    connectDevice(devicePath)
-                }
-            }
-        }
     }
 
     // ── GATT client operations ───────────────────────────────────
@@ -674,36 +635,11 @@ class LinuxBleTransport(
             BluezConstants.BLUEZ_SERVICE,
             devicePath,
             BluezConstants.DEVICE_IFACE,
-            "ConnectProfile"
-        ) { msg -> msg.appendString(GattConstants.SERVICE_UUID) }
-        startDiscovery()
+            "Connect"
+        )
     }
 
     /** Check the BlueZ Device1.Connected property. */
-    private fun isDeviceConnected(devicePath: String): Boolean {
-        dbus.lockBus()
-        try {
-            return memScoped {
-                val connected = alloc<kotlinx.cinterop.IntVar>()
-                val err = alloc<sdbus.sd_bus_error>()
-                val rc = sd_bus_get_property_trivial(
-                    dbus.rawBus(),
-                    BluezConstants.BLUEZ_SERVICE,
-                    devicePath,
-                    BluezConstants.DEVICE_IFACE,
-                    "Connected",
-                    err.ptr,
-                    'b'.code.toByte(),
-                    connected.ptr
-                )
-                sd_bus_error_free(err.ptr)
-                if (rc < 0) false else connected.value != 0
-            }
-        } finally {
-            dbus.unlockBus()
-        }
-    }
-
     private fun disconnectDevice(devicePath: String) {
         dbus.callMethodNoReply(
             BluezConstants.BLUEZ_SERVICE,

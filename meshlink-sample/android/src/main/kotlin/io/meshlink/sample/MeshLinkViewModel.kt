@@ -7,13 +7,14 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.meshlink.config.MeshLinkConfig
 import io.meshlink.crypto.CryptoProvider
+import io.meshlink.transport.AndroidBleTransport
+import io.meshlink.transport.AndroidL2capChannel
 import io.meshlink.diagnostics.DiagnosticEvent
 import io.meshlink.diagnostics.MeshHealthSnapshot
 import io.meshlink.diagnostics.Severity
 import io.meshlink.model.KeyChangeEvent
 import io.meshlink.model.PeerDetail
 import io.meshlink.power.PowerMode
-import io.meshlink.transport.AndroidBleTransport
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,7 +46,11 @@ class MeshLinkViewModel(application: Application) : AndroidViewModel(application
     private val controller = MeshController(
         transportFactory = { transport },
         initialConfig = MeshLinkConfig.smallPayloadLowLatency { diagnosticsEnabled = true },
-        crypto = crypto
+        crypto = crypto,
+        l2capChannelFactory = { peerId, psm ->
+            val device = transport.resolveBluetoothDevice(peerId) ?: return@MeshController null
+            AndroidL2capChannel.connect(device, psm, viewModelScope)
+        }
     )
 
     private val _currentPreset = MutableStateFlow(ConfigPreset.CHAT)
