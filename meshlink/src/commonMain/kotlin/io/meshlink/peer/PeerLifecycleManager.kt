@@ -188,7 +188,7 @@ internal class PeerLifecycleManager(
         val peerSupportsL2cap = (peerPayload.capabilityFlags and HandshakePayload.CAP_L2CAP) != 0u.toUByte()
         if (!peerSupportsL2cap || peerPayload.l2capPsm == 0u.toUShort()) return
         s.launch {
-            val channel = l2capManager.openChannel(peerId)
+            val channel = l2capManager.openChannel(peerId, peerPayload.l2capPsm.toInt())
             if (channel != null) {
                 diagnosticSink.emit(
                     DiagnosticCode.TRANSPORT_MODE_CHANGED,

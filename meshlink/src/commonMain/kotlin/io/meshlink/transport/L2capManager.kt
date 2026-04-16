@@ -26,7 +26,7 @@ import io.meshlink.util.toKey
  * @param delayFn                 Suspending delay (injectable for tests).
  */
 class L2capManager(
-    private val channelFactory: suspend (peerId: ByteArray) -> L2capChannel? = { null },
+    private val channelFactory: suspend (peerId: ByteArray, psm: Int) -> L2capChannel? = { _, _ -> null },
     private val maxRetries: Int = 3,
     private val initialBackoffMillis: Long = 200L,
     private val circuitBreakerFailures: Int = 3,
@@ -50,7 +50,7 @@ class L2capManager(
      * - the circuit breaker is open (peer marked GATT-only), or
      * - all retry attempts failed.
      */
-    suspend fun openChannel(peerId: ByteArray): L2capChannel? {
+    suspend fun openChannel(peerId: ByteArray, psm: Int = 0): L2capChannel? {
         val key = peerId.toKey()
 
         // Check circuit breaker
@@ -72,7 +72,7 @@ class L2capManager(
         var lastException: Throwable? = null
         for (attempt in 0..maxRetries) {
             try {
-                val channel = channelFactory(peerId)
+                val channel = channelFactory(peerId, psm)
                 if (channel != null) {
                     channels[key] = channel
                     return channel

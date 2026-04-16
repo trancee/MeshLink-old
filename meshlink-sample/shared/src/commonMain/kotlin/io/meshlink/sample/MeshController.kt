@@ -8,6 +8,7 @@ import io.meshlink.model.PeerEvent
 import io.meshlink.model.SendResult
 import io.meshlink.power.PowerMode
 import io.meshlink.transport.BleTransport
+import io.meshlink.transport.L2capChannel
 import io.meshlink.util.currentTimeMillis
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -33,6 +34,7 @@ class MeshController(
     private val transportFactory: () -> BleTransport,
     private val initialConfig: MeshLinkConfig,
     private val crypto: CryptoProvider,
+    private val l2capChannelFactory: (suspend (peerId: ByteArray, psm: Int) -> L2capChannel?)? = null,
     private val clock: () -> Long = { currentTimeMillis() },
     private val maxLogLines: Int = 200
 ) {
@@ -45,7 +47,7 @@ class MeshController(
     val events: SharedFlow<MeshEvent> = _events.asSharedFlow()
 
     private var transport: BleTransport = transportFactory()
-    private var mesh: MeshLink = MeshLink(transport, initialConfig, crypto = crypto)
+    private var mesh: MeshLink = MeshLink(transport, initialConfig, crypto = crypto, l2capChannelFactory = l2capChannelFactory)
     private var currentConfig: MeshLinkConfig = initialConfig
     private var collectorJob: Job? = null
     private var scope: CoroutineScope? = null
@@ -397,7 +399,7 @@ class MeshController(
         }
         currentConfig = newConfig
         transport = transportFactory()
-        mesh = MeshLink(transport, newConfig, crypto = crypto)
+        mesh = MeshLink(transport, newConfig, crypto = crypto, l2capChannelFactory = l2capChannelFactory)
         _state.update { s ->
             s.copy(
                 currentPreset = cmd.preset,

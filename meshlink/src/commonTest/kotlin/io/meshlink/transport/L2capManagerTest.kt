@@ -47,7 +47,7 @@ class L2capManagerTest {
     @Test
     fun openChannelReturnsChannelOnSuccess() = runTest {
         val fake = FakeL2capChannel()
-        val manager = L2capManager(channelFactory = { fake })
+        val manager = L2capManager(channelFactory = { _, _ -> fake })
 
         val ch = manager.openChannel(peerId(1, 2, 3))
         assertNotNull(ch, "Should return a channel")
@@ -58,7 +58,7 @@ class L2capManagerTest {
     fun openChannelReturnsCachedChannel() = runTest {
         var calls = 0
         val fake = FakeL2capChannel()
-        val manager = L2capManager(channelFactory = { calls++; fake })
+        val manager = L2capManager(channelFactory = { _, _ -> calls++; fake })
 
         val ch1 = manager.openChannel(peerId(1))
         val ch2 = manager.openChannel(peerId(1))
@@ -73,7 +73,7 @@ class L2capManagerTest {
         var attempt = 0
         val fake = FakeL2capChannel()
         val manager = L2capManager(
-            channelFactory = {
+            channelFactory = { _, _ ->
                 attempt++
                 if (attempt < 3) throw RuntimeException("fail")
                 fake
@@ -92,7 +92,7 @@ class L2capManagerTest {
     fun openChannelReturnsNullAfterAllRetriesFail() = runTest {
         var attempt = 0
         val manager = L2capManager(
-            channelFactory = { attempt++; throw RuntimeException("always fails") },
+            channelFactory = { _, _ -> attempt++; throw RuntimeException("always fails") },
             maxRetries = 3,
             initialBackoffMillis = 1,
             delayFn = { },
@@ -106,7 +106,7 @@ class L2capManagerTest {
     @Test
     fun openChannelReturnsNullWhenFactoryReturnsNull() = runTest {
         val manager = L2capManager(
-            channelFactory = { null },
+            channelFactory = { _, _ -> null },
             maxRetries = 3,
             initialBackoffMillis = 1,
             delayFn = { },
@@ -123,7 +123,7 @@ class L2capManagerTest {
         var now = 0L
         var attempt = 0
         val manager = L2capManager(
-            channelFactory = { attempt++; throw RuntimeException("fail") },
+            channelFactory = { _, _ -> attempt++; throw RuntimeException("fail") },
             maxRetries = 0,          // fail immediately (1 attempt each)
             initialBackoffMillis = 1,
             circuitBreakerFailures = 3,
@@ -155,7 +155,7 @@ class L2capManagerTest {
         val fake = FakeL2capChannel()
         var shouldFail = true
         val manager = L2capManager(
-            channelFactory = {
+            channelFactory = { _, _ ->
                 if (shouldFail) throw RuntimeException("fail")
                 fake
             },
@@ -183,7 +183,7 @@ class L2capManagerTest {
     fun circuitBreakerOnlyCountsFailuresInWindow() = runTest {
         var now = 0L
         val manager = L2capManager(
-            channelFactory = { throw RuntimeException("fail") },
+            channelFactory = { _, _ -> throw RuntimeException("fail") },
             maxRetries = 0,
             initialBackoffMillis = 1,
             circuitBreakerFailures = 3,
@@ -206,7 +206,7 @@ class L2capManagerTest {
         // We can verify by checking that the factory IS called again.
         var factoryCalled = false
         val manager2 = L2capManager(
-            channelFactory = { factoryCalled = true; throw RuntimeException("fail") },
+            channelFactory = { _, _ -> factoryCalled = true; throw RuntimeException("fail") },
             maxRetries = 0,
             initialBackoffMillis = 1,
             circuitBreakerFailures = 3,
@@ -230,7 +230,7 @@ class L2capManagerTest {
     @Test
     fun getChannelReturnsOpenChannel() = runTest {
         val fake = FakeL2capChannel()
-        val manager = L2capManager(channelFactory = { fake })
+        val manager = L2capManager(channelFactory = { _, _ -> fake })
         manager.openChannel(peerId(1))
 
         val ch = manager.getChannel(peerId(1))
@@ -241,7 +241,7 @@ class L2capManagerTest {
     @Test
     fun getChannelReturnsNullForClosedChannel() = runTest {
         val fake = FakeL2capChannel()
-        val manager = L2capManager(channelFactory = { fake })
+        val manager = L2capManager(channelFactory = { _, _ -> fake })
         manager.openChannel(peerId(1))
         fake.open = false
 
@@ -253,7 +253,7 @@ class L2capManagerTest {
     @Test
     fun closeChannelClosesAndRemoves() = runTest {
         val fake = FakeL2capChannel()
-        val manager = L2capManager(channelFactory = { fake })
+        val manager = L2capManager(channelFactory = { _, _ -> fake })
         manager.openChannel(peerId(1))
 
         manager.closeChannel(peerId(1))
@@ -274,7 +274,7 @@ class L2capManagerTest {
     fun retriesUseExponentialBackoff() = runTest {
         val delays = mutableListOf<Long>()
         val manager = L2capManager(
-            channelFactory = { throw RuntimeException("fail") },
+            channelFactory = { _, _ -> throw RuntimeException("fail") },
             maxRetries = 3,
             initialBackoffMillis = 100,
             delayFn = { delays.add(it) },
@@ -289,7 +289,7 @@ class L2capManagerTest {
     @Test
     fun separatePeersHaveIndependentChannels() = runTest {
         val manager = L2capManager(
-            channelFactory = { FakeL2capChannel() },
+            channelFactory = { _, _ -> FakeL2capChannel() },
         )
 
         val ch1 = manager.openChannel(peerId(1))
@@ -309,7 +309,7 @@ class L2capManagerTest {
     fun openChannelCreatesNewChannelAfterClose() = runTest {
         var callCount = 0
         val manager = L2capManager(
-            channelFactory = { callCount++; FakeL2capChannel() },
+            channelFactory = { _, _ -> callCount++; FakeL2capChannel() },
         )
         val peer = peerId(1)
 

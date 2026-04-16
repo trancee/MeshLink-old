@@ -2,6 +2,8 @@ package io.meshlink.sample
 
 import io.meshlink.config.MeshLinkConfig
 import io.meshlink.crypto.CryptoProvider
+import io.meshlink.transport.LinuxBleTransport
+import io.meshlink.transport.LinuxL2capChannel
 import io.meshlink.sample.Ansi.BG_BLUE
 import io.meshlink.sample.Ansi.BOLD
 import io.meshlink.sample.Ansi.BRIGHT_BLACK
@@ -19,7 +21,6 @@ import io.meshlink.sample.Ansi.RED
 import io.meshlink.sample.Ansi.RESET
 import io.meshlink.sample.Ansi.UNDERLINE
 import io.meshlink.sample.Ansi.YELLOW
-import io.meshlink.transport.LinuxBleTransport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.cancelAndJoin
@@ -42,7 +43,11 @@ fun main() {
     val controller = MeshController(
         transportFactory = { transport },
         initialConfig = config,
-        crypto = CryptoProvider()
+        crypto = CryptoProvider(),
+        l2capChannelFactory = { peerId, psm ->
+            val addr = transport.resolveBleAddress(peerId) ?: return@MeshController null
+            LinuxL2capChannel.connect(bdaddr = addr, psm = psm, scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO))
+        }
     )
 
     print(CLEAR_SCREEN)

@@ -40,6 +40,7 @@ import io.meshlink.storage.SecureStorage
 import io.meshlink.transfer.TransferEngine
 import io.meshlink.transfer.TransferUpdate
 import io.meshlink.transport.BleTransport
+import io.meshlink.transport.L2capChannel
 import io.meshlink.transport.L2capManager
 import io.meshlink.transport.ScanDutyCycleController
 import io.meshlink.util.AppIdFilter
@@ -85,6 +86,7 @@ class MeshLink(
     private val trustStore: TrustStore? = null,
     cryptoDispatcher: CoroutineContext? = null,
     private val secureStorage: SecureStorage? = null,
+    l2capChannelFactory: (suspend (peerId: ByteArray, psm: Int) -> L2capChannel?)? = null
 ) : MeshLinkApi {
 
     private val effectiveCryptoDispatcher: CoroutineContext = cryptoDispatcher ?: coroutineContext
@@ -255,6 +257,7 @@ class MeshLink(
     private val appIdFilter = AppIdFilter(config.appId)
 
     private val l2capManager = L2capManager(
+        channelFactory = l2capChannelFactory ?: { _, _ -> null },
         maxRetries = config.l2capRetryAttempts,
     )
 
