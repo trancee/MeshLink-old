@@ -37,7 +37,12 @@ internal class RoutingTable(
             val maxSeqNum = existing.values.maxOf { it.sequenceNumber }
             if (sequenceNumber < maxSeqNum) return
             if (sequenceNumber > maxSeqNum) {
-                existing.clear()
+                // Remove only routes from the SAME next-hop with the old seqno.
+                // Routes from other neighbors are preserved as fallback until
+                // those neighbors propagate their own update with the new seqno.
+                // This prevents transient route gaps in BLE meshes where
+                // updates propagate asynchronously via different neighbors.
+                existing.remove(nextHop)
             }
         }
 
@@ -54,10 +59,16 @@ internal class RoutingTable(
     }
 
     fun bestRoute(destination: ByteArrayKey): Route? {
-        return routesForDestination(destination).minByOrNull { it.cost }
+        return routesForDestination(destination).firstOrNull()
     }
 
-    /** All non-expired routes to [destination], sorted by cost ascending. */
+    /**
+     * All non-expired routes to [destination], sorted by newest sequence
+     * number first, then lowest cost. This ensures newer-seqno routes
+     * (from neighbors that have propagated the latest update) are always
+     * preferred, while older-seqno routes from slower neighbors serve as
+     * fallback until they are superseded.
+     */
     fun routesForDestination(destination: ByteArrayKey): List<Route> {
         val now = clock()
         val destRoutes = routes[destination] ?: return emptyList()
@@ -66,7 +77,10 @@ internal class RoutingTable(
             routes.remove(destination)
             return emptyList()
         }
-        return destRoutes.values.sortedBy { it.cost }
+        return destRoutes.values.sortedWith(
+            compareByDescending<Route> { it.sequenceNumber }
+                .thenBy { it.cost }
+        )
     }
 
     fun removeRoute(destination: ByteArrayKey, nextHop: ByteArrayKey) {

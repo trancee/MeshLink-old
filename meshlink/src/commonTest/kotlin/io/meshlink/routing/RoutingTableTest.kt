@@ -35,6 +35,12 @@ class RoutingTableTest {
         val best = table.bestRoute(key("D"))
         assertEquals(key("B"), best?.nextHop, "Higher seqnum should win over lower cost")
         assertEquals(5u, best?.sequenceNumber)
+
+        // Old-seqno route from A is preserved as fallback
+        val all = table.routesForDestination(key("D"))
+        assertEquals(2, all.size, "Old-seqno route from different neighbor preserved as fallback")
+        assertEquals(key("B"), all[0].nextHop, "Newer seqno first")
+        assertEquals(key("A"), all[1].nextHop, "Older seqno second (fallback)")
     }
 
     @Test
@@ -132,10 +138,15 @@ class RoutingTableTest {
         assertEquals(key("C"), table.bestRoute(key("D"))?.nextHop,
             "Same seqnum, lower cost → new best route")
 
-        // Higher seqnum clears old routes
+        // Higher seqnum from a NEW next-hop: preferred over old-seqno routes
         table.addRoute(key("D"), key("X"), cost = 100.0, sequenceNumber = 20u)
         assertEquals(key("X"), table.bestRoute(key("D"))?.nextHop,
-            "Higher seqnum clears old routes even with worse cost")
+            "Higher seqnum is preferred even with worse cost")
+
+        // Old-seqno routes from OTHER next-hops are preserved as fallback
+        val all = table.routesForDestination(key("D"))
+        assertTrue(all.size > 1, "Old-seqno routes from other neighbors preserved")
+        assertEquals(key("X"), all[0].nextHop, "Newest seqno route is first")
     }
 
     // --- Batch 12 Cycle 8: removeRoute then bestRoute null ---
