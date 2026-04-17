@@ -2,6 +2,39 @@
 
 > A secure, decentralized, peer-to-peer messaging library for Android and iOS over Bluetooth Low Energy mesh networks.
 
+## How to Read This Document
+
+This is the authoritative **Explanation** document for MeshLink's architecture.
+It answers *why* design decisions were made — not *how* to use the library or
+*what* the API looks like. If you're looking for something else:
+
+| I want to… | Go to |
+|------------|-------|
+| **Learn MeshLink step by step** | [Tutorial](tutorial.md) |
+| **Integrate MeshLink into my app** | [Integration Guide](integration-guide.md) |
+| **Look up an API, config field, or type** | [API Reference](api-reference.md) |
+| **Read the binary wire format** | [Wire Format Spec](wire-format-spec.md) |
+| **Understand security threats** | [Threat Model](threat-model.md) |
+| **See architecture diagrams** | [Diagrams](diagrams.md) |
+
+### Section Map
+
+| Section | Topic | Focus |
+|---------|-------|-------|
+| §1 | Product Vision | Why MeshLink exists, distribution, observability |
+| §2 | Cross-Platform Strategy | Why KMP, module architecture, extension points |
+| §3 | Transport Layer | Why GATT + L2CAP hybrid, connection strategy, chunking rationale |
+| §4 | Mesh Routing | Why Babel, route metric design, loop prevention, buffering |
+| §5 | Security | Why two-layer encryption, trust model rationale, hardening decisions |
+| §6 | Messaging Features | Broadcast design, delivery semantics, ordering guarantees |
+| §7 | Power Management | Why 3-tier automatic modes, hysteresis, connection eviction |
+| §8 | Presence Detection | Why advertisement-based presence, sweep hardening |
+| §9 | Platform Constraints | iOS background limits, Android OEM issues |
+| §10 | Library API Design | Concurrency model, design principles |
+| §11 | Testing Strategy | Test infrastructure rationale |
+| §12 | Risks & Roadmap | Protocol governance, versioning, post-v1 candidates |
+| Appendix A | Decision Records | Alternatives evaluated for each major decision |
+
 ## 1. Product Vision
 
 MeshLink is a **library-first SDK** that enables developers to embed encrypted, serverless, offline-capable messaging into their Android and iOS apps. Communication happens entirely over BLE mesh - no internet, no servers, no accounts.
@@ -215,7 +248,7 @@ The data plane uses **L2CAP Connection-Oriented Channels** when both peers suppo
 - **Linux:** `LinuxL2capChannel.connect(bdaddr, psm, scope)` — kernel `BTPROTO_L2CAP` socket.
 - **JVM:** `JvmL2capChannel.connect(bdaddr, psm, scope)` — kernel `BTPROTO_L2CAP` socket via Java 21 Panama FFI. **Linux-only** — returns `null` on macOS/Windows (GATT fallback). BlueZ's D-Bus API does not expose BLE L2CAP CoC; kernel sockets are required.
 
-See [integration-guide.md § L2CAP Wiring](integration-guide.md#l2cap-wiring-all-platforms) for setup code per platform.
+See [Platform Notes § L2CAP Wiring](platform-notes.md#l2cap-wiring-all-platforms) for setup code per platform.
 
 **Capability negotiation:** During the Noise XX handshake (see §5 Hop-by-Hop Layer: Noise XX), peers exchange a **capability byte**:
 
@@ -585,96 +618,20 @@ These are estimates based on BLE physical characteristics. Actual latency varies
 
 #### Outbound Unicast
 
-```mermaid
-flowchart TD
-    App["Application calls send(recipient, payload)"]
-    App --> PolicyChain
-
-    subgraph PolicyChain["SendPolicyChain (pre-flight)"]
-        direction TB
-        P1{"Buffer full?"} -->|Yes| Fail1["Result.failure(bufferFull)"]
-        P1 -->|No| P2{"Loopback?"}
-        P2 -->|Yes| Loopback["Deliver to self"]
-        P2 -->|No| P3{"Paused?"}
-        P3 -->|Yes| Queue["Queue in PauseManager"]
-        P3 -->|No| P4{"Rate limited?"}
-        P4 -->|Yes| Fail2["Result.failure(rateLimited)"]
-        P4 -->|No| P5{"Circuit breaker open?"}
-        P5 -->|Yes| Fail3["Result.failure(circuitBreakerOpen)"]
-        P5 -->|No| P6{"Route exists?"}
-        P6 -->|No| Fail4["Result.failure(unreachable)"]
-        P6 -->|Yes| OK["SendDecision.Direct / .Routed"]
-    end
-
-    OK --> GenID["Generate structured message ID"]
-    GenID --> Seal
-
-    subgraph Seal["Noise K Seal (if crypto)"]
-        direction TB
-        S1["Generate ephemeral X25519 keypair"] --> S2["ECDH: ephemeral × recipient static"]
-        S2 --> S3["HKDF-SHA256 key derivation"]
-        S3 --> S4["ChaCha20-Poly1305 encrypt"]
-    end
-
-    Seal --> Chunk["Chunk into MTU-sized segments"]
-    Chunk --> Route{"Direct neighbor?"}
-    Route -->|Yes| Direct["Send via BleTransport"]
-    Route -->|No| Routed["Wrap as TYPE_ROUTED_MESSAGE → nextHop"]
-    Direct --> ACK["Wait for Chunk ACKs (AIMD window)"]
-    Routed --> ACK
-    ACK --> DeliveryACK["Delivery ACK received → emit confirmation"]
-```
+See [diagrams.md § Outbound Unicast Pipeline](diagrams.md#12-outbound-unicast-pipeline)
+for the full send path flowchart (policy checks → Noise K seal → chunking →
+routing → delivery ACK).
 
 #### Inbound Unicast
 
-```mermaid
-flowchart TD
-    BLE["BLE Transport incomingData"] --> Decode["Wire codec decode (type byte)"]
-
-    Decode --> |"0x00 HANDSHAKE"| Handshake["PeerHandshakeManager"]
-    Decode --> |"0x05 CHUNK"| ChunkPipeline
-    Decode --> |"0x06 CHUNK_ACK"| AckUpdate["Update TransferSession"]
-    Decode --> |"0x09 BROADCAST"| Broadcast["Dedup → emit on messages"]
-    Decode --> |"0x0A ROUTED"| RoutedMsg["Forward or deliver"]
-    Decode --> |"0x0B DELIVERY_ACK"| DelAck["DeliveryPipeline"]
-    Decode --> |"0x01 KEEPALIVE"| Keepalive["Update presence"]
-    Decode --> |"0x07 NACK"| Nack["Handle negative ack"]
-    Decode --> |"0x02 ROTATION"| Rotation["TrustStore → KeyChangeEvent"]
-
-    subgraph ChunkPipeline["Chunk Processing"]
-        direction TB
-        C1["Rate limit checks"] --> C2["Dedup check"]
-        C2 --> C3["SackTracker.record(seqNum)"]
-        C3 --> C4["Send CHUNK_ACK + SACK bitmask"]
-        C4 --> C5{"All chunks received?"}
-        C5 -->|No| Wait["Wait for more chunks"]
-        C5 -->|Yes| Reassemble["Reassemble payload"]
-    end
-
-    Reassemble --> Unseal["Noise K unseal (if crypto)"]
-    Unseal --> Filter["App ID filter check"]
-    Filter --> Emit["Emit Message on messages flow"]
-    Emit --> SendAck["Send DELIVERY_ACK to sender"]
-```
+See [diagrams.md § Inbound Unicast Pipeline](diagrams.md#13-inbound-unicast-pipeline)
+for the full receive path flowchart (type dispatch → chunk reassembly →
+Noise K unseal → app delivery).
 
 #### Routed Message Forwarding
 
-```mermaid
-flowchart TD
-    Recv["Receive TYPE_ROUTED_MESSAGE"] --> Check{"Am I the destination?"}
-    Check -->|Yes| Decrypt["Decrypt + deliver locally"]
-    Check -->|No| Relay
-
-    subgraph Relay["Relay Processing"]
-        direction TB
-        R1{"Hop count > 0?"} -->|No| Drop["Discard (TTL expired)"]
-        R1 -->|Yes| R2{"Seen this message ID?"}
-        R2 -->|Yes| DropDup["Discard (loop)"]
-        R2 -->|No| R3{"Relay queue has capacity?"}
-        R3 -->|No| NackFull["Send NACK(bufferFull)"]
-        R3 -->|Yes| R4["Route lookup → forward to nextHop"]
-    end
-```
+See [diagrams.md § Routed Message Forwarding](diagrams.md#14-routed-message-forwarding)
+for the relay decision logic flowchart.
 
 ---
 

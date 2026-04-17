@@ -18,6 +18,9 @@ diagrams don't render in your viewer, paste them into the
 9. [Babel Route Propagation](#9-babel-route-propagation) — Hello/Update route propagation with feasibility condition
 10. [TOFU Trust Model](#10-tofu-trust-model) — Key pinning with strict/softRepin modes
 11. [Key Rotation Sequence](#11-key-rotation-sequence) — Broadcast announcement, grace period, teardown
+12. [Outbound Unicast Pipeline](#12-outbound-unicast-pipeline) — Send path: policy checks → E2E encrypt → chunk → transmit
+13. [Inbound Unicast Pipeline](#13-inbound-unicast-pipeline) — Receive path: type dispatch → reassemble → decrypt → deliver
+14. [Routed Message Forwarding](#14-routed-message-forwarding) — Relay decision logic for forwarded messages
 
 ---
 
@@ -571,4 +574,109 @@ sequenceDiagram
     end
 
     Note over Dev: 6. Erase old private key from memory\nOnly new key persisted
+```
+
+---
+
+## 12. Outbound Unicast Pipeline
+
+The full send path from `send()` through policy checks, E2E encryption, chunking, and delivery ACK.
+
+```mermaid
+flowchart TD
+    App["Application calls send(recipient, payload)"]
+    App --> PolicyChain
+
+    subgraph PolicyChain["SendPolicyChain (pre-flight)"]
+        direction TB
+        P1{"Buffer full?"} -->|Yes| Fail1["Result.failure(bufferFull)"]
+        P1 -->|No| P2{"Loopback?"}
+        P2 -->|Yes| Loopback["Deliver to self"]
+        P2 -->|No| P3{"Paused?"}
+        P3 -->|Yes| Queue["Queue in PauseManager"]
+        P3 -->|No| P4{"Rate limited?"}
+        P4 -->|Yes| Fail2["Result.failure(rateLimited)"]
+        P4 -->|No| P5{"Circuit breaker open?"}
+        P5 -->|Yes| Fail3["Result.failure(circuitBreakerOpen)"]
+        P5 -->|No| P6{"Route exists?"}
+        P6 -->|No| Fail4["Result.failure(unreachable)"]
+        P6 -->|Yes| OK["SendDecision.Direct / .Routed"]
+    end
+
+    OK --> GenID["Generate structured message ID"]
+    GenID --> Seal
+
+    subgraph Seal["Noise K Seal (if crypto)"]
+        direction TB
+        S1["Generate ephemeral X25519 keypair"] --> S2["ECDH: ephemeral × recipient static"]
+        S2 --> S3["HKDF-SHA256 key derivation"]
+        S3 --> S4["ChaCha20-Poly1305 encrypt"]
+    end
+
+    Seal --> Chunk["Chunk into MTU-sized segments"]
+    Chunk --> Route{"Direct neighbor?"}
+    Route -->|Yes| Direct["Send via BleTransport"]
+    Route -->|No| Routed["Wrap as TYPE_ROUTED_MESSAGE → nextHop"]
+    Direct --> ACK["Wait for Chunk ACKs (AIMD window)"]
+    Routed --> ACK
+    ACK --> DeliveryACK["Delivery ACK received → emit confirmation"]
+```
+
+---
+
+## 13. Inbound Unicast Pipeline
+
+The full receive path from BLE transport through type dispatch, chunk reassembly, decryption, and delivery ACK.
+
+```mermaid
+flowchart TD
+    BLE["BLE Transport incomingData"] --> Decode["Wire codec decode (type byte)"]
+
+    Decode --> |"0x00 HANDSHAKE"| Handshake["PeerHandshakeManager"]
+    Decode --> |"0x05 CHUNK"| ChunkPipeline
+    Decode --> |"0x06 CHUNK_ACK"| AckUpdate["Update TransferSession"]
+    Decode --> |"0x09 BROADCAST"| Broadcast["Dedup → emit on messages"]
+    Decode --> |"0x0A ROUTED"| RoutedMsg["Forward or deliver"]
+    Decode --> |"0x0B DELIVERY_ACK"| DelAck["DeliveryPipeline"]
+    Decode --> |"0x01 KEEPALIVE"| Keepalive["Update presence"]
+    Decode --> |"0x07 NACK"| Nack["Handle negative ack"]
+    Decode --> |"0x02 ROTATION"| Rotation["TrustStore → KeyChangeEvent"]
+
+    subgraph ChunkPipeline["Chunk Processing"]
+        direction TB
+        C1["Rate limit checks"] --> C2["Dedup check"]
+        C2 --> C3["SackTracker.record(seqNum)"]
+        C3 --> C4["Send CHUNK_ACK + SACK bitmask"]
+        C4 --> C5{"All chunks received?"}
+        C5 -->|No| Wait["Wait for more chunks"]
+        C5 -->|Yes| Reassemble["Reassemble payload"]
+    end
+
+    Reassemble --> Unseal["Noise K unseal (if crypto)"]
+    Unseal --> Filter["App ID filter check"]
+    Filter --> Emit["Emit Message on messages flow"]
+    Emit --> SendAck["Send DELIVERY_ACK to sender"]
+```
+
+---
+
+## 14. Routed Message Forwarding
+
+Relay decision logic for forwarded messages.
+
+```mermaid
+flowchart TD
+    Recv["Receive TYPE_ROUTED_MESSAGE"] --> Check{"Am I the destination?"}
+    Check -->|Yes| Decrypt["Decrypt + deliver locally"]
+    Check -->|No| Relay
+
+    subgraph Relay["Relay Processing"]
+        direction TB
+        R1{"Hop count > 0?"} -->|No| Drop["Discard (TTL expired)"]
+        R1 -->|Yes| R2{"Seen this message ID?"}
+        R2 -->|Yes| DropDup["Discard (loop)"]
+        R2 -->|No| R3{"Relay queue has capacity?"}
+        R3 -->|No| NackFull["Send NACK(bufferFull)"]
+        R3 -->|Yes| R4["Route lookup → forward to nextHop"]
+    end
 ```
