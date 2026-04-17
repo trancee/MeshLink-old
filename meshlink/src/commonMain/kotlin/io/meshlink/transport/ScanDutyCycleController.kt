@@ -69,29 +69,6 @@ class ScanDutyCycleController(
         }
     }
 
-    /**
-     * Starts the scan duty-cycle loop using a [BleTransport] directly.
-     *
-     * Convenience overload that calls [BleTransport.startAdvertisingAndScanning]
-     * and [BleTransport.stopAll]. Prefer the no-arg [start] with constructor-injected
-     * callbacks for production use (avoids tearing down GATT connections).
-     */
-    @Deprecated("Use constructor-injected callbacks", ReplaceWith("start(scope)"))
-    fun start(scope: CoroutineScope, transport: BleTransport) {
-        stop()
-        running = true
-        cycleJob = scope.launch {
-            while (isActive && running) {
-                val t = currentTiming
-                transport.startAdvertisingAndScanning()
-                delay(t.scanOnMillis)
-                if (!isActive || !running) break
-                transport.stopAll()
-                delay(t.scanOffMillis)
-            }
-        }
-    }
-
     /** Stops the duty-cycle loop and cancels the running coroutine. */
     fun stop() {
         running = false

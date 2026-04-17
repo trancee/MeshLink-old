@@ -1,5 +1,12 @@
 package io.meshlink.model
 
+/**
+ * Progress update for a chunked message transfer, emitted via
+ * [MeshLinkApi.transferProgress].
+ *
+ * [fraction] provides a 0.0–1.0 completion ratio derived from
+ * [chunksAcked] / [totalChunks].
+ */
 data class TransferProgress(
     val messageId: MessageId,
     val chunksAcked: Int,

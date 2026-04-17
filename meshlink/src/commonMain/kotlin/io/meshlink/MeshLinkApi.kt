@@ -96,7 +96,8 @@ interface MeshLinkApi {
     /** Returns a point-in-time snapshot of mesh state. */
     fun meshHealth(): MeshHealthSnapshot
 
-    /** @deprecated Use [diagnosticEvents] flow instead. */
+    /** Use [diagnosticEvents] flow instead. */
+    @Deprecated("Use diagnosticEvents flow instead", replaceWith = ReplaceWith("diagnosticEvents"))
     fun drainDiagnostics(): List<DiagnosticEvent>
 
     // ── Memory & State Management ───────────────────────────────

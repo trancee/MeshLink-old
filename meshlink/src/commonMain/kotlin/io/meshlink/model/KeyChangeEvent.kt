@@ -1,5 +1,9 @@
 package io.meshlink.model
 
+/**
+ * Emitted via [MeshLinkApi.keyChanges] when a peer rotates their
+ * Ed25519 identity key, carrying both the previous and new public keys.
+ */
 data class KeyChangeEvent(
     val peerId: ByteArray,
     val previousKey: ByteArray,
