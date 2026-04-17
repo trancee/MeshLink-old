@@ -4,11 +4,13 @@
 
 # Code
 
+> /audit
+> /double-check
+> /performance
+
 > /skill:kotlin-multiplatform-expert analyze the codebase and propose changes to be aligned with the coding standards, naming conventions and best practices
 
 > /skill:quality-playbook
-
-> /skill:coverage-analysis
 
 > /skill:code-maturity-assessor
 
@@ -36,9 +38,11 @@
  Step 9: Track Deferred Work
  Step 10: Hand Off — STOP 
 
-> /double-check
-
 `proceed` multiple times until satisfactory
+
+# Test
+
+> /skill:coverage-analysis
 
 # Security
 
@@ -56,6 +60,10 @@
 
 > /skill:zeroize-audit
 > /skill:vector-forge
+> /skill:crypto-protocol-diagram
+> /skill:wycheproof
+
+> /skill:constant-time-testing
 
 `proceed` multiple times until satisfactory
 
