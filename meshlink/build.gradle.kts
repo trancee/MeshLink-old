@@ -8,6 +8,7 @@ plugins {
     kotlin("multiplatform")
     kotlin("plugin.power-assert")
     id("com.android.kotlin.multiplatform.library")
+    jacoco
     `maven-publish`
     signing
 }
@@ -307,4 +308,67 @@ signing {
         useInMemoryPgpKeys(signingKey, signingPassword)
     }
     sign(publishing.publications)
+}
+
+// ── Code coverage ──────────────────────────────────────────────────
+// Kover provides JVM coverage for KMP projects. Run:
+//   ./gradlew :meshlink:koverHtmlReport   — HTML report
+//   ./gradlew :meshlink:koverXmlReport    — XML report (CI artifact)
+//   ./gradlew :meshlink:koverVerify       — Enforce coverage thresholds
+//
+// Thresholds aligned with quality/QUALITY.md subsystem targets.
+// JaCoCo coverage for JVM tests — run:
+//   ./gradlew :meshlink:jvmTest jacocoTestReport   — HTML + XML reports
+//   ./gradlew :meshlink:jvmTest jacocoTestCoverageVerification — Enforce thresholds
+//
+// Note: Kover (JetBrains' KMP coverage tool) is incompatible with the
+// com.android.kotlin.multiplatform.library plugin as of 2026-04. JaCoCo
+// covers JVM test execution which runs all commonMain + commonTest code.
+tasks.register<JacocoReport>("jacocoTestReport") {
+    dependsOn(tasks.named("jvmTest"))
+    reports {
+        xml.required.set(true)
+        html.required.set(true)
+        xml.outputLocation.set(layout.buildDirectory.file("reports/jacoco/report.xml"))
+        html.outputLocation.set(layout.buildDirectory.dir("reports/jacoco/html"))
+    }
+    classDirectories.setFrom(
+        fileTree(layout.buildDirectory.dir("classes/kotlin/jvm/main")) {
+            exclude(
+                "**/transport/**",
+                "**/platform/**",
+                "**/storage/**"
+            )
+        }
+    )
+    sourceDirectories.setFrom(files("src/commonMain/kotlin"))
+    executionData.setFrom(
+        fileTree(layout.buildDirectory) { include("jacoco/jvmTest.exec") }
+    )
+}
+
+tasks.register<JacocoCoverageVerification>("jacocoTestCoverageVerification") {
+    dependsOn(tasks.named("jvmTest"))
+    classDirectories.setFrom(
+        fileTree(layout.buildDirectory.dir("classes/kotlin/jvm/main")) {
+            exclude(
+                "**/transport/**",
+                "**/platform/**",
+                "**/storage/**"
+            )
+        }
+    )
+    executionData.setFrom(
+        fileTree(layout.buildDirectory) { include("jacoco/jvmTest.exec") }
+    )
+    violationRules {
+        rule {
+            element = "BUNDLE"
+            limit {
+                counter = "LINE"
+                value = "COVEREDRATIO"
+                minimum = "0.75".toBigDecimal() // Overall: 75% floor
+            }
+        }
+    }
 }

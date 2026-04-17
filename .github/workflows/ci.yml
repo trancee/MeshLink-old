@@ -64,8 +64,8 @@ jobs:
       # Run detekt and JVM tests in a single Gradle invocation —
       # Gradle resolves the task graph once, shares configuration cache,
       # and avoids a second daemon startup.
-      - name: Run detekt + JVM tests
-        run: ./gradlew detekt :meshlink:jvmTest --parallel --build-cache
+      - name: Run detekt + JVM tests + coverage
+        run: ./gradlew detekt :meshlink:jvmTest :meshlink:jacocoTestReport :meshlink:jacocoTestCoverageVerification --parallel --build-cache
 
       - name: Publish test report
         if: success() || failure()
@@ -80,6 +80,16 @@ jobs:
         with:
           name: jvm-test-reports
           path: meshlink/build/reports/tests/jvmTest/
+          retention-days: 14
+
+      - name: Upload coverage report
+        if: success() || failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: coverage-report
+          path: |
+            meshlink/build/reports/jacoco/report.xml
+            meshlink/build/reports/jacoco/html/
           retention-days: 14
 
   # ── Android compile + sample apps in one job ──────────────────────────
