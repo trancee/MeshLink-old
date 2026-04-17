@@ -181,6 +181,7 @@ class StressTest {
             requireEncryption = false
             maxMessageSize = 100_000
             mtu = 185
+            ackWindowMax = 128  // Allow large initial burst for stress test
         }
         val a = MeshLink(tA, config, coroutineContext)
         val b = MeshLink(tB, config, coroutineContext)

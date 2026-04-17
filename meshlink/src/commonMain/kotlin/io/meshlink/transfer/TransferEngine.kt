@@ -15,6 +15,8 @@ internal class TransferEngine(
     private val clock: () -> Long = { 0L },
     private val maxConcurrentInboundSessions: Int = 100,
     private val maxConcurrentOutbound: () -> Int = { Int.MAX_VALUE },
+    private val ackWindowMin: Int = 2,
+    private val ackWindowMax: Int = 16,
 ) {
     // Outbound state: messageId → transfer
     private val outbound = mutableMapOf<ByteArrayKey, OutboundState>()
@@ -42,7 +44,12 @@ internal class TransferEngine(
                 .toList()
         }
         val totalChunks = chunks.size
-        val session = TransferSession(totalChunks, initialWindow = totalChunks)
+        val session = TransferSession(
+            totalChunks,
+            initialWindow = totalChunks.coerceAtMost(ackWindowMax),
+            minWindow = ackWindowMin,
+            maxWindow = ackWindowMax,
+        )
         outbound[messageId] = OutboundState(session, chunks, rawMessageId, createdAtMillis = clock())
         val initialSeqs = session.nextChunksToSend()
         return OutboundHandle(

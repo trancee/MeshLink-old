@@ -5,9 +5,14 @@ package io.meshlink.transfer
  * Tracks which chunks have been acknowledged, uses AIMD window for pacing,
  * and computes which chunks need (re)transmission.
  */
-internal class TransferSession(val totalChunks: Int, initialWindow: Int = 1) {
+internal class TransferSession(
+    val totalChunks: Int,
+    initialWindow: Int = 1,
+    minWindow: Int = 1,
+    maxWindow: Int = Int.MAX_VALUE,
+) {
 
-    private val aimd = AimdController(initialWindow)
+    private val aimd = AimdController(initialWindow, minWindow, maxWindow)
     private val acked = BooleanArray(totalChunks)
     private var nextUnsent = 0
     private var highestAckSeq = -1

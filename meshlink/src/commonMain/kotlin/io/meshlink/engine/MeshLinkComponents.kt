@@ -87,6 +87,8 @@ internal fun createComponents(
     val transferEngine = TransferEngine(
         clock = clock,
         maxConcurrentInboundSessions = config.maxConcurrentInboundSessions,
+        ackWindowMin = config.ackWindowMin,
+        ackWindowMax = config.ackWindowMax,
         maxConcurrentOutbound = if (config.keepaliveIntervalMillis > 0) {
             {
                 when (powerManager.currentMode) {

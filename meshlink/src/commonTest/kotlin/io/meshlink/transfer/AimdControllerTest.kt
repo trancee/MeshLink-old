@@ -107,4 +107,56 @@ class AimdControllerTest {
         aimd.onTimeout(); aimd.onTimeout() // 1/2 = 0 → coerced to 1
         assertEquals(1, aimd.window)
     }
+
+    // --- Window min/max clamping (issue #89) ---
+
+    @Test
+    fun windowNeverExceedsMax() {
+        val aimd = AimdController(initialWindow = 2, minWindow = 2, maxWindow = 8)
+        assertEquals(2, aimd.window)
+
+        // Grow: 2 → 4 → 6 → 8 → 8 (capped)
+        repeat(4) { aimd.onAck() } // → 4
+        assertEquals(4, aimd.window)
+        repeat(4) { aimd.onAck() } // → 6
+        assertEquals(6, aimd.window)
+        repeat(4) { aimd.onAck() } // → 8
+        assertEquals(8, aimd.window)
+        repeat(4) { aimd.onAck() } // → 8 (capped at max)
+        assertEquals(8, aimd.window)
+    }
+
+    @Test
+    fun windowNeverDropsBelowMin() {
+        val aimd = AimdController(initialWindow = 4, minWindow = 3, maxWindow = 16)
+        assertEquals(4, aimd.window)
+
+        // Halve: 4 → 3 (min floor, not 2)
+        aimd.onTimeout(); aimd.onTimeout()
+        assertEquals(3, aimd.window)
+
+        // Halve again: stays at 3 (floor)
+        aimd.onTimeout(); aimd.onTimeout()
+        assertEquals(3, aimd.window)
+    }
+
+    @Test
+    fun initialWindowClampedToMinMax() {
+        // initialWindow below min → clamped to min
+        val low = AimdController(initialWindow = 1, minWindow = 3, maxWindow = 10)
+        assertEquals(3, low.window)
+
+        // initialWindow above max → clamped to max
+        val high = AimdController(initialWindow = 50, minWindow = 2, maxWindow = 10)
+        assertEquals(10, high.window)
+    }
+
+    @Test
+    fun onReconnectClampsToMinMax() {
+        val aimd = AimdController(initialWindow = 5, minWindow = 3, maxWindow = 8)
+        repeat(8) { aimd.onAck() } // grow to max
+        assertEquals(8, aimd.window)
+        aimd.onReconnect()
+        assertEquals(5, aimd.window) // reset to initial (within range)
+    }
 }

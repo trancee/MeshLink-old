@@ -1,7 +1,11 @@
 package io.meshlink.transfer
 
-internal class AimdController(private val initialWindow: Int = 1) {
-    var window: Int = initialWindow
+internal class AimdController(
+    private val initialWindow: Int = 1,
+    private val minWindow: Int = 1,
+    private val maxWindow: Int = Int.MAX_VALUE,
+) {
+    var window: Int = initialWindow.coerceIn(minWindow, maxWindow)
         private set
 
     private var cleanRounds: Int = 0
@@ -11,7 +15,7 @@ internal class AimdController(private val initialWindow: Int = 1) {
         consecutiveTimeouts = 0
         cleanRounds++
         if (cleanRounds >= 4) {
-            window += 2
+            window = (window + 2).coerceAtMost(maxWindow)
             cleanRounds = 0
         }
     }
@@ -20,13 +24,13 @@ internal class AimdController(private val initialWindow: Int = 1) {
         cleanRounds = 0
         consecutiveTimeouts++
         if (consecutiveTimeouts >= 2) {
-            window = (window / 2).coerceAtLeast(1)
+            window = (window / 2).coerceAtLeast(minWindow)
             consecutiveTimeouts = 0
         }
     }
 
     fun onReconnect() {
-        window = initialWindow
+        window = initialWindow.coerceIn(minWindow, maxWindow)
         cleanRounds = 0
         consecutiveTimeouts = 0
     }
