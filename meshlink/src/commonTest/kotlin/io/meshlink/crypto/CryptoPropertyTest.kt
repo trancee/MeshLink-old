@@ -13,11 +13,17 @@ import kotlin.test.assertTrue
  * Each test generates randomized inputs and verifies algebraic properties
  * that must hold for all valid inputs — not just golden-vector happy paths.
  * Uses `Random(seed = 42)` for reproducibility per project convention.
+ *
+ * Uses the platform [CryptoProvider] (JCA on JVM) rather than
+ * [PureKotlinCryptoProvider] because these tests validate *algebraic
+ * properties* (sign/verify round-trip, commutativity, AEAD symmetry),
+ * not a specific implementation. The [DifferentialCryptoTest] in `jvmTest`
+ * cross-validates PureKotlin vs JCA.
  */
 class CryptoPropertyTest {
 
     private val rng = Random(seed = 42)
-    private val crypto = PureKotlinCryptoProvider()
+    private val crypto: CryptoProvider = CryptoProvider()
     private val iterations = 200
 
     // ── Ed25519: sign/verify round-trip ─────────────────────────

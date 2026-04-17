@@ -65,7 +65,7 @@ jobs:
       # Gradle resolves the task graph once, shares configuration cache,
       # and avoids a second daemon startup.
       - name: Run detekt + JVM tests + coverage
-        run: ./gradlew detekt :meshlink:jvmTest :meshlink:jacocoTestReport :meshlink:jacocoTestCoverageVerification --parallel --build-cache
+        run: ./gradlew detekt :meshlink:jvmTest :meshlink:jacocoTestReport :meshlink:jacocoTestCoverageVerification --parallel --build-cache -Pmeshlink.test.iterations=100
 
       - name: Publish test report
         if: success() || failure()

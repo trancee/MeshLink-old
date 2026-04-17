@@ -21,7 +21,7 @@ ChaCha20-Poly1305, detekt 1.23.8.
 # Prerequisites: Java 21 (Zulu recommended), Android SDK (compileSdk 36, minSdk 26)
 git clone <repo-url> && cd MeshLink
 ./gradlew detekt                        # Lint — must pass with zero issues
-./gradlew :meshlink:jvmTest --parallel  # Fastest test suite (~30s)
+./gradlew :meshlink:jvmTest --parallel  # Fastest test suite (~15s)
 ```
 
 Gradle wrapper downloads all dependencies automatically. Configuration cache
@@ -37,7 +37,8 @@ passes and the relevant test suite is green.
 ./gradlew detekt
 
 # 2. Run tests for the platform you changed
-./gradlew :meshlink:jvmTest --parallel           # JVM / commonMain changes
+./gradlew :meshlink:jvmTest --parallel           # JVM / commonMain changes (~15s)
+# CI uses -Pmeshlink.test.iterations=100 for thorough crypto fuzzing (~30s)
 ./gradlew :meshlink:iosSimulatorArm64Test         # iOS changes
 ./gradlew :meshlink:macosArm64Test                # macOS changes
 ./gradlew :meshlink:linuxX64Test                  # Linux changes

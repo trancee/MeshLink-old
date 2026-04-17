@@ -16,13 +16,17 @@ import kotlin.test.assertTrue
  *
  * JVM-only: runs as part of `jvmTest`. Other platforms cannot compare
  * against JCA.
+ *
+ * Iteration count is controlled by the `meshlink.test.iterations` system
+ * property (default 10 for fast local feedback). CI sets this to 100 for
+ * thorough coverage.
  */
 class DifferentialCryptoTest {
 
     private val pure = PureKotlinCryptoProvider()
     private val jca = JvmCryptoProvider()
     private val rng = Random(seed = 42)
-    private val iterations = 100
+    private val iterations = System.getProperty("meshlink.test.iterations")?.toIntOrNull() ?: 10
 
     // ── Ed25519 sign cross-verify ───────────────────────────────
 

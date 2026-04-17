@@ -243,6 +243,14 @@ tasks.withType<AbstractTestTask> {
         events("passed", "skipped", "failed")
         showStandardStreams = false
     }
+    // Forward iteration-count property to test JVMs for property/differential tests.
+    // Usage: ./gradlew :meshlink:jvmTest -Pmeshlink.test.iterations=10
+    if (this is Test) {
+        val iters = project.findProperty("meshlink.test.iterations")?.toString()
+        if (iters != null) {
+            systemProperty("meshlink.test.iterations", iters)
+        }
+    }
     addTestListener(object : TestListener {
         override fun beforeSuite(suite: TestDescriptor) {}
         override fun afterSuite(suite: TestDescriptor, result: TestResult) {
