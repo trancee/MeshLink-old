@@ -438,7 +438,7 @@ Since every device operates as both BLE central and peripheral, two devices disc
 
 - **Maximum message size:** ~100KB (text content + profile photos)
 - **BLE MTU reality:** Negotiated MTU is typically 244-512 bytes per write
-- At 244 bytes/chunk, a 100KB payload requires **~410 chunks** for a direct (single-hop) transfer. Multi-hop routed transfers use more chunks due to the `routed_message` envelope overhead (43-123 bytes per chunk depending on hop count).
+- At 244 bytes/chunk, a 100KB payload requires **~410 chunks** for a direct (single-hop) transfer. Multi-hop routed transfers use more chunks due to the `routed_message` envelope overhead (52-172 bytes per chunk depending on visited list size — 52-byte fixed header plus 12 bytes per visited entry, up to `maxHops` entries).
 
 ### Chunking & Reassembly
 
@@ -870,13 +870,13 @@ The visited list uses **12-byte peer IDs** (truncated SHA-256 of X25519 public k
 
 **Hash collision risk:** Truncated SHA-256 (96-bit) collision probability is ~N²/2⁹⁶, negligible for meshes ≤10,000 peers. A `LOOP_DETECTED` diagnostic is emitted when a message is dropped due to visited-list match.
 
-**Origin peer Visited List:** The origin sender transmits with `visited_count=0` - it does not add itself to the visited list. The origin's identity is already encoded in the `sender` field of the routed_message envelope. The first relay receives V=0, adds its own hash (V=1), and forwards. This saves 12 bytes on single-hop messages.
+**Origin peer Visited List:** When `visitedListEnabled` is true (the default), the origin sender includes its own peer ID in the visited list (`visited_count=1`). The first relay receives V=1 (origin), adds its own hash (V=2), and forwards. When `visitedListEnabled` is false, the visited list is empty and loop prevention relies solely on the hop counter and dedup set.
 
 ### Message Deduplication
 
 Every peer maintains a **recently-seen message ID set**, bounded by both time and count:
 
-- **Time bound:** entries older than `maxHops × bufferTTL` are evicted (default: 150 min).
+- **Time bound:** entries older than `maxHops × bufferTtlMillis` are evicted (default: 150 min).
 - **Count bound:** 100,000 entries (configurable via `dedupCapacity`). Memory: ~2.4 MB.
 - On receiving any message, check if `messageId` is in the seen set. If seen → drop silently. If new → add and process normally.
 
@@ -894,7 +894,7 @@ When the recipient is temporarily unreachable, mesh nodes buffer encrypted messa
 
 - **Who buffers:** Any peer in the mesh (messages are E2E encrypted - buffering peers cannot read content)
 - **Default TTL:** 15 minutes (configurable by library consumer)
-- **Per-peer independent TTL:** Each peer starts its own 15-minute countdown from the moment it receives the message. No shared clock is needed - TTL is purely local. This means a message can theoretically survive up to `maxHops × bufferTTL` (default 150 minutes) across the full relay chain. **No wire-format TTL.** Per-peer buffer TTL + visited-list loop prevention + dedup window provide sufficient message lifetime bounds.
+- **Per-peer independent TTL:** Each peer starts its own 15-minute countdown from the moment it receives the message. No shared clock is needed - TTL is purely local. This means a message can theoretically survive up to `maxHops × bufferTtlMillis` (default 150 minutes) across the full relay chain. **No wire-format TTL.** Per-peer buffer TTL + visited-list loop prevention + dedup window provide sufficient message lifetime bounds.
 - **Buffer size:** Fixed default **1,048,576 bytes (1 MB)**, configurable via `bufferCapacity`. Covers 10× 100KB messages. No auto-adaptive sizing in v1 - avoids platform-specific memory queries and non-deterministic behavior.
 
 **OOM handling:** If buffer allocation fails, emit `MEMORY_PRESSURE` diagnostic and retry with half the configured size (floor: 256KB).
@@ -1050,7 +1050,7 @@ See [diagrams.md § Noise XX Handshake](diagrams.md#5-noise-xx-handshake) for th
 
 ### Replay Protection
 
-A malicious relay could record and replay a `RoutedMessage` envelope. To prevent this, the E2E encrypted payload includes a **replay counter** (uint64) per sender. The recipient maintains a **64-counter sliding window** per sender (DTLS-style, per RFC 6347 §4.1.2.6): track the highest-seen counter N and a 64-bit bitmap for counters [N-63, N]. Accept any counter in this range whose bit is unset. Reject counters < N-63 as too old, or any counter whose bit is already set as replayed. This tolerates message reordering from multi-path routing (gap typically 1-3 messages) while maintaining replay protection. The replay counter store is **global across all connections**, keyed by the sender's Ed25519 public key (not by connection). This prevents cross-connection replay attacks - if the same sender connects via two different relay paths, the same counter window applies. Cost: 16 bytes per sender in the peer table (8 bytes highest counter + 8 bytes bitmap).
+A malicious relay could record and replay a `RoutedMessage` envelope. To prevent this, the `routed_message` envelope includes a **replay counter** (uint64, little-endian) per sender in cleartext (see §3 wire format). The recipient maintains a **64-counter sliding window** per sender (DTLS-style, per RFC 6347 §4.1.2.6): track the highest-seen counter N and a 64-bit bitmap for counters [N-63, N]. Accept any counter in this range whose bit is unset. Reject counters < N-63 as too old, or any counter whose bit is already set as replayed. This tolerates message reordering from multi-path routing (gap typically 1-3 messages) while maintaining replay protection. The replay counter store is **global across all connections**, keyed by the sender's Ed25519 public key (not by connection). This prevents cross-connection replay attacks - if the same sender connects via two different relay paths, the same counter window applies. Cost: 16 bytes per sender in the peer table (8 bytes highest counter + 8 bytes bitmap).
 
 ```mermaid
 flowchart LR
@@ -1350,7 +1350,7 @@ Post-v1 mitigations:
 
 **Route poisoning (accepted risk):** A malicious peer could advertise low route costs to attract traffic as a blackhole. Route cost sanity validation (§4) catches trivial attacks. Sophisticated attacks with plausible costs are accepted: BLE proximity limits the attack surface, and E2E encryption prevents content access.
 
-**Replay window shift (accepted risk):** An attacker could send a message with an artificially high counter, shifting the recipient's sliding window. This requires possession of the sender's private key, at which point full impersonation is already possible. Key compromise is addressed by `rotateIdentity()`.
+**Replay window shift (accepted risk):** A malicious relay could modify the replay counter in the cleartext `routed_message` envelope to an artificially high value, shifting the recipient’s sliding window and causing future legitimate messages from that sender to be rejected as "too old." This does not require possession of the sender’s private key — any authenticated relay along the path has access to the envelope during hop-by-hop re-encryption. Mitigations: relay reputation tracking (the manipulating relay accumulates failure marks from undelivered messages), the dedup set provides backup duplicate detection, and the sender can call `rotateIdentity()` to reset.
 
 ---
 
