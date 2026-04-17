@@ -389,7 +389,7 @@ Connections are managed with a **hybrid persistent + on-demand approach**:
 - **No reserved slots** - persistent connections fill all slots. When an on-demand connection is needed and no slot is free, the **lowest-priority persistent connection is evicted immediately** to make room. The message in hand is more valuable than a speculative persistent connection.
 
 **Connection eviction priority (highest priority = kept longest):**
-1. **Active transfer** - NEVER evict a connection with an in-flight transfer (wait for `chunkInactivityTimeout`)
+1. **Active transfer** - NEVER evict a connection with an in-flight transfer (wait for `chunkInactivityTimeoutMillis`)
 2. **Recent activity** - among idle connections, keep the most recently used (last message sent/received)
 3. **Route cost tiebreak** - among connections with identical last-activity time, keep the lower route cost
 
@@ -400,7 +400,7 @@ Simple, predictable, no weighted scoring. Active transfers are fully protected; 
 ```mermaid
 flowchart TD
     A(["🔌 New connection needed<br/>& no free slots"]) --> B{"Any idle connections<br/>(no active transfer)?"}
-    B -->|No| C["All connections have active transfers<br/>- wait for chunkInactivityTimeout"]
+    B -->|No| C["All connections have active transfers<br/>- wait for chunkInactivityTimeoutMillis"]
     B -->|Yes| D["Sort idle connections by<br/>last activity (oldest first)"]
     D --> E{"Ties in last-activity<br/>timestamp?"}
     E -->|Yes| F["Tiebreak: evict higher<br/>route cost connection"]
@@ -902,7 +902,7 @@ When the recipient is temporarily unreachable, mesh nodes buffer encrypted messa
 **Low-memory response:** On OS memory warning, the library performs **tiered memory shedding**:
 1. **Flush relay buffers** - evict all relay message buffers (own-outbound preserved). **Active cut-through relay transfers are exempt** - only their idle buffer copies (completed relays) are evicted. Relay senders will retry via SACK.
 2. **Shrink dedup set** - evict oldest 50% of dedup entries. Risk: some recently-seen messages may be redelivered as duplicates (acceptable under memory pressure).
-3. **Drop lowest-priority connections** - reduce active connections to 50% of current power mode limit, evicting idle connections LRU-style (active transfers evicted last). Active cut-through transfers that were exempt from tier 1 ARE evicted at this tier - a **NACK (`chunk_ack` with bitmask=0)** is sent to the sender so they retry immediately instead of waiting for `chunkInactivityTimeout`.
+3. **Drop lowest-priority connections** - reduce active connections to 50% of current power mode limit, evicting idle connections LRU-style (active transfers evicted last). Active cut-through transfers that were exempt from tier 1 ARE evicted at this tier - a **NACK (`chunk_ack` with bitmask=0)** is sent to the sender so they retry immediately instead of waiting for `chunkInactivityTimeoutMillis`.
 
 Each tier is triggered only if the previous tier was insufficient. A `memoryPressure` diagnostic event is emitted at each tier.
 
@@ -938,7 +938,7 @@ flowchart TD
     K1 --> L["Evict from lowest\ntier first"]
 ```
 
-- The `bufferTTL` is a maximum, not a guarantee - early eviction under pressure is expected.
+- The `bufferTtlMillis` is a maximum, not a guarantee - early eviction under pressure is expected.
 
 **Relay buffer accounting:** The buffer pool is **shared** for own-outbound and relay traffic, with a **75% relay cap** (soft - relay can use full pool when no own-outbound messages are queued). The remaining **25% is reserved** for the device's own outbound messages.
 
@@ -1024,7 +1024,7 @@ Each BLE GATT connection between two mesh nodes follows a strict **connection es
 3. **GATT service discovery** — `discoverServices()` → `discoverCharacteristics()` (10s timeout; failure → disconnect). If the MeshLink service UUID is not found among discovered services → disconnect.
 4. **Noise XX handshake** - mutual authentication + key exchange (`handshakeTimeout`, default 8s)
 
-**Total budget:** 23 seconds maximum from scan to encrypted session. Each step must complete before the next begins. Failure at any step → disconnect + appropriate diagnostic event. No partial-step retry - reconnection occurs via normal BLE discovery.
+**Total budget:** 28 seconds maximum from scan to encrypted session. Each step must complete before the next begins. Failure at any step → disconnect + appropriate diagnostic event. No partial-step retry - reconnection occurs via normal BLE discovery.
 
 After the Noise XX handshake completes, all data flowing over that connection (chunks, control messages, forwarded envelopes) is encrypted with the resulting session transport keys.
 
@@ -1111,7 +1111,7 @@ Rationale: 20/min = 4× typical app messaging rate (~5 msg/min). At 50 senders �
 
 An attacker with physical access to multiple devices can generate many valid Ed25519 identities and flood the mesh with Sybil peers. MeshLink mitigates this with two mechanisms:
 
-**Handshake rate limiting:** New Noise XX handshakes are rate-limited to **1 per second per BLE MAC address range**. This forces Sybil devices to spend real time establishing connections. TOFU-pinned peers (already trusted) are exempt from the rate limit - only initial handshakes with unknown peers are throttled. Configurable via `handshakeRateLimit`.
+**Handshake rate limiting:** New Noise XX handshakes are rate-limited to **1 per second per BLE MAC address range**. This forces Sybil devices to spend real time establishing connections. TOFU-pinned peers (already trusted) are exempt from the rate limit - only initial handshakes with unknown peers are throttled. Configurable via `handshakeRateLimitPerSec`.
 
 **Per-neighbor routing table cap:** Routes learned through any single neighbor are capped at 30% of the routing table (see §4 Routing Algorithm). This prevents a Sybil cluster from dominating path selection by flooding routes through a single relay.
 
@@ -1164,7 +1164,7 @@ meshLink.rotateIdentity()  // generates new Ed25519 keypair, broadcasts rotation
 - **Warning:** Peers not reachable during rotation will reject future messages until they receive the announcement (via broadcast or direct contact). Undecryptable messages are **dropped** - the sender retries after the announcement propagates the new key.
 - **In-flight message impact:** Relays are unaffected (forward opaquely). Only the **destination** is affected if it hasn't received the rotation announcement → Noise K unseal fails → message dropped. The sender's retry mechanism (`bufferTtlMillis`=15min default) exceeds announcement propagation (~10-30s), so recovery is automatic.
 - **No post-rotation send hold** - the ~30s drop window is acceptable for this rare, user-initiated operation.
-- **Old-key session teardown:** After broadcasting the rotation announcement, old-key Noise XX sessions are kept alive for active transfers. Hard timeout: **75 seconds**. After the hard timeout, all remaining old-key sessions are forcibly closed regardless of transfer state - in-flight transfers are terminated (senders retry with new key via SACK resume). The rotating peer initiates teardown. Old key is erased only after all old-key sessions are closed. **Grace period interaction:** Key rotation old-key session grace (75s) is independent from connection eviction grace (30s). If a power mode downgrade occurs during key rotation, connections with old-key sessions receive the **longer** of the two grace periods to avoid cascade failures. Specifically: eviction grace = `max(evictionGracePeriod, remaining_rotation_grace)`.
+- **Old-key session teardown:** After broadcasting the rotation announcement, old-key Noise XX sessions are kept alive for active transfers. Hard timeout: **75 seconds**. After the hard timeout, all remaining old-key sessions are forcibly closed regardless of transfer state - in-flight transfers are terminated (senders retry with new key via SACK resume). The rotating peer initiates teardown. Old key is erased only after all old-key sessions are closed. **Grace period interaction:** Key rotation old-key session grace (75s) is independent from connection eviction grace (30s). If a power mode downgrade occurs during key rotation, connections with old-key sessions receive the **longer** of the two grace periods to avoid cascade failures. Specifically: eviction grace = `max(evictionGracePeriodMillis, remaining_rotation_grace)`.
 
 **`rotateIdentity()` API:**
 ```kotlin
@@ -1365,11 +1365,11 @@ Post-v1 mitigations:
 
 **Broadcast propagation model:** Broadcasts relay hop-by-hop. Each receiving peer re-sends the broadcast to all its neighbors (except the source), decrementing a hop counter. The broadcast is dropped when hop counter reaches 0 or dedup detects a duplicate. This bounds amplification: at `broadcastTtl=2` with 5 neighbors, a single broadcast generates ~10-15 relay messages. The `broadcastTtl` config parameter (default 2, range 1-`maxHops`) controls reach vs. overhead. `broadcastTtl` is configurable in the range **1-`maxHops`** (default 2). Setting `broadcastTtl > maxHops` is rejected by config validation.
 
-**Broadcast rate limiting:** Broadcasts have a **separate rate limit** of **10 broadcasts per minute per sender** (configurable via `broadcastRateLimit`), independent of the 20 msg/min direct message quota. This prevents broadcast-heavy apps from starving direct messages and limits mesh-wide amplification. At 10 broadcasts/min × TTL=2 × 5 neighbors ≈ 100-150 relay messages/min - acceptable on BLE.
+**Broadcast rate limiting:** Broadcasts have a **separate rate limit** of **10 broadcasts per minute per sender** (configurable via `broadcastRateLimitPerMin`), independent of the 20 msg/min direct message quota. This prevents broadcast-heavy apps from starving direct messages and limits mesh-wide amplification. At 10 broadcasts/min × TTL=2 × 5 neighbors ≈ 100-150 relay messages/min - acceptable on BLE.
 
 **Broadcast relay rate limiting:** When a peer refloods a received broadcast to its neighbors, each relay transmission is subject to the same `checkRelayRate()` per-sender-per-neighbor limit used for routed message forwarding (`senderNeighborLimitPerMin`, default 20/min). This prevents a single attacker from forcing every peer in the mesh to reflood a burst of distinct signed broadcasts without per-sender throttling at the relay layer (FIND-NEW-03 mitigation).
 
-**Outbound broadcast rate limit:** The `broadcastRateLimit` is also enforced **locally on the sending device** - `broadcast()` returns an error (`broadcastRateLimitExceeded`) if the consuming app exceeds the configured rate. This prevents a buggy or misbehaving consuming app from flooding the mesh at the source, before airtime is wasted. Without this, each remote peer would independently drop excess broadcasts via its inbound rate limit, but BLE airtime would already be consumed.
+**Outbound broadcast rate limit:** The `broadcastRateLimitPerMin` is also enforced **locally on the sending device** - `broadcast()` returns an error (`broadcastRateLimitExceeded`) if the consuming app exceeds the configured rate. This prevents a buggy or misbehaving consuming app from flooding the mesh at the source, before airtime is wasted. Without this, each remote peer would independently drop excess broadcasts via its inbound rate limit, but BLE airtime would already be consumed.
 
 **Broadcast signing:** Ed25519-signed (sender identity key) for authenticity and integrity without confidentiality:
 
@@ -1411,7 +1411,7 @@ Post-v1 mitigations:
 **Two-tier delivery semantics:**
 - **`onTransferProgress(messageId, progress)`** - tracks chunk ACKs (SACK). This is a **relay-level, unsigned optimization hint**. SACK forgery by a malicious relay could report false progress but cannot fake delivery.
 - **`onMessageDelivered(messageId)` / `onDeliveryConfirmed(messageId)`** - fires ONLY on receipt of a **signed delivery ACK** from the recipient (Ed25519 signature). This is cryptographic proof of delivery.
-- **`onTransferFailed(messageId, reason)`** - fires if the delivery ACK is not received within `bufferTTL`.
+- **`onTransferFailed(messageId, reason)`** - fires if the delivery ACK is not received within `bufferTtlMillis`.
 
 **Strict single-signal rule:** Each messageId receives **exactly one terminal callback** - either `onDeliveryConfirmed` or `onTransferFailed`, never both. Once `onTransferFailed` fires for a messageId, that ID is **tombstoned**. If a late delivery ACK arrives after the tombstone (e.g., via a slow relay path), it is silently dropped + a `lateDeliveryAck(messageId)` diagnostic event is emitted for observability. This mirrors promise/future semantics: resolve exactly once.
 
@@ -1513,7 +1513,7 @@ When battery level crosses a threshold and the power mode changes:
    - **Advertising restart gap:** Updating the advertisement payload (with the new power mode bits) requires briefly stopping and restarting the BLE advertiser (~100ms). During this window the device is invisible to scanners. At the advertising intervals used (250ms-2000ms), this gap is shorter than one advertising interval and will not trigger false presence evictions.
 2. **BLE connection parameters** are re-requested based on activity state (active transfer: 15ms/0; idle: 100ms/4). The OS makes the final decision for existing connections.
 3. **Connection eviction:** Lowest-priority connections are evicted to the new mode's limit.
-   - **Grace period:** Connections with in-flight relay transfers are deferred up to **30 seconds** (`evictionGracePeriod`). If the transfer completes early, the slot is released immediately. Eviction uses the standard connection eviction priority (active transfer > LRU > route cost). The `evictionGracePeriod` (default 30 seconds) is intentionally set to match the `chunkInactivityTimeout` (default 30 seconds) so that connection drain aligns with transfer timeout semantics - a transfer that has been idle for the full grace period would have timed out anyway.
+   - **Grace period:** Connections with in-flight relay transfers are deferred up to **30 seconds** (`evictionGracePeriodMillis`). If the transfer completes early, the slot is released immediately. Eviction uses the standard connection eviction priority (active transfer > LRU > route cost). The `evictionGracePeriodMillis` (default 30 seconds) is intentionally set to match the `chunkInactivityTimeoutMillis` (default 30 seconds) so that connection drain aligns with transfer timeout semantics - a transfer that has been idle for the full grace period would have timed out anyway.
    - **Slot accounting:** New mode's budget is enforced immediately. Grace-period connections are second-class - evictable by any new connection request (lowest priority score first). They count toward `active_connections` but do not block new connections.
    - **Memory pressure override:** OS memory warning cancels all grace periods and evicts immediately (OOM kill > lost transfer).
    - **Failure handling:** If `BLE.disconnect()` fails → wait 500ms + retry once → if still fails, queue message in own-outbound buffer (25% cap). No force-close or hardware reset (unpredictable BLE stack behavior on Android).
