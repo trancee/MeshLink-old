@@ -305,7 +305,7 @@ The chunk size is set once at connection establishment and **does not change** i
 **Fallback and degradation:**
 - If L2CAP channel setup fails (known reliability issues on some Android OEMs - Samsung, OnePlus): fall back to GATT for that connection. Mark peer as GATT-only for the session.
 - If L2CAP channel drops mid-transfer: the receiver sends a `resume_request` (0x08) to resume from the last byte offset (see §3 Chunking & Reassembly). The `transportModeChanged` diagnostic event is emitted.
-- Attempt L2CAP open up to **3 total attempts** (1 initial + 2 retries) with exponential backoff (200ms → 800ms, base 200ms × 4n) before marking the peer GATT-only. GATT-only designation is **permanent for the current session** - the library does not retry L2CAP for that peer until the app is restarted (in case a firmware update or OS change fixes the issue). This avoids periodic retry overhead on devices with fundamentally broken L2CAP stacks.
+- Attempt L2CAP open up to **4 total attempts** (1 initial + 3 retries) with exponential backoff (200ms → 400ms → 800ms, base 200ms × 2^n) before marking the peer GATT-only. GATT-only designation is **permanent for the current session** - the library does not retry L2CAP for that peer until the app is restarted (in case a firmware update or OS change fixes the issue). This avoids periodic retry overhead on devices with fundamentally broken L2CAP stacks.
 - L2CAP failure is **never fatal** - GATT is always available.
 
 **L2CAP OEM capability probe:** On first connection to a new `manufacturer|model|SDK_INT` combination, the library attempts a single L2CAP channel open. Success → cached as “L2CAP-capable”. Failure → cached as “GATT-only” with a **30-day expiry** (firmware updates may fix the issue). Cache is persisted alongside the existing Android connection limit data (same `manufacturer|model|SDK_INT` key). `L2CAP_FALLBACK` diagnostic emitted on probe failure.
@@ -319,8 +319,8 @@ flowchart TD
     E --> F["Peripheral sends PSM\nvia GATT Control Characteristic"]
     F --> G["Central opens\nL2CAP channel to PSM"]
     G --> H{"L2CAP open\nsuccessful?"}
-    H -- No --> I["Retry\n(3 total attempts,\nexp. backoff 200ms→800ms)"]
-    I --> J{"All 3 attempts\nfailed?"}
+    H -- No --> I["Retry\n(4 total attempts,\nexp. backoff 200ms→400ms→800ms)"]
+    I --> J{"All 4 attempts\nfailed?"}
     J -- Yes --> K["Mark peer GATT-only\n(permanent for session)"]
     J -- No --> G
     H -- Yes --> L["Data plane upgraded\nto L2CAP"]
@@ -372,7 +372,7 @@ Protocol version, mesh network hash, L2CAP PSM, and key hash are bit-packed into
 
 > **Unified peer ID:** The 12-byte key hash in the BLE advertisement is identical to the 12-byte wire protocol peer ID (first 12 bytes of SHA-256 of the X25519 public key). No dual-ID mapping is needed.
 
-**Mesh network isolation:** The advertisement includes a **16-bit FNV-1a hash of the `appId`** string. Scanning peers skip connections to devices with non-matching mesh hashes, isolating different apps at the BLE scan level - before any GATT connection or handshake occurs. When `appId` is null, the hash is `0x0000`, which matches all peers (backward compatible). As a second layer, inbound messages with a non-matching `appId` hash are silently dropped at the recipient.
+**Mesh network isolation:** The advertisement includes an **8-bit FNV-1a hash of the `appId`** string (FNV-1a 32-bit XOR-folded to 8 bits; ~1/256 false positive rate). Scanning peers skip connections to devices with non-matching mesh hashes, isolating different apps at the BLE scan level - before any GATT connection or handshake occurs. When `appId` is null, the hash is `0x00`, which matches all peers (backward compatible). As a second layer, inbound messages with a non-matching `appId` hash (8-byte truncated SHA-256) are silently dropped at the recipient.
 
 **Version pre-check:** The 4-bit version field in byte 0 allows scanning peers to determine the remote protocol version *before* connecting. If a peer scans an advertisement with an unsupported major version, it skips the connection entirely. Version negotiation occurs during the Noise XX handshake (see §12).
 
@@ -895,7 +895,7 @@ When the recipient is temporarily unreachable, mesh nodes buffer encrypted messa
 - **Who buffers:** Any peer in the mesh (messages are E2E encrypted - buffering peers cannot read content)
 - **Default TTL:** 15 minutes (configurable by library consumer)
 - **Per-peer independent TTL:** Each peer starts its own 15-minute countdown from the moment it receives the message. No shared clock is needed - TTL is purely local. This means a message can theoretically survive up to `maxHops × bufferTTL` (default 150 minutes) across the full relay chain. **No wire-format TTL.** Per-peer buffer TTL + visited-list loop prevention + dedup window provide sufficient message lifetime bounds.
-- **Buffer size:** Fixed default **1,048,576 bytes (1 MB)**, configurable via `bufferMaxSize` (min 256KB, max 8MB). Covers 10× 100KB messages. No auto-adaptive sizing in v1 - avoids platform-specific memory queries and non-deterministic behavior.
+- **Buffer size:** Fixed default **1,048,576 bytes (1 MB)**, configurable via `bufferCapacity`. Covers 10× 100KB messages. No auto-adaptive sizing in v1 - avoids platform-specific memory queries and non-deterministic behavior.
 
 **OOM handling:** If buffer allocation fails, emit `MEMORY_PRESSURE` diagnostic and retry with half the configured size (floor: 256KB).
 
@@ -1040,7 +1040,7 @@ Noise XX provides mutual authentication, session-level forward secrecy, and simp
 
 Both payloads are encrypted. Field encoding: `version` = uint16 **BE** (big-endian, major×256 + minor), `capability` = 1 byte (bit 0 = L2CAP, bits 1-7 reserved; unknown bits silently ignored per §12 Protocol Governance & Versioning), `l2cap_psm` = uint16 **BE** (`0x0000` = no L2CAP support). See [wire-format-spec.md § Noise XX Handshake Payload](wire-format-spec.md#noise-xx-handshake-payload-5-bytes) for the authoritative byte layout. **Forward-compatible payload extension:** Receivers MUST accept payloads ≥5 bytes and silently ignore any trailing bytes beyond the first 5. This allows minor versions to append new fields (e.g., max-chunk-size hint) without a major version bump. After Message 3, both peers know each other's protocol version, L2CAP capability, and PSM. Version negotiation rules (§12 Protocol Governance & Versioning) apply to the exchanged versions. If version negotiation fails (gap > 1 major version), the connection is torn down immediately.
 
-**Extension model:** Capability bits (8 flags in the capability byte) are the sole mechanism for feature negotiation. Both peers AND their capability bytes; features requiring unsupported bits are disabled for that session. No TLV encoding - the 8-bit capability field provides sufficient feature flags for v1-v3. The reserved 5th payload byte is set to `0x00` by v1 peers and ignored if non-zero. Capability byte exhaustion (all 8 bits used) is addressed at the next major version bump.
+**Extension model:** Capability bits (8 flags in the capability byte) are the sole mechanism for feature negotiation. Both peers AND their capability bytes; features requiring unsupported bits are disabled for that session. No TLV encoding - the 8-bit capability field provides sufficient feature flags for v1-v3. Capability byte exhaustion (all 8 bits used) is addressed at the next major version bump.
 
 **Payload framing:** The Noise framework delivers handshake payloads as discrete `ByteArray` blobs - they are length-delimited by the Noise protocol itself. There is no risk of trailing bytes polluting the BLE read buffer. Receivers read the first 5 bytes `{version, capability, PSM}` and silently discard any trailing bytes in the same blob.
 
@@ -1077,7 +1077,7 @@ This creates **defense-in-depth**: replay counter (primary) + dedup set (backup)
 
 **Physical tamper resistance:** Physical device compromise is outside the threat model. Apps requiring tamper resistance should use hardware-backed keystores (Android StrongBox, iOS Secure Enclave).
 
-**Counter store eviction policy:** Per-sender replay counter store: **1,000 entries** (configurable via `replayCounterMaxEntries`, LRU) with **30-day** inactivity threshold. Memory: 16 bytes × 1,000 = 16 KB (negligible).
+**Counter store eviction policy:** Per-sender replay counter store: **1,000 entries** (LRU) with **30-day** inactivity threshold. Memory: 16 bytes × 1,000 = 16 KB (negligible).
 
 ### Denial-of-Service Protection
 
@@ -1087,7 +1087,7 @@ A malicious peer in BLE range could flood the mesh with fake messages, exhaustin
 
 | Aspect | Detail |
 |--------|--------|
-| Limit | 20 messages/min per originating sender, per neighbor (`peerRateLimit`) |
+| Limit | 20 messages/min per originating sender, per neighbor (`senderNeighborLimitPerMin`) |
 | Window | Monotonic-clock 60-second sliding window |
 | Enforcement | At the **relay** (earliest forwarding point), not final destination |
 | Scope | **User-level messages** only (routed_message + broadcast) |
@@ -1097,11 +1097,11 @@ A malicious peer in BLE range could flood the mesh with fake messages, exhaustin
 
 Rationale: 20/min = 4× typical app messaging rate (~5 msg/min). At 50 senders × 20 msg/min = ~17 msg/s - well within mesh capacity. An attacker must generate new device keys (expensive) to exceed the per-sender limit. The rate limit is keyed on `(neighbor, sender)` - a flood from one sender 2 hops away does not consume the relay neighbor's quota for other senders.
 
-**High-frequency apps (IoT sensors):** Apps sending >20 messages/min should increase `peerRateLimit` accordingly.
+**High-frequency apps (IoT sensors):** Apps sending >20 messages/min should increase `senderNeighborLimitPerMin` accordingly.
 
 **Chunk inactivity timeout:** If no new chunk is received for an in-progress transfer within **30 seconds** (configurable), the incomplete transfer is dropped and the reassembly buffer is freed. **Timer semantics:** The 30-second timer **resets on each received chunk** (last-chunk, not first-chunk). This means slow but progressing transfers stay alive - only truly stalled transfers time out. Each relay in a multi-hop path runs its **own independent** 30-second timer for the transfer segment it's processing. The timeout is measured on the **receiver side** for both GATT and L2CAP, even if the sender's L2CAP credits are temporarily exhausted. This prevents chunk flooding attacks where a sender starts transfers it never intends to complete.
 
-**Per-neighbor aggregate rate limit:** In addition to per-sender limits, each peer caps **total incoming user-level messages from any single neighbor** at `neighborRateLimit` (default: **100 messages/min**, configurable). Applied after per-sender limits. Excess messages dropped with `RATE_LIMIT_HIT` diagnostic. Control-plane messages are exempt.
+**Per-neighbor aggregate rate limit:** In addition to per-sender limits, each peer caps **total incoming user-level messages from any single neighbor** at `neighborAggregateLimitPerMin` (default: **100 messages/min**, configurable). Applied after per-sender limits. Excess messages dropped with `RATE_LIMIT_HIT` diagnostic. Control-plane messages are exempt.
 
 **NACK rate limiting:** To prevent amplification attacks (attacker floods with many fake sender IDs, causing the peer to emit a NACK for each), outgoing NACKs are rate-limited to **10 per second per neighbor**. NACKs beyond this threshold are silently dropped - the attacker receives no feedback, limiting the attack's effectiveness.
 
@@ -1162,7 +1162,7 @@ meshLink.rotateIdentity()  // generates new Ed25519 keypair, broadcasts rotation
 - Peers in `softRepin` mode automatically accept the new key
 - Peers in `strict` mode fire `onKeyChanged(peer, oldKey, newKey)` - the consuming app must call `repinKey(peerIdHex)` to accept the new key
 - **Warning:** Peers not reachable during rotation will reject future messages until they receive the announcement (via broadcast or direct contact). Undecryptable messages are **dropped** - the sender retries after the announcement propagates the new key.
-- **In-flight message impact:** Relays are unaffected (forward opaquely). Only the **destination** is affected if it hasn't received the rotation announcement → Noise K unseal fails → message dropped. The sender's retry mechanism (`bufferTTL`=5min) exceeds announcement propagation (~10-30s), so recovery is automatic.
+- **In-flight message impact:** Relays are unaffected (forward opaquely). Only the **destination** is affected if it hasn't received the rotation announcement → Noise K unseal fails → message dropped. The sender's retry mechanism (`bufferTtlMillis`=15min default) exceeds announcement propagation (~10-30s), so recovery is automatic.
 - **No post-rotation send hold** - the ~30s drop window is acceptable for this rare, user-initiated operation.
 - **Old-key session teardown:** After broadcasting the rotation announcement, old-key Noise XX sessions are kept alive for active transfers. Hard timeout: **75 seconds**. After the hard timeout, all remaining old-key sessions are forcibly closed regardless of transfer state - in-flight transfers are terminated (senders retry with new key via SACK resume). The rotating peer initiates teardown. Old key is erased only after all old-key sessions are closed. **Grace period interaction:** Key rotation old-key session grace (75s) is independent from connection eviction grace (30s). If a power mode downgrade occurs during key rotation, connections with old-key sessions receive the **longer** of the two grace periods to avoid cascade failures. Specifically: eviction grace = `max(evictionGracePeriod, remaining_rotation_grace)`.
 
@@ -1239,20 +1239,15 @@ correct. The sender's delivery timeout triggers a retry.
 
 #### H2: Pre-Handshake Message Gate
 
-`MeshEngine` **MUST** reject direct transfer message types from peers
-that have not completed the Noise XX handshake. Only handshake, keepalive,
-routed messages, broadcasts, and routing control messages are accepted
-before authentication.
-
-**Blocked pre-handshake:** `TYPE_CHUNK` (0x05), `TYPE_CHUNK_ACK` (0x06),
-`TYPE_NACK` (0x07), `TYPE_RESUME_REQUEST` (0x08), `TYPE_DELIVERY_ACK` (0x0B).
+`MeshEngine` **MUST** reject message types from peers that have not
+completed the Noise XX handshake, except for a small allowlist.
 
 **Allowed pre-handshake:** `TYPE_HANDSHAKE` (0x00), `TYPE_KEEPALIVE` (0x01),
 `TYPE_ROTATION` (0x02),
 `TYPE_BROADCAST` (0x09), `TYPE_ROUTED_MESSAGE` (0x0A).
 
-**Blocked pre-handshake (including routing control):** `TYPE_HELLO` (0x03),
-`TYPE_UPDATE` (0x04), `TYPE_CHUNK` (0x05), `TYPE_CHUNK_ACK` (0x06),
+**Blocked pre-handshake:** `TYPE_HELLO` (0x03), `TYPE_UPDATE` (0x04),
+`TYPE_CHUNK` (0x05), `TYPE_CHUNK_ACK` (0x06),
 `TYPE_NACK` (0x07), `TYPE_RESUME_REQUEST` (0x08), `TYPE_DELIVERY_ACK` (0x0B).
 
 **Design rationale:** Hello and Update are hop-by-hop routing messages that
