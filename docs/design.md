@@ -614,6 +614,24 @@ These are estimates based on BLE physical characteristics. Actual latency varies
 
 **PowerSaver mode warning:** When all peers are in PowerSaver mode, latency increases due to low scan duty cycles. For time-sensitive messaging, consider `customPowerMode` override or an app-level push notification fallback.
 
+### Message Ordering Guarantees
+
+BLE provides different ordering guarantees depending on the transport channel.
+MeshLink's protocol layer (replay guards, sequence numbers, SACK) is designed
+to handle reordering at any layer.
+
+| Transport | Ordering Guarantee | MeshLink Handling |
+|-----------|-------------------|-------------------|
+| **GATT writes** | Per-connection FIFO. Each `writeCharacteristic` completes before the next is sent. Within a single GATT connection, messages arrive in send order. | Replay guards use monotonic counters that assume in-order delivery within a connection. Out-of-order delivery (e.g., after reconnection) is handled by the 64-entry sliding window in `ReplayGuard`. |
+| **L2CAP CoC** | Stream-ordered. L2CAP Connection-Oriented Channels provide reliable, in-order byte stream delivery (similar to TCP). | Chunk sequence numbers and SACK bitmasks handle any L2CAP-level fragmentation. The credit-based flow control prevents sender overrun. |
+| **Cross-hop (routed)** | No ordering guarantee. Messages routed through different relay peers may arrive out of order at the destination. | The `DedupSet` (100,000 entries) prevents duplicate delivery. Replay counters are per-sender, not per-hop. The reassembly buffer (`TransferEngine`) uses sequence numbers and SACK to reconstruct chunked messages regardless of chunk arrival order. |
+| **After reconnection** | Counter gap. If a peer disconnects and reconnects (BLE address rotation, connection drop), the replay counter may jump. | The sliding window (`ReplayGuard.kt:22-35`) accepts any counter higher than `highestSeen`, and accepts counters within the 64-entry window below `highestSeen`. Counters older than the window are rejected. Persisted counters (`PersistedReplayGuard`) survive app restart. |
+
+**Design decision:** MeshLink does not rely on transport-layer ordering for
+correctness. All ordering-sensitive operations (replay rejection, chunk
+reassembly, route sequence freshness) use application-layer sequence numbers
+that are independent of the BLE transport.
+
 ### 3.1 Message Flow
 
 #### Outbound Unicast

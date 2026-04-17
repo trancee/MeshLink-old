@@ -474,6 +474,80 @@ mesh.sweepExpiredPendingMessages()                   // Remove expired pending m
 mesh.shedMemoryPressure()                            // Emergency memory pressure relief
 ```
 
+### Monitoring & Alerting Guidance
+
+MeshLink emits 22 diagnostic codes via `diagnosticEvents`. The table below
+classifies them by recommended alert action for production deployments.
+
+#### Alert Immediately (CRITICAL)
+
+| Code | Meaning | Recommended Action |
+|------|---------|--------------------|
+| `DUPLICATE_IDENTITY` | Two peers share the same key hash — possible Sybil attack or key collision | Log peer IDs, alert operator, consider blacklisting if persistent |
+| `BLE_STACK_UNRESPONSIVE` | Platform BLE stack is not responding | Restart BLE subsystem; if recurring, restart the app |
+| `DECRYPTION_FAILED` | E2E or hop-by-hop decryption failed — possible tampering or key mismatch | Log sender ID; if sustained from one peer, investigate key compromise |
+
+#### Alert on Threshold (WARNING)
+
+| Code | Threshold | Meaning |
+|------|-----------|--------|
+| `REPLAY_REJECTED` | > 10/min from one sender | Possible replay attack or severely reordered transport |
+| `RATE_LIMIT_HIT` | > 5/min | A peer or the local node is being rate-limited — may indicate flood |
+| `BUFFER_PRESSURE` | Any occurrence | Outbound buffer is near capacity — messages may be dropped |
+| `MEMORY_PRESSURE` | Any occurrence | Memory shedding was triggered — mesh is under resource stress |
+| `NEXTHOP_UNRELIABLE` | > 3 in 5 min | A route's next hop is failing frequently — route may be stale |
+| `LOOP_DETECTED` | Any occurrence | A routing loop was detected and the message was dropped |
+| `HOP_LIMIT_EXCEEDED` | > 5/min | Messages are being dropped at the hop limit — mesh may be too deep |
+
+#### Log Only (INFO)
+
+| Code | Purpose |
+|------|--------|
+| `ROUTE_CHANGED` | Routing table updated — normal during topology changes |
+| `PEER_PRESENCE_EVICTED` | Stale peer removed from presence table |
+| `TRANSPORT_MODE_CHANGED` | Switched between GATT and L2CAP |
+| `L2CAP_FALLBACK` | L2CAP channel failed, fell back to GATT |
+| `GOSSIP_TRAFFIC_REPORT` | Periodic routing traffic statistics |
+| `HANDSHAKE_EVENT` | Noise XX handshake started/completed/failed |
+| `LATE_DELIVERY_ACK` | Delivery ACK arrived after transfer was already completed |
+| `SEND_FAILED` | A send operation failed (already reported via `Result`) |
+| `DELIVERY_TIMEOUT` | Delivery confirmation not received within timeout |
+| `APP_ID_REJECTED` | Message rejected due to app ID mismatch |
+| `UNKNOWN_MESSAGE_TYPE` | Received an unrecognized wire message type |
+| `MALFORMED_DATA` | Received a message that failed wire format parsing |
+
+#### Example: Threshold-Based Alerting
+
+```kotlin
+val recentCounts = mutableMapOf<DiagnosticCode, Int>()
+
+launch {
+    mesh.diagnosticEvents.collect { event ->
+        when (event.severity) {
+            Severity.ERROR, Severity.FATAL -> sendAlert(event)
+            Severity.WARN -> {
+                val count = recentCounts.merge(event.code, 1) { a, _ -> a + 1 } ?: 1
+                if (count > thresholdFor(event.code)) sendAlert(event)
+            }
+            else -> log(event)
+        }
+    }
+}
+```
+
+### Incident Response
+
+When diagnostic alerts fire in production, use the following triage guide:
+
+| Scenario | Symptoms | Response |
+|----------|----------|----------|
+| **Sybil attack** | `DUPLICATE_IDENTITY` sustained from multiple addresses | Rotate your identity (`rotateIdentity()`), alert users to verify peer fingerprints via `peerFingerprint()` |
+| **Replay flood** | `REPLAY_REJECTED` burst from one peer ID | The replay guard is working — no data is compromised. If the peer is legitimate, they may have a stale counter (app restart). Monitor for resolution. |
+| **BLE stack hang** | `BLE_STACK_UNRESPONSIVE` followed by no peer events | Call `stop()` then `start()` to reset the BLE stack. On Android, the platform may require a Bluetooth toggle. |
+| **Route blackhole** | `NEXTHOP_UNRELIABLE` + messages not arriving | Check `meshHealth()` for `reachablePeers`. Routes self-heal via Babel; if persistent, the next-hop peer may have left the mesh. |
+| **Memory exhaustion** | `MEMORY_PRESSURE` + `BUFFER_PRESSURE` | Call `shedMemoryPressure()`, increase `bufferCapacity` in config, or reduce `maxMessageSize`. Consider lowering `relayQueueCapacity` if relaying is heavy. |
+| **Key compromise suspected** | Unexpected `KeyChangeEvent` for a known peer | Verify the peer's identity out-of-band using `peerFingerprint()`. In `STRICT` trust mode, call `repinKey()` only after verification. |
+
 ---
 
 ## Error Handling
