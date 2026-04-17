@@ -41,9 +41,34 @@ permissions:
   checks: write
 
 jobs:
-  # ── Lint + JVM tests in one job (saves a full runner boot + Gradle init) ──
-  lint-and-jvm-test:
-    name: Detekt + JVM Tests
+  # ── Gate: lint must pass before any tests run ──────────────────────────
+  lint:
+    name: Detekt
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5
+        with:
+          distribution: 'zulu'
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@50e97c2cd7a37755bbfafc9c5b7cafaece252f6e # v6
+        with:
+          build-scan-terms-of-use-url: 'https://gradle.com/help/legal-terms-of-use'
+          build-scan-terms-of-use-agree: 'yes'
+
+      - name: Run detekt
+        run: ./gradlew detekt --build-cache
+
+  # ── All test jobs start in parallel after lint passes ──────────────────
+
+  jvm-test:
+    name: JVM Tests
+    needs: lint
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -61,11 +86,8 @@ jobs:
           build-scan-terms-of-use-url: 'https://gradle.com/help/legal-terms-of-use'
           build-scan-terms-of-use-agree: 'yes'
 
-      # Run detekt and JVM tests in a single Gradle invocation —
-      # Gradle resolves the task graph once, shares configuration cache,
-      # and avoids a second daemon startup.
-      - name: Run detekt + JVM tests + coverage
-        run: ./gradlew detekt :meshlink:jvmTest :meshlink:jacocoTestReport :meshlink:jacocoTestCoverageVerification --parallel --build-cache -Pmeshlink.test.iterations=100
+      - name: Run JVM tests + coverage
+        run: ./gradlew :meshlink:jvmTest :meshlink:jacocoTestReport :meshlink:jacocoTestCoverageVerification --parallel --build-cache -Pmeshlink.test.iterations=100
 
       - name: Publish test report
         if: success() || failure()
@@ -92,9 +114,9 @@ jobs:
             meshlink/build/reports/jacoco/html/
           retention-days: 14
 
-  # ── Android compile + sample apps in one job ──────────────────────────
   android-test:
     name: Android Compile + Samples
+    needs: lint
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -113,13 +135,12 @@ jobs:
           build-scan-terms-of-use-agree: 'yes'
           cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
 
-      # Single Gradle invocation compiles the library AND both sample apps.
       - name: Compile Android + build samples
         run: ./gradlew :meshlink:compileAndroidMain :meshlink-sample:android:assembleDebug :meshlink-sample:jvm:build --parallel --build-cache
 
-  # ── iOS + macOS tests in one job (saves a macOS runner boot ~2-3 min) ──
   apple-test:
     name: iOS + macOS Tests
+    needs: lint
     runs-on: macos-15
     timeout-minutes: 25
     env:
@@ -149,8 +170,6 @@ jobs:
           build-scan-terms-of-use-agree: 'yes'
           cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
 
-      # Run both Apple test suites in one Gradle invocation.
-      # Kotlin/Native compilation is shared between iOS and macOS targets.
       - name: Run iOS + macOS tests
         run: ./gradlew :meshlink:iosSimulatorArm64Test :meshlink:macosArm64Test --parallel --build-cache
 
@@ -180,6 +199,7 @@ jobs:
 
   linux-test:
     name: Linux Tests
+    needs: lint
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
