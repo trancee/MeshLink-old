@@ -386,7 +386,7 @@ A quality playbook is maintained in the `quality/` directory:
 | `quality/spec_audits/` | Saved spec audit reports |
 | `quality/results/` | Integration test results |
 
-**Read `quality/QUALITY.md` before starting any work.** It defines 14
+**Read `quality/QUALITY.md` before starting any work.** It defines 18
 fitness-to-purpose scenarios that represent the project's most critical
 correctness requirements. Every AI session must understand these before
 making changes.

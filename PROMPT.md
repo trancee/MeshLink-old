@@ -6,6 +6,8 @@
 
 > /skill:kotlin-multiplatform-expert analyze the codebase and propose changes to be aligned with the coding standards, naming conventions and best practices
 
+> /skill:quality-playbook
+
 > /skill:coverage-analysis
 
 > /skill:code-maturity-assessor

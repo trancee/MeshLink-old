@@ -146,6 +146,32 @@ the `preAuthAllowed` check
 
 **Why:** FIND-NEW-03 showed broadcast relay bypassed per-sender rate limiting.
 
+### Focus Area 11: Transfer Concurrency and Session Exhaustion
+
+**Where:** `meshlink/src/commonMain/kotlin/io/meshlink/transfer/TransferEngine.kt`,
+`meshlink/src/commonMain/kotlin/io/meshlink/engine/MeshEngine.kt` — `doDirectSend()`,
+`doRoutedSend()`
+
+**What:**
+- `beginSend()` returns `null` at concurrent limit — verify caller handles gracefully
+- Inbound session table bounded at `maxConcurrentInboundSessions` — verify per-peer fairness
+- Stale sessions swept before legitimate sessions are blocked
+- Power mode transitions don't abort in-flight transfers
+
+**Why:** QUALITY.md Scenarios 15-16 show silent message loss under transfer pressure.
+
+### Focus Area 12: Pending Message Lifecycle
+
+**Where:** `meshlink/src/commonMain/kotlin/io/meshlink/delivery/DeliveryPipeline.kt`,
+`meshlink/src/commonMain/kotlin/io/meshlink/engine/MeshEngine.kt`
+
+**What:**
+- `sweepExpiredPending()` emits diagnostics/failures for dropped messages
+- `flushPending()` TTL filter doesn't silently drop unexpired messages
+- Pending count tracked for health snapshots
+
+**Why:** QUALITY.md Scenario 17 shows silent message loss for route-pending queued messages.
+
 ## Guardrails
 
 - **Line numbers are mandatory.** If you cannot cite a specific line, do not include the finding.

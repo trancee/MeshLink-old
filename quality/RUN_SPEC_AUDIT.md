@@ -116,6 +116,32 @@ Requirements are tagged with `[Req: tier — source]`. Weight findings by tier:
     - FIND-NEW-05: All GitHub Actions SHA-pinned
     - FIND-NEW-06: `feEqual` in Ed25519 — informational, no fix needed
 
+12. **Transfer concurrency under power mode transitions:** Read
+    `TransferEngine.beginSend()` and `MeshEngine.doDirectSend()` /
+    `doRoutedSend()`. When `maxConcurrentOutbound()` returns a lower value
+    (e.g., POWER_SAVER mode = 1) and existing outbound transfers exceed
+    the new limit, does `beginSend()` return `null`? Does the caller
+    propagate a meaningful error or silently drop the message? Verify
+    in-flight transfers from a higher power mode are allowed to complete.
+
+13. **Inbound session fairness:** Read `TransferEngine.onChunkReceived()`.
+    When `inbound.size >= maxConcurrentInboundSessions`, can a single
+    attacker consume all 100 slots? Is there per-peer partitioning or
+    priority? How quickly does `sweepStaleInbound()` reclaim stale slots?
+
+14. **Pending message expiry notification:** Read
+    `DeliveryPipeline.sweepExpiredPending()`. When expired pending messages
+    are removed, does the system emit `TransferFailure` events for the
+    consuming app? Does a diagnostic fire? The app received
+    `SendResult.Queued` — it expects either delivery or a failure
+    notification.
+
+15. **Rotation timestamp clock skew tolerance:** Read
+    `SecurityEngine.handleRotationAnnouncement()`. The freshness window is
+    ±`rotationFreshnessWindowMillis` (default 30s). Is this sufficient for
+    mobile devices with monotonic clock drift? When a rotation is rejected
+    as `Stale`, is the timestamp delta logged for debugging?
+
 **Output format:**
 
 ### [filename.ext]

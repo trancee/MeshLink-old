@@ -340,6 +340,105 @@ after write.
 `~/.meshlink/master.key` has permissions `-rw-------`. On Linux, verify
 `chmod(keyPath, 0x180u)` is called after file write.
 
+### Scenario 15: Concurrent Transfer Limit Silently Drops Outbound Messages
+
+**Requirement tag:** [Req: inferred — from TransferEngine.beginSend() guard]
+
+**What happened:** `TransferEngine.beginSend()` checks
+`outbound.size >= maxConcurrentOutbound()` and returns `null` when the
+concurrent outbound transfer limit is reached. In `MeshEngine.doDirectSend()`
+and `doRoutedSend()`, a `null` return from `beginSend()` propagates as
+`Result.failure()` with "Concurrent transfer limit exceeded". However, the
+power mode can reduce `maxConcurrentOutbound` from 8 (PERFORMANCE) to 1
+(POWER_SAVER) dynamically. If 2 outbound transfers are in-flight when a
+mode transition drops the limit to 1, subsequent `send()` calls fail
+immediately even though the existing transfers are almost complete. Under
+POWER_SAVER with 1 concurrent slot, a burst of 5 messages loses 4 — the
+app gets `IllegalStateException` for each, with no retry or queue-on-limit
+mechanism.
+
+**The requirement:** When `beginSend()` returns `null`, `MeshEngine` MUST
+either queue the message for deferred send (similar to `SendDecision.Paused`)
+or propagate a `SendResult.Queued` with a reason indicating the transfer
+limit, NOT an opaque exception. Existing in-flight transfers from a
+higher power mode MUST be allowed to complete (not aborted on mode change).
+
+**How to verify:** Set power mode to POWER_SAVER (maxConcurrentOutbound=1).
+Start one chunked transfer. Attempt a second `send()`. Assert the result
+is `SendResult.Queued` (not an exception). Complete the first transfer.
+Assert the queued message is sent.
+
+### Scenario 16: Inbound Reassembly Exhaustion Attack
+
+**Requirement tag:** [Req: inferred — from TransferEngine.onChunkReceived() guard]
+
+**What happened:** `TransferEngine.onChunkReceived()` rejects new inbound
+transfers when `inbound.size >= maxConcurrentInboundSessions` (default 100).
+An attacker who sends chunk 0 of 100 different fake message IDs (each
+requiring only a single small BLE frame) can exhaust the inbound session
+table. All subsequent legitimate multi-chunk transfers from any peer are
+rejected with `ChunkAcceptResult.Rejected`. The attacker needs ~100 BLE
+frames (~1.2 KB total) to block all inbound chunked messaging. The
+sessions persist until swept by `sweepStaleInbound()`, which runs on the
+keepalive interval (default 15 seconds).
+
+**The requirement:** Inbound session capacity MUST be partitioned or
+prioritized by peer — a single peer should not be able to consume all
+100 slots. At minimum, `sweepStaleInbound()` MUST run frequently enough
+that stale attack sessions are cleaned before legitimate sessions are
+blocked.
+
+**How to verify:** Fill the inbound session table with 100 sessions from
+peer A. Attempt to receive a chunk from peer B. Assert it is either
+accepted (if per-peer partitioning exists) or that sweeping the stale
+sessions from peer A allows peer B's transfer to proceed.
+
+### Scenario 17: Pending Message Silent Expiry
+
+**Requirement tag:** [Req: inferred — from DeliveryPipeline.sweepExpiredPending() behavior]
+
+**What happened:** When a route to a destination is unknown, `MeshEngine.send()`
+queues the message in `pendingMessages` and returns `SendResult.Queued` with
+`QueueReason.ROUTE_PENDING`. These pending messages are swept by
+`sweepExpiredPending()` based on `storePendingTtlMillis`. If no route is
+discovered within the TTL window, the message is silently removed — no
+`TransferFailure` is emitted, no diagnostic event fires, and the app
+received `SendResult.Queued` (implying eventual delivery). The app has no
+way to know the message was dropped. With a 60-second TTL and a mesh that
+takes 90 seconds to converge after a partition, all messages queued during
+the partition are silently lost.
+
+**The requirement:** When `sweepExpiredPending()` removes expired messages,
+a `TransferFailure` with `DeliveryOutcome.FAILED_DELIVERY_TIMEOUT` MUST be
+emitted for each, and a `DELIVERY_TIMEOUT` diagnostic MUST be logged.
+
+**How to verify:** Queue a message with `ROUTE_PENDING`. Advance the clock
+past `storePendingTtlMillis`. Call `sweepExpiredPending()`. Assert a
+`TransferFailure` is emitted on the `transferFailures` flow.
+
+### Scenario 18: Rotation Announcement Rejected Due to Clock Skew
+
+**Requirement tag:** [Req: inferred — from SecurityEngine.handleRotationAnnouncement() behavior]
+
+**What happened:** `handleRotationAnnouncement()` validates timestamp
+freshness with a ±`rotationFreshnessWindowMillis` window (default 30s).
+On mobile devices, the monotonic clock (`currentTimeMillis()`) can drift
+relative to peers' clocks by seconds or more. In a field deployment where
+peer A's clock is 35 seconds ahead of peer B, every rotation announcement
+from A is rejected by B as `Stale`. B continues using A's old public key.
+Subsequent E2E encryption to A fails (wrong key), silently dropping all
+messages. Neither peer receives a diagnostic indicating the real cause.
+
+**The requirement:** Rotation freshness window MUST be configurable and
+default to a value that tolerates typical mobile clock skew (60+ seconds).
+When a rotation is rejected as `Stale`, a diagnostic MUST be emitted with
+the timestamp delta so the operator can detect clock skew issues.
+
+**How to verify:** Create two SecurityEngines with clocks skewed by 40
+seconds. Have engine A rotate identity. Send the announcement to engine B.
+With default 30s window, assert rejection. With 60s window, assert
+acceptance.
+
 ## AI Session Quality Discipline
 
 1. Read `QUALITY.md` and `AGENTS.md` before starting work.
