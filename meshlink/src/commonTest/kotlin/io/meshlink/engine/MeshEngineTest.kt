@@ -21,6 +21,7 @@ import io.meshlink.wire.ControlCodec
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -50,6 +51,7 @@ class MeshEngineTest {
     private fun createEngine(
         config: MeshLinkConfig = MeshLinkConfig(requireEncryption = false),
         fakeTransport: FakeTransport = FakeTransport(),
+        cryptoDispatcher: kotlin.coroutines.CoroutineContext = kotlinx.coroutines.Dispatchers.Default,
     ): Pair<MeshEngine, FakeTransport> {
         val diagnosticSink = DiagnosticSink()
         val routingEngine = RoutingEngine(localPeerId = localPeer.toKey())
@@ -74,6 +76,7 @@ class MeshEngineTest {
             rateLimitPolicy = rateLimitPolicy,
             routeCoordinator = routeCoordinator,
             transport = fakeTransport,
+            cryptoDispatcher = cryptoDispatcher,
         )
         return engine to fakeTransport
     }
@@ -106,7 +109,8 @@ class MeshEngineTest {
 
     @Test
     fun singleChunkMessageEmitsOnComplete() = runTest {
-        val (engine, transport) = createEngine()
+        val testDispatcher = kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)
+        val (engine, transport) = createEngine(cryptoDispatcher = testDispatcher)
         engine.setScope(this)
 
         // Register peerA as a neighbor so routing resolves
@@ -123,12 +127,14 @@ class MeshEngineTest {
         )
 
         var receivedMessage: Message? = null
-        val job = launch {
+        val job = launch(testDispatcher) {
             receivedMessage = engine.messages.first()
         }
 
-        engine.dispatch(peerA, chunk)
-        job.join()
+        launch(testDispatcher) {
+            engine.dispatch(peerA, chunk)
+        }
+        advanceUntilIdle()
 
         // Should have received the message
         assertEquals("hello", receivedMessage?.payload?.decodeToString())
