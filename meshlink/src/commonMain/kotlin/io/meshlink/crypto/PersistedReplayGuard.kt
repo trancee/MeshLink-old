@@ -35,11 +35,18 @@ internal class PersistedReplayGuard(
         )
     }
 
-    /** Returns the next outbound counter and persists it. */
+    /**
+     * Returns the next outbound counter after persisting it.
+     *
+     * Persist-before-increment order (per design doc §5): if the app crashes
+     * between persist and increment, the counter on restart will be 1 ahead
+     * (a gap), which the recipient’s 64-entry sliding window tolerates.
+     * The alternative (increment-then-persist) risks counter reuse on crash.
+     */
     fun advance(): ULong {
-        val counter = guard.advance()
-        storage.put(outboundKey(), counter.toBytesBigEndian())
-        return counter
+        val next = guard.snapshot().outboundCounter + 1uL
+        storage.put(outboundKey(), next.toBytesBigEndian())
+        return guard.advance()
     }
 
     /** Checks whether [counter] is fresh. Persists immediately on high-water-mark advance. */

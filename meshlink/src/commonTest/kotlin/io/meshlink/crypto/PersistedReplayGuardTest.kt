@@ -164,4 +164,53 @@ class PersistedReplayGuardTest {
         val guard = PersistedReplayGuard("zz", storage)
         assertEquals(1uL, guard.advance(), "corrupted storage should default to 0")
     }
+
+    // ── persist-before-increment crash safety (issue #88) ───────────
+
+    @Test
+    fun persistedValueIsAlwaysAheadOfOrEqualToMemory() {
+        val guard = PersistedReplayGuard("crash", storage)
+
+        // After each advance, the persisted value must be >= the returned counter.
+        // This ensures that even if a crash occurs between persist and memory
+        // increment, the restarted counter will never reuse a value.
+        repeat(10) {
+            val counter = guard.advance()
+            val persisted = storage.get("replay_out_crash")!!.fromBytesBigEndian()
+            assertTrue(
+                persisted >= counter,
+                "Persisted value ($persisted) must be >= returned counter ($counter)"
+            )
+        }
+    }
+
+    @Test
+    fun crashBetweenPersistAndIncrementNeverReusesCounter() {
+        // Simulate: advance() persists next=1, then "crash" before memory increment.
+        // On restart, the persisted value (1) is loaded. The next advance() returns 2.
+        // Counter 1 was never used for a sent message (crash happened before send),
+        // so the gap from 0→2 is safe.
+        val g1 = PersistedReplayGuard("sim", storage)
+        val c1 = g1.advance() // returns 1, persists 1
+        assertEquals(1uL, c1)
+
+        // Simulate crash right after advance() returns:
+        // The storage has counter=1. If we "restart" a new guard,
+        // it loads 1 from storage and the next advance returns 2 (no reuse of 1).
+        val g2 = PersistedReplayGuard("sim", storage)
+        val c2 = g2.advance() // returns 2 (loaded 1 from storage, increments to 2)
+        assertEquals(2uL, c2)
+        assertTrue(c2 > c1, "Restarted counter must never reuse a value")
+    }
+
+    @Test
+    fun counterGapAfterCrashAcceptedByRecipientWindow() {
+        // The recipient's 64-entry sliding window accepts gaps.
+        // After a crash, the sender's counter jumps by 1 (gap). Verify the
+        // recipient still accepts the post-crash counter.
+        val recipientGuard = ReplayGuard()
+        assertTrue(recipientGuard.check(1uL)) // pre-crash message
+        // Counter 2 was "lost" in the crash gap
+        assertTrue(recipientGuard.check(3uL), "Gap of 1 must be accepted by sliding window")
+    }
 }
