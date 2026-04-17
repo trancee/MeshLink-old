@@ -8,7 +8,7 @@ import io.meshlink.util.currentTimeMillis
  * Stores routes to mesh destinations with composite cost metric,
  * primary + backup route support, and TTL-based expiry.
  */
-class RoutingTable(
+internal class RoutingTable(
     private val expiryMillis: Long = Long.MAX_VALUE,
     private val neighborCapFraction: Double = 1.0,
     private val maxDestinations: Int = Int.MAX_VALUE,

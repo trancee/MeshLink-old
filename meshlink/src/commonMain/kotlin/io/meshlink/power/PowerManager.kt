@@ -10,7 +10,7 @@ import io.meshlink.util.currentTimeMillis
  * pressure thresholds, and tiered shedding strategy. Callers interact
  * with [currentMode], [profile], and three methods.
  */
-class PowerManager(
+internal class PowerManager(
     thresholds: List<Int> = listOf(80, 30),
     hysteresisMillis: Long = 30_000L,
     private val clock: () -> Long = { currentTimeMillis() },

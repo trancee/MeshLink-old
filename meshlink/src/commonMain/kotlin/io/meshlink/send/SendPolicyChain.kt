@@ -6,7 +6,7 @@ import io.meshlink.util.RateLimitResult
 import io.meshlink.util.toKey
 
 /** Outcome of the outbound send policy evaluation. */
-sealed interface SendDecision {
+internal sealed interface SendDecision {
     /** Outbound buffer is full; message rejected. */
     data object BufferFull : SendDecision
 
@@ -42,7 +42,7 @@ sealed interface SendDecision {
  * Dependencies are injected as function types so the chain is testable
  * without constructing full engine graphs.
  */
-class SendPolicyChain(
+internal class SendPolicyChain(
     private val bufferCapacity: Int,
     private val localPeerId: ByteArray,
     private val isPaused: () -> Boolean,

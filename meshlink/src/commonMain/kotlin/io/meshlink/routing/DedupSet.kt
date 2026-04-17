@@ -9,7 +9,7 @@ import io.meshlink.util.ByteArrayKey
  * Entries expire after [ttlMillis] milliseconds to prevent targeted dedup-eviction attacks.
  * A hard [capacity] cap is still enforced as a safety net.
  */
-class DedupSet(
+internal class DedupSet(
     private val capacity: Int = 100_000,
     private val ttlMillis: Long = 300_000L,
     private val clock: () -> Long = { 0L },

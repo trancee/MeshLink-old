@@ -4,7 +4,7 @@ import io.meshlink.util.ByteArrayKey
 
 enum class PresenceState { CONNECTED, DISCONNECTED, GONE }
 
-class PresenceTracker(
+internal class PresenceTracker(
     private val maxPeers: Int = 1000,
 ) {
 

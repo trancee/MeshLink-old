@@ -1,7 +1,7 @@
 package io.meshlink.power
 
 /** Result of a power mode transition attempt. */
-sealed interface ModeChangeResult {
+internal sealed interface ModeChangeResult {
     /** The power mode was already at the requested level. */
     data object Unchanged : ModeChangeResult
 

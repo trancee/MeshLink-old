@@ -11,7 +11,7 @@ import io.meshlink.util.ByteArrayKey
  * state, retransmission gap detection, stale transfer cleanup, and
  * outbound/inbound transfer bookkeeping.
  */
-class TransferEngine(
+internal class TransferEngine(
     private val clock: () -> Long = { 0L },
     private val maxConcurrentInboundSessions: Int = 100,
     private val maxConcurrentOutbound: () -> Int = { Int.MAX_VALUE },
@@ -184,7 +184,7 @@ class TransferEngine(
 
 // --- Result types ---
 
-data class OutboundHandle(
+internal data class OutboundHandle(
     val messageId: ByteArray,
     val chunks: List<ChunkData>,
     val totalChunks: Int,
@@ -205,7 +205,7 @@ data class OutboundHandle(
     }
 }
 
-data class ChunkData(
+internal data class ChunkData(
     val seqNum: Int,
     val totalChunks: Int,
     val payload: ByteArray,
@@ -226,7 +226,7 @@ data class ChunkData(
     }
 }
 
-sealed interface TransferUpdate {
+internal sealed interface TransferUpdate {
     data class Complete(val messageId: ByteArray, val ackedCount: Int, val totalChunks: Int) : TransferUpdate {
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
@@ -252,7 +252,7 @@ sealed interface TransferUpdate {
     data object Unknown : TransferUpdate
 }
 
-sealed interface ChunkAcceptResult {
+internal sealed interface ChunkAcceptResult {
     data class Ack(val ackSeq: Int, val sackBitmask: ULong) : ChunkAcceptResult
     data class MessageComplete(
         val ackSeq: Int,
@@ -278,7 +278,7 @@ sealed interface ChunkAcceptResult {
     data object Rejected : ChunkAcceptResult
 }
 
-data class OutboundInfo(
+internal data class OutboundInfo(
     val messageId: ByteArray,
     val isComplete: Boolean,
     val isFailed: Boolean,

@@ -14,7 +14,7 @@ import kotlin.math.round
  *
  * Cost range: ~1 (excellent/reliable/stable) to ~30 (marginal+loss+new).
  */
-class RouteCostCalculator(
+internal class RouteCostCalculator(
     private val clock: () -> Long = { currentTimeMillis() },
     private val keepaliveIntervalMillis: Long = 15_000L,
     private val routeCostChangeThreshold: Double = 0.30,

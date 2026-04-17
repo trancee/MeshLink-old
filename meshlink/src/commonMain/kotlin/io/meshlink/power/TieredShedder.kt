@@ -1,13 +1,13 @@
 package io.meshlink.power
 
 /** Severity level of memory pressure reported to [TieredShedder]. */
-enum class MemoryPressure { MODERATE, HIGH, CRITICAL }
+internal enum class MemoryPressure { MODERATE, HIGH, CRITICAL }
 
 /** The type of resource shedding action taken. */
-enum class ShedAction { RELAY_BUFFERS_CLEARED, DEDUP_TRIMMED, CONNECTIONS_DROPPED }
+internal enum class ShedAction { RELAY_BUFFERS_CLEARED, DEDUP_TRIMMED, CONNECTIONS_DROPPED }
 
 /** A single shedding action and the number of items affected. */
-data class ShedResult(val action: ShedAction, val count: Int)
+internal data class ShedResult(val action: ShedAction, val count: Int)
 
 /**
  * Tiered memory-pressure shedding strategy.
@@ -15,7 +15,7 @@ data class ShedResult(val action: ShedAction, val count: Int)
  * Sheds resources in escalating tiers: relay buffers first (MODERATE),
  * then dedup entries (HIGH), then connections (CRITICAL).
  */
-class TieredShedder(
+internal class TieredShedder(
     private val relayBufferCount: Int,
     private val dedupEntries: Int,
     private val connectionCount: Int,

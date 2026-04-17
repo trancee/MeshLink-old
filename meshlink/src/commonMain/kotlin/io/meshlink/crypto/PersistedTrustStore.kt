@@ -20,7 +20,7 @@ import io.meshlink.util.constantTimeEquals
  * to detect tampering; if the digest fails, the index is rebuilt from
  * individual pin entries that still pass validation.
  */
-class PersistedTrustStore(
+internal class PersistedTrustStore(
     val mode: TrustMode = TrustMode.STRICT,
     private val storage: SecureStorage,
 ) {

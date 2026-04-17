@@ -11,7 +11,7 @@ import io.meshlink.wire.MessagingCodec
 private const val WIRE_PEER_ID_SIZE = 12
 
 /** Outcome of the broadcast send policy evaluation. */
-sealed interface BroadcastDecision {
+internal sealed interface BroadcastDecision {
     /** Outbound buffer is full; broadcast rejected. */
     data object BufferFull : BroadcastDecision
 
@@ -46,7 +46,7 @@ sealed interface BroadcastDecision {
  * Dependencies are injected as function types so the chain is testable
  * without constructing full engine graphs.
  */
-class BroadcastPolicyChain(
+internal class BroadcastPolicyChain(
     private val bufferCapacity: Int,
     private val checkBroadcastRate: () -> RateLimitResult,
     private val signData: ((ByteArray) -> SignedPayload?)?,

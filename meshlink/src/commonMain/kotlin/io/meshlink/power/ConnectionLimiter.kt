@@ -13,7 +13,7 @@ import io.meshlink.util.currentTimeMillis
  * The [hasActiveTransfer] and [routeCost] callbacks are provided by the caller
  * to decouple this class from transfer and routing engines.
  */
-class ConnectionLimiter(
+internal class ConnectionLimiter(
     private val limits: Map<PowerMode, Int> = mapOf(
         PowerMode.PERFORMANCE to PowerProfile.PERFORMANCE.maxConnections,
         PowerMode.BALANCED to PowerProfile.BALANCED.maxConnections,

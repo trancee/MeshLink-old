@@ -13,7 +13,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Outcome of processing an inbound delivery acknowledgment. */
-sealed interface AckResult {
+internal sealed interface AckResult {
     /** The ack confirmed delivery of a message originated by this peer. */
     data class Confirmed(val messageId: ByteArrayKey) : AckResult
 
@@ -33,7 +33,7 @@ sealed interface AckResult {
 }
 
 /** Outcome of buffering a message for deferred send. */
-sealed interface BufferResult {
+internal sealed interface BufferResult {
     /** The message was successfully buffered. */
     data object Buffered : BufferResult
 
@@ -42,7 +42,7 @@ sealed interface BufferResult {
 }
 
 /** A message queued for deferred delivery while the mesh is paused or a route is pending. */
-data class PendingMessage(
+internal data class PendingMessage(
     val recipient: ByteArray,
     val payload: ByteArray,
     val enqueueTimeMillis: Long,
@@ -72,7 +72,7 @@ data class PendingMessage(
  * and pattern-matches on [AckResult] to drive wire-level actions and
  * Flow emissions.
  */
-class DeliveryPipeline(
+internal class DeliveryPipeline(
     private val clock: () -> Long = { currentTimeMillis() },
     private val tombstoneWindowMillis: Long = 120_000L,
     private val diagnosticSink: DiagnosticSink,

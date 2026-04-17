@@ -14,7 +14,7 @@ import io.meshlink.storage.SecureStorage
  *   set to all-ones after restore so that only counters above the persisted highest-seen
  *   value are accepted (conservative replay protection after restart).
  */
-class PersistedReplayGuard(
+internal class PersistedReplayGuard(
     private val peerIdHex: String,
     private val storage: SecureStorage,
 ) {

@@ -18,7 +18,7 @@ import io.meshlink.wire.WireConstants
  * Hides: per-peer key maps, NoiseKSealer mechanics, handshake state machines,
  * and the "try unseal, fallback to plaintext" pattern.
  */
-class SecurityEngine(
+internal class SecurityEngine(
     private val crypto: CryptoProvider,
     localPeerId: ByteArray = ByteArray(0),
     private val handshakePayload: ByteArray = byteArrayOf(),
@@ -344,7 +344,7 @@ class SecurityEngine(
 // --- Sealed result types ---
 
 /** Outcome of encrypting a payload for a specific recipient. */
-sealed interface SealResult {
+internal sealed interface SealResult {
     /** Encryption succeeded. */
     data class Sealed(val ciphertext: ByteArray) : SealResult {
         // Constant-time: prevents timing side-channel leaks about ciphertext.
@@ -359,7 +359,7 @@ sealed interface SealResult {
 }
 
 /** Outcome of decrypting an inbound payload. */
-sealed interface UnsealResult {
+internal sealed interface UnsealResult {
     /** Decryption succeeded. */
     data class Decrypted(val plaintext: ByteArray) : UnsealResult {
         // Constant-time: prevents timing side-channel leaks about plaintext.
@@ -387,7 +387,7 @@ sealed interface UnsealResult {
 }
 
 /** A detached Ed25519 signature and the signer's public key. */
-data class SignedPayload(
+internal data class SignedPayload(
     val signature: ByteArray,
     val signerPublicKey: ByteArray,
 ) {
@@ -408,7 +408,7 @@ data class SignedPayload(
 }
 
 /** Outcome of registering a peer's public key after handshake. */
-sealed interface KeyRegistrationResult {
+internal sealed interface KeyRegistrationResult {
     /** First time seeing this peer's key. */
     data object New : KeyRegistrationResult
 
@@ -426,7 +426,7 @@ sealed interface KeyRegistrationResult {
 }
 
 /** Outcome of processing a peer's identity rotation announcement. */
-sealed interface RotationResult {
+internal sealed interface RotationResult {
     /** Rotation accepted; the [event] should be emitted to consumers. */
     data class Accepted(val event: KeyChangeEvent) : RotationResult
 

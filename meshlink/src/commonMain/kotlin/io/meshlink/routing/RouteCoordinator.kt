@@ -13,7 +13,7 @@ import kotlinx.coroutines.delay
  * triggered route Updates on topology changes. Also retains legacy
  * RREQ flooding for backward compatibility with AODV route discovery.
  */
-class RouteCoordinator(
+internal class RouteCoordinator(
     private val routingEngine: RoutingEngine,
     private val diagnosticSink: DiagnosticSink,
     private val keepaliveIntervalMillis: Long,

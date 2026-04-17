@@ -3,7 +3,7 @@ package io.meshlink.util
 import io.meshlink.config.MeshLinkConfig
 
 /** Outcome of a rate-limit or circuit-breaker check. */
-sealed interface RateLimitResult {
+internal sealed interface RateLimitResult {
     /** The operation is within limits. */
     data object Allowed : RateLimitResult
 
@@ -17,7 +17,7 @@ sealed interface RateLimitResult {
  * checks here and pattern-matches on [Allowed] vs [Limited] to decide
  * whether to proceed or emit diagnostics.
  */
-class RateLimitPolicy(
+internal class RateLimitPolicy(
     config: MeshLinkConfig,
     private val clock: () -> Long = { currentTimeMillis() },
 ) {

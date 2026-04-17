@@ -12,7 +12,7 @@ import io.meshlink.wire.putUShortBE
  *   [2]    capabilityFlags  (UByte, bit 0 = L2CAP support)
  *   [3..4] l2capPsm         (UShort, 0 if not supported)
  */
-data class HandshakePayload(
+internal data class HandshakePayload(
     val protocolVersion: UShort,
     val capabilityFlags: UByte,
     val l2capPsm: UShort,

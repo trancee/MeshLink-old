@@ -9,7 +9,7 @@ import io.meshlink.power.PowerMode
  * IMPORTANT: This should only be used in test/debug builds.
  * Production builds should not expose this interface.
  */
-class TestModeController(
+internal class TestModeController(
     private val enabled: Boolean = false,
 ) {
 

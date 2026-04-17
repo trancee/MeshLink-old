@@ -5,7 +5,7 @@ import io.meshlink.util.currentTimeMillis
 import io.meshlink.wire.RoutingCodec
 
 /** Routing lookup result for a destination peer. */
-sealed interface NextHopResult {
+internal sealed interface NextHopResult {
     /** The destination is a direct BLE neighbor. */
     data class Direct(val peerId: ByteArrayKey) : NextHopResult
 
@@ -26,7 +26,7 @@ sealed interface NextHopResult {
  * Key propagation: each Update carries a 32-byte Ed25519 public key,
  * enabling E2E encryption for non-adjacent peers.
  */
-class RoutingEngine(
+internal class RoutingEngine(
     private val localPeerId: ByteArrayKey,
     private val dedupCapacity: Int = 100_000,
     private val routeCacheTtlMillis: Long = 300_000L,

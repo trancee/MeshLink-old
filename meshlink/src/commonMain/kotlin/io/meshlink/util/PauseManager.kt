@@ -1,7 +1,7 @@
 package io.meshlink.util
 
 /** Outcome of enqueuing a message while the mesh is paused. */
-sealed interface QueueResult {
+internal sealed interface QueueResult {
     /** The message was successfully queued. */
     data object Queued : QueueResult
 
@@ -10,7 +10,7 @@ sealed interface QueueResult {
 }
 
 /** Snapshot of all messages queued during a pause, used on resume. */
-data class PauseSnapshot(
+internal data class PauseSnapshot(
     val pendingSends: List<Pair<ByteArray, ByteArray>>,
     val pendingRelays: List<PauseManager.RelayEntry>,
 )
@@ -23,7 +23,7 @@ data class PauseSnapshot(
  * [queueSend]/[queueRelay], and drains via [resume] which returns
  * a [PauseSnapshot] of everything that was queued.
  */
-class PauseManager(
+internal class PauseManager(
     private val sendQueueCapacity: Int = Int.MAX_VALUE,
     private val relayQueueCapacity: Int = 100,
 ) {

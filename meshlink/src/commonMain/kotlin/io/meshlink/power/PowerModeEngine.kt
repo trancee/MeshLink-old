@@ -4,7 +4,7 @@ import io.meshlink.util.currentTimeMillis
 
 enum class PowerMode { PERFORMANCE, BALANCED, POWER_SAVER }
 
-class PowerModeEngine(
+internal class PowerModeEngine(
     private val hysteresisMillis: Long = 30_000,
     private val deadZonePercent: Int = 2,
     private val thresholds: List<Int> = listOf(80, 30),

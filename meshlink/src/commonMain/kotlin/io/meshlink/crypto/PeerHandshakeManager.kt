@@ -16,7 +16,7 @@ import io.meshlink.wire.ControlCodec
  * Messages are raw Noise XX bytes — callers are responsible for
  * wrapping/unwrapping with [ControlCodec.encodeHandshake]/[ControlCodec.decodeHandshake].
  */
-class PeerHandshakeManager(
+internal class PeerHandshakeManager(
     private val crypto: CryptoProvider,
     private val localStaticKeyPair: CryptoKeyPair,
     private val localPeerId: ByteArray,

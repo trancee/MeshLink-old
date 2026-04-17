@@ -2,7 +2,7 @@ package io.meshlink.util
 
 import io.meshlink.crypto.CryptoProvider
 
-class AppIdFilter(appId: String?) {
+internal class AppIdFilter(appId: String?) {
 
     private val expectedHash: ByteArray? = appId?.let { hash(it) }
 

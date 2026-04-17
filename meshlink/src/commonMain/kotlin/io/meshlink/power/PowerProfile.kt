@@ -6,7 +6,7 @@ package io.meshlink.power
  * Used by [ScanDutyCycleController][io.meshlink.transport.ScanDutyCycleController]
  * and [ConnectionLimiter] for mode-specific timing and limits.
  */
-data class PowerProfile(
+internal data class PowerProfile(
     val advertisingIntervalMillis: Long,
     val scanOnMillis: Long,
     val scanOffMillis: Long,

@@ -8,7 +8,7 @@ import io.meshlink.util.currentTimeMillis
  * Tracks peers with active transfers and provides a grace period
  * before disconnecting them when connection limits decrease.
  */
-class GracefulDrainManager(
+internal class GracefulDrainManager(
     private val graceMillis: Long = 30_000L,
     private val clock: () -> Long = { currentTimeMillis() },
 ) {
