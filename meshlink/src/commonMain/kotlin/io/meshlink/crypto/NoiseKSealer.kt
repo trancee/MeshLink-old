@@ -6,38 +6,43 @@ import io.meshlink.wire.WireConstants
 /**
  * Noise K E2E sealer for per-message encryption.
  *
- * Sender generates ephemeral X25519 keypair per message, encrypts payload
- * with recipient's static public key using ECDH + HKDF + ChaCha20-Poly1305.
+ * Implements the standard Noise K pattern with two DH operations:
+ *   DH(e, rs) — ephemeral sender × static recipient (forward secrecy)
+ *   DH(s, rs) — static sender × static recipient (sender authentication)
  *
- * When a session secret is provided (from Noise XX handshake), it is mixed
- * into the key derivation to provide recipient forward secrecy. Even if the
- * recipient's static key is later compromised, past messages cannot be
- * decrypted without the ephemeral session secret (held in memory only).
+ * The combined shared secrets are mixed via HKDF to derive a per-message
+ * encryption key. An optional session secret (from Noise XX handshake)
+ * provides additional forward secrecy when available.
  *
  * Sealed layout: [32B ephemeral_pub | encrypted_payload_with_tag]
  */
 class NoiseKSealer(private val crypto: CryptoProvider) {
 
     /**
-     * Seal a message to a recipient's static public key.
+     * Seal a message to a recipient's static public key, authenticated by
+     * the sender's static private key.
      * Returns sealed bytes: [ephemeral_pub(32) | ciphertext+tag].
      *
+     * @param senderStaticPriv Sender's static X25519 private key for DH(s, rs).
      * @param sessionSecret Optional session key from Noise XX handshake.
-     *   When present, mixed into key derivation for recipient forward secrecy.
+     *   When present, mixed into key derivation for additional forward secrecy.
      */
     fun seal(
         recipientStaticPub: ByteArray,
+        senderStaticPriv: ByteArray,
         plaintext: ByteArray,
         sessionSecret: ByteArray? = null,
     ): ByteArray {
         val ephemeral = crypto.generateX25519KeyPair()
-        val sharedSecret = crypto.x25519SharedSecret(ephemeral.privateKey, recipientStaticPub)
+        val es = crypto.x25519SharedSecret(ephemeral.privateKey, recipientStaticPub)
+        val ss = crypto.x25519SharedSecret(senderStaticPriv, recipientStaticPub)
         // Security: zeroize ephemeral private key immediately after DH.
         zeroize(ephemeral.privateKey)
-        val ikm = if (sessionSecret != null) sharedSecret + sessionSecret else sharedSecret
+        val ikm = es + ss + (sessionSecret ?: byteArrayOf())
         val key = crypto.hkdfSha256(ikm, byteArrayOf(), "NoiseK-seal".encodeToByteArray(), 32)
         // Security: zeroize intermediate key material.
-        zeroize(sharedSecret)
+        zeroize(es)
+        zeroize(ss)
         zeroize(ikm)
         val nonce = ByteArray(12) // zero nonce is safe because key is unique per message
         val ciphertext = crypto.aeadEncrypt(key, nonce, plaintext, ephemeral.publicKey)
@@ -46,15 +51,18 @@ class NoiseKSealer(private val crypto: CryptoProvider) {
     }
 
     /**
-     * Unseal a message using the recipient's static private key.
+     * Unseal a message using the recipient's static private key, verifying
+     * it was sealed by the expected sender.
      * Returns the plaintext.
      *
+     * @param senderStaticPub Sender's static X25519 public key for DH(s, rs).
      * @param sessionSecret Optional session key from Noise XX handshake.
      *   Must match what the sender used during [seal].
-     * @throws Exception if authentication fails (tampered or wrong key).
+     * @throws Exception if authentication fails (tampered, wrong key, or wrong sender).
      */
     fun unseal(
         recipientStaticPriv: ByteArray,
+        senderStaticPub: ByteArray,
         sealed: ByteArray,
         sessionSecret: ByteArray? = null,
     ): ByteArray {
@@ -63,11 +71,13 @@ class NoiseKSealer(private val crypto: CryptoProvider) {
         } // 32 pub + 16 min tag
         val ephemeralPub = sealed.copyOfRange(0, 32)
         val ciphertext = sealed.copyOfRange(32, sealed.size)
-        val sharedSecret = crypto.x25519SharedSecret(recipientStaticPriv, ephemeralPub)
-        val ikm = if (sessionSecret != null) sharedSecret + sessionSecret else sharedSecret
+        val es = crypto.x25519SharedSecret(recipientStaticPriv, ephemeralPub)
+        val ss = crypto.x25519SharedSecret(recipientStaticPriv, senderStaticPub)
+        val ikm = es + ss + (sessionSecret ?: byteArrayOf())
         val key = crypto.hkdfSha256(ikm, byteArrayOf(), "NoiseK-seal".encodeToByteArray(), 32)
         // Security: zeroize intermediate key material.
-        zeroize(sharedSecret)
+        zeroize(es)
+        zeroize(ss)
         zeroize(ikm)
         val nonce = ByteArray(12)
         val plaintext = crypto.aeadDecrypt(key, nonce, ciphertext, ephemeralPub)

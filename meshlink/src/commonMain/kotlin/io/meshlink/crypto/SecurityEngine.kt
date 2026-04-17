@@ -62,28 +62,40 @@ internal class SecurityEngine(
         val recipientKey = peerPublicKeys[recipientId]
             ?: return SealResult.UnknownRecipient
         val sessionSecret = sessionSecrets[recipientId]
-        return SealResult.Sealed(sealer.seal(recipientKey, payload, sessionSecret))
+        return SealResult.Sealed(
+            sealer.seal(recipientKey, localKeyPair.privateKey, payload, sessionSecret)
+        )
     }
 
     fun unseal(payload: ByteArray, senderPeerId: ByteArrayKey? = null): UnsealResult {
         if (payload.size < WireConstants.MIN_SEALED_SIZE) return UnsealResult.TooShort(payload)
-        // Try with session secret first (if sender is known and has a session)
+        val senderKey = senderPeerId?.let { peerPublicKeys[it] }
         val sessionSecret = senderPeerId?.let { sessionSecrets[it] }
-        if (sessionSecret != null) {
+
+        // Try with session secret + sender key (full Noise K authentication)
+        if (senderKey != null && sessionSecret != null) {
             try {
                 return UnsealResult.Decrypted(
-                    sealer.unseal(localKeyPair.privateKey, payload, sessionSecret)
+                    sealer.unseal(localKeyPair.privateKey, senderKey, payload, sessionSecret)
                 )
             } catch (_: Exception) {
-                // Session key mismatch — fall through to try without
+                // Session key mismatch — fall through to try without session
             }
         }
-        // Fallback: try without session secret (pure Noise K)
-        return try {
-            UnsealResult.Decrypted(sealer.unseal(localKeyPair.privateKey, payload))
-        } catch (_: Exception) {
-            UnsealResult.Failed(payload)
+
+        // Try with sender key only (no session — still authenticates sender via DH(s,rs))
+        if (senderKey != null) {
+            return try {
+                UnsealResult.Decrypted(
+                    sealer.unseal(localKeyPair.privateKey, senderKey, payload)
+                )
+            } catch (_: Exception) {
+                UnsealResult.Failed(payload)
+            }
         }
+
+        // No sender key available — cannot decrypt (standard Noise K requires sender key)
+        return UnsealResult.Failed(payload)
     }
 
     // --- Signatures ---

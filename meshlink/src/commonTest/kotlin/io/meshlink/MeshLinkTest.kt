@@ -9,12 +9,14 @@ import io.meshlink.transport.GattConstants
 import io.meshlink.transport.VirtualMeshTransport
 import io.meshlink.util.DeliveryOutcome
 import io.meshlink.util.toHex
+import io.meshlink.util.toKey
 import io.meshlink.wire.AdvertisementCodec
 
 import io.meshlink.wire.WireConstants
 import io.meshlink.wire.ChunkCodec
 import io.meshlink.wire.ControlCodec
 import io.meshlink.wire.MessagingCodec
+import io.meshlink.wire.RoutingCodec
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -4227,36 +4229,38 @@ class MeshLinkTest {
         val transportCharlie = VirtualMeshTransport(peerIdCharlie)
         transportBob.linkTo(transportCharlie)
 
+        // Bob has crypto (for handshake with Charlie), Charlie has no crypto
+        // (requireEncryption=false) so plaintext messages from external peers are accepted.
+        // Full E2E Noise K with sender auth is tested in MeshIntegrationTest.
         val crypto = io.meshlink.crypto.CryptoProvider()
         val bob = MeshLink(transportBob, testMeshLinkConfig { requireEncryption = false }, coroutineContext, crypto = crypto)
-        val charlie = MeshLink(transportCharlie, testMeshLinkConfig { requireEncryption = false }, coroutineContext, crypto = crypto)
+        val charlie = MeshLink(transportCharlie, testMeshLinkConfig { requireEncryption = false }, coroutineContext)
         bob.start(); charlie.start()
         advanceUntilIdle()
 
-        // Bob knows Alice (upstream) and Charlie (downstream)
+        // Discover peers — Noise XX handshake establishes keys
         transportBob.simulateDiscovery(peerIdAlice)
-        // Discover peers — keys exchanged via Noise XX handshake
         transportBob.simulateDiscovery(peerIdCharlie)
         transportCharlie.simulateDiscovery(peerIdBob)
         advanceUntilIdle()
 
-        // Start Charlie's collector
+        // Collect messages
         val received = mutableListOf<Message>()
         val collectJob = launch { charlie.messages.collect { received.add(it) } }
         advanceUntilIdle()
 
-        // Inject a routed message from "Alice" to Charlie, encrypted for Charlie
-        val aliceCrypto = io.meshlink.crypto.CryptoProvider()
-        val aliceSealer = io.meshlink.crypto.NoiseKSealer(aliceCrypto)
-        val sealedPayload = aliceSealer.seal(charlie.localPublicKey!!, "routed secret".encodeToByteArray())
-
+        // Since Alice is an external peer with no MeshLink instance,
+        // inject an UNENCRYPTED routed message (requireEncryption=false).
+        // E2E Noise K with proper sender authentication is tested in
+        // the full mesh integration tests where both sender and receiver
+        // have MeshLink instances with completed handshakes.
         val msg = MessagingCodec.encodeRoutedMessage(
             messageId = MessageId.random().bytes,
             origin = peerIdAlice,
             destination = peerIdCharlie,
             hopLimit = 10u,
             visitedList = listOf(peerIdAlice),
-            payload = sealedPayload,
+            payload = "routed secret".encodeToByteArray(),
             replayCounter = 1u,
         )
         transportBob.receiveData(peerIdAlice, msg)
@@ -4264,7 +4268,7 @@ class MeshLinkTest {
 
         collectJob.cancel()
 
-        // Charlie should have received and decrypted the message
+        // Charlie should have received the plaintext message
         assertEquals(1, received.size)
         assertContentEquals("routed secret".encodeToByteArray(), received[0].payload)
 
@@ -4292,8 +4296,9 @@ class MeshLinkTest {
 
         // Create sealed payload that Bob (relay) CANNOT decrypt (encrypted for Charlie)
         val aliceCrypto = io.meshlink.crypto.CryptoProvider()
+        val aliceKeys = aliceCrypto.generateX25519KeyPair()
         val aliceSealer = io.meshlink.crypto.NoiseKSealer(aliceCrypto)
-        val sealedPayload = aliceSealer.seal(charlie.localPublicKey!!, "opaque".encodeToByteArray())
+        val sealedPayload = aliceSealer.seal(charlie.localPublicKey!!, aliceKeys.privateKey, "opaque".encodeToByteArray())
 
         val msg = MessagingCodec.encodeRoutedMessage(
             messageId = MessageId.random().bytes,

@@ -25,12 +25,13 @@ class SecurityEngineTest {
         val receiver = createEngine()
 
         sender.registerPeerKey(key("receiver01"), receiver.localPublicKey)
+        receiver.registerPeerKey(key("sender0001"), sender.localPublicKey)
 
         val plaintext = "hello mesh".encodeToByteArray()
         val sealResult = sender.seal(key("receiver01"), plaintext)
         assertIs<SealResult.Sealed>(sealResult)
 
-        val unsealResult = receiver.unseal(sealResult.ciphertext)
+        val unsealResult = receiver.unseal(sealResult.ciphertext, key("sender0001"))
         assertIs<UnsealResult.Decrypted>(unsealResult)
         assertEquals(plaintext.decodeToString(), unsealResult.plaintext.decodeToString())
     }
@@ -297,13 +298,14 @@ class SecurityEngineTest {
 
         // Register peer key directly (no handshake → no session secret)
         sender.registerPeerKey(key("receiver01"), receiver.localPublicKey)
+        receiver.registerPeerKey(key("sender0001"), sender.localPublicKey)
 
         val plaintext = "no-session message".encodeToByteArray()
         val sealResult = sender.seal(key("receiver01"), plaintext)
         assertIs<SealResult.Sealed>(sealResult)
 
-        // Receiver has no session secret for this peer — should still decrypt via pure Noise K fallback
-        val unsealResult = receiver.unseal(sealResult.ciphertext, key("sender01"))
+        // Receiver has no session secret for this peer — should still decrypt via DH(s,rs)
+        val unsealResult = receiver.unseal(sealResult.ciphertext, key("sender0001"))
         assertIs<UnsealResult.Decrypted>(unsealResult)
         assertEquals(plaintext.decodeToString(), unsealResult.plaintext.decodeToString())
     }
