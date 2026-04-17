@@ -1,6 +1,6 @@
 package io.meshlink.crypto
 
-// Linux has no built-in crypto library accessible from Kotlin/Native
-// without external dependencies. PureKotlinCryptoProvider is used.
-// Post-v1: consider OpenSSL interop via cinterop for hardware acceleration.
-actual fun CryptoProvider(): CryptoProvider = PureKotlinCryptoProvider()
+// Linux uses OpenSSL libcrypto via cinterop for hardware-accelerated
+// Ed25519, X25519, SHA-256, and ChaCha20-Poly1305. HKDF uses the
+// pure-Kotlin implementation (HMAC-SHA256 is fast, not a bottleneck).
+actual fun CryptoProvider(): CryptoProvider = LinuxOpenSslCryptoProvider()

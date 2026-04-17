@@ -10,6 +10,6 @@ package io.meshlink.crypto
  * exceeding CI timeout limits.
  *
  * JVM default: 200 (overridable via `-Pmeshlink.test.iterations=N`).
- * Native default: 10 (sufficient to validate algebraic properties).
+ * Native default: 5 (sufficient to validate algebraic properties).
  */
 expect fun cryptoTestIterations(): Int

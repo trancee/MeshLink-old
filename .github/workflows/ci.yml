@@ -138,11 +138,11 @@ jobs:
       - name: Compile Android + build samples
         run: ./gradlew :meshlink:compileAndroidMain :meshlink-sample:android:assembleDebug :meshlink-sample:jvm:build --parallel --build-cache
 
-  apple-test:
-    name: iOS + macOS Tests
+  ios-test:
+    name: iOS Simulator Tests
     needs: lint
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 15
     env:
       GRADLE_OPTS: >-
         -Dorg.gradle.workers.max=3
@@ -170,17 +170,60 @@ jobs:
           build-scan-terms-of-use-agree: 'yes'
           cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
 
-      - name: Run iOS + macOS tests
-        run: ./gradlew :meshlink:iosSimulatorArm64Test :meshlink:macosArm64Test --parallel --build-cache
+      - name: Run iOS simulator tests
+        run: ./gradlew :meshlink:iosSimulatorArm64Test --build-cache
 
-      - name: Publish iOS test report
+      - name: Publish test report
         if: success() || failure()
         uses: mikepenz/action-junit-report@bccf2e31636835cf0874589931c4116687171386 # v6
         with:
           report_paths: 'meshlink/build/test-results/iosSimulatorArm64Test/**/*.xml'
           check_name: 'iOS Test Results'
 
-      - name: Publish macOS test report
+      - name: Upload test reports
+        if: success() || failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: ios-test-reports
+          path: meshlink/build/reports/tests/iosSimulatorArm64Test/
+          retention-days: 14
+
+  macos-test:
+    name: macOS Tests
+    needs: lint
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      GRADLE_OPTS: >-
+        -Dorg.gradle.workers.max=3
+        -Dkotlin.native.jvmArgs=-Xmx3g
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5
+        with:
+          distribution: 'zulu'
+          java-version: '21'
+
+      - name: Cache Kotlin/Native compiler
+        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts') }}
+          restore-keys: konan-${{ runner.os }}-
+
+      - uses: gradle/actions/setup-gradle@50e97c2cd7a37755bbfafc9c5b7cafaece252f6e # v6
+        with:
+          build-scan-terms-of-use-url: 'https://gradle.com/help/legal-terms-of-use'
+          build-scan-terms-of-use-agree: 'yes'
+          cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+
+      - name: Run macOS tests
+        run: ./gradlew :meshlink:macosArm64Test --build-cache
+
+      - name: Publish test report
         if: success() || failure()
         uses: mikepenz/action-junit-report@bccf2e31636835cf0874589931c4116687171386 # v6
         with:
@@ -191,10 +234,8 @@ jobs:
         if: success() || failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: apple-test-reports
-          path: |
-            meshlink/build/reports/tests/iosSimulatorArm64Test/
-            meshlink/build/reports/tests/macosArm64Test/
+          name: macos-test-reports
+          path: meshlink/build/reports/tests/macosArm64Test/
           retention-days: 14
 
   linux-test:
@@ -226,7 +267,7 @@ jobs:
           cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
 
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libsystemd-dev
+        run: sudo apt-get update && sudo apt-get install -y libsystemd-dev libssl-dev
 
       - name: Run Linux x64 tests
         run: ./gradlew :meshlink:linuxX64Test --parallel --build-cache

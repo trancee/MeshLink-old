@@ -197,10 +197,17 @@ kotlin {
                     val zlib by creating {
                         defFile("src/nativeInterop/cinterop/zlib.def")
                     }
+                    val openssl by creating {
+                        defFile("src/nativeInterop/cinterop/openssl.def")
+                    }
                 }
             }
             binaries.all {
-                linkerOpts("-L/usr/lib/aarch64-linux-gnu", "-L/lib/aarch64-linux-gnu")
+                linkerOpts(
+                    "-L/usr/lib/aarch64-linux-gnu", "-L/lib/aarch64-linux-gnu",
+                    "-lpthread", "-ldl",
+                    "-Wl,--allow-shlib-undefined",
+                )
             }
         }
         linuxX64 {
@@ -215,10 +222,17 @@ kotlin {
                     val zlib by creating {
                         defFile("src/nativeInterop/cinterop/zlib.def")
                     }
+                    val openssl by creating {
+                        defFile("src/nativeInterop/cinterop/openssl.def")
+                    }
                 }
             }
             binaries.all {
-                linkerOpts("-L/lib64", "-L/usr/lib64", "-L/usr/lib/x86_64-linux-gnu")
+                linkerOpts(
+                    "-L/lib64", "-L/usr/lib64", "-L/usr/lib/x86_64-linux-gnu",
+                    "-lpthread", "-ldl",
+                    "-Wl,--allow-shlib-undefined",
+                )
             }
         }
     }

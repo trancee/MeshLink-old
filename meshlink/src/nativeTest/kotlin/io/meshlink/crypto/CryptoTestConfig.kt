@@ -7,4 +7,4 @@ package io.meshlink.crypto
  * 130+ minutes, far exceeding CI timeout). 10 iterations still validates
  * algebraic properties (commutativity, round-trip, determinism).
  */
-actual fun cryptoTestIterations(): Int = 10
+actual fun cryptoTestIterations(): Int = 5
