@@ -34,19 +34,23 @@ internal class TransferSession(val totalChunks: Int, initialWindow: Int = 1) {
     }
 
     fun onAck(ackSeq: Int, sackBitmask: ULong) {
-        // Mark contiguous chunks as acked
-        for (i in 0..ackSeq.coerceAtMost(totalChunks - 1)) {
-            acked[i] = true
+        // Mark contiguous chunks as acked.
+        // ackSeq < 0 or == 65535 (NO_CONTIGUOUS_ACK sentinel) means no contiguous reception.
+        if (ackSeq in 0 until totalChunks) {
+            for (i in 0..ackSeq.coerceAtMost(totalChunks - 1)) {
+                acked[i] = true
+            }
         }
         // Mark sack bits (0–63)
-        val base = ackSeq + 1
+        // When ackSeq is the sentinel (65535 = no contiguous ack), SACK base is 0
+        val base = if (ackSeq in 0 until totalChunks) ackSeq + 1 else 0
         for (offset in 0 until 64) {
             if (sackBitmask and (1uL shl offset) != 0uL) {
                 val idx = base + offset
                 if (idx < totalChunks) acked[idx] = true
             }
         }
-        if (ackSeq > highestAckSeq) highestAckSeq = ackSeq
+        if (ackSeq in 0 until totalChunks && ackSeq > highestAckSeq) highestAckSeq = ackSeq
         aimd.onAck()
     }
 

@@ -98,4 +98,28 @@ class SackTrackerTest {
         assertFalse(40 in missing, "Chunk 40 should not be missing (SACKed)")
         assertTrue(12 in missing, "Chunk 12 (not received) should be missing")
     }
+
+    // --- Regression: ackSeq must not falsely claim chunk 0 received ---
+
+    @Test
+    fun ackSeqDoesNotFalselyClaimChunk0WhenOnlyLaterChunksReceived() {
+        val tracker = SackTracker(totalChunks = 4)
+
+        // Only chunk 2 received — chunk 0 never arrived
+        tracker.record(2)
+
+        val status = tracker.status()
+
+        // ackSeq MUST NOT be 0 when chunk 0 was never received.
+        // ackSeq=0 means "all chunks up to and including 0 are received"
+        // per the wire format spec. Chunk 0 is missing, so ackSeq should
+        // indicate no contiguous reception (e.g., -1 or a sentinel).
+        //
+        // The SACK bitmask should signal chunk 2 was received, but
+        // ackSeq=0 would cause the sender to mark chunk 0 as acked.
+        assertTrue(
+            status.ackSeq < 0 || status.ackSeq > 0,
+            "ackSeq should not be 0 when chunk 0 was not received, got ackSeq=${status.ackSeq}"
+        )
+    }
 }

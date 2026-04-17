@@ -209,4 +209,52 @@ class TransferEngineTest {
         val r1b = engine.onChunkReceived(key("msg1"), 1, 3, "d".encodeToByteArray())
         assertIs<ChunkAcceptResult.Ack>(r1b)
     }
+
+    // --- Regression: SackTracker ackSeq coercion falsely acks chunk 0 ---
+
+    @Test
+    fun outOfOrderDeliveryWithLostChunk0DoesNotFalselyAckChunk0() {
+        // Scenario: 4-chunk transfer. Chunk 0 is lost. Chunks 1, 2, 3 arrive.
+        // The receiver should NOT tell the sender that chunk 0 was received.
+        // If it does, the sender never retransmits chunk 0 and the transfer
+        // silently stalls.
+        val engine = createEngine()
+        val msgKey = key("false-ack-regression")
+
+        // Chunk 1 arrives first (chunk 0 lost in transit)
+        val r1 = engine.onChunkReceived(msgKey, seqNum = 1, totalChunks = 4, "b".encodeToByteArray())
+        assertIs<ChunkAcceptResult.Ack>(r1)
+
+        // The ackSeq should NOT be 0 — chunk 0 was never received.
+        // ackSeq = 0 means "all chunks up to and including 0 are received" which is false.
+        // The correct ackSeq when no contiguous chunks from 0 exist should indicate
+        // that chunk 0 is still missing.
+        assertTrue(
+            r1.ackSeq != 0 || r1.sackBitmask != 0uL,
+            "When chunk 0 is missing, ackSeq=0 with no SACK bits falsely claims chunk 0 received. " +
+                "Got ackSeq=${r1.ackSeq}, sackBitmask=${r1.sackBitmask}"
+        )
+
+        // Now simulate the sender acting on this ack.
+        // Create a sender-side transfer and feed it the receiver's ack.
+        val senderEngine = createEngine()
+        val payload = "abcd".encodeToByteArray()
+        val senderMsgId = ByteArray(16) { 0x42 }
+        val senderKey = key(senderMsgId.joinToString("") { it.toUByte().toString(16).padStart(2, '0') })
+        val handle = senderEngine.beginSend(senderKey, senderMsgId, payload, chunkSize = 1)!!
+        assertEquals(4, handle.totalChunks)
+
+        // Feed the receiver's ack to the sender
+        val update = senderEngine.onAck(senderKey, ackSeq = r1.ackSeq, sackBitmask = r1.sackBitmask)
+
+        // The sender should still list chunk 0 as needing retransmission
+        if (update is TransferUpdate.Progress) {
+            val needsRetransmit = update.chunksToSend.map { it.seqNum }
+            assertTrue(
+                0 in needsRetransmit,
+                "Chunk 0 was never received but sender does not plan to retransmit it. " +
+                    "chunksToSend=$needsRetransmit"
+            )
+        }
+    }
 }

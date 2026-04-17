@@ -31,7 +31,7 @@ internal class SackTracker(val totalChunks: Int) {
             }
         }
 
-        return Status(ackSeq.coerceAtLeast(0), bitmask)
+        return Status(ackSeq, bitmask)
     }
 
     fun isComplete(): Boolean = received.all { it }

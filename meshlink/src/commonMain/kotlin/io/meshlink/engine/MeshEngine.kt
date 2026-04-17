@@ -56,6 +56,9 @@ import kotlin.coroutines.CoroutineContext
 private const val NEXTHOP_UNRELIABLE_THRESHOLD = 0.5
 private const val NEXTHOP_MIN_SAMPLES = 3
 
+/** Wire sentinel: no contiguous chunks received from seq 0. */
+private val NO_CONTIGUOUS_ACK: UShort = UShort.MAX_VALUE
+
 /**
  * Owns the complete message lifecycle: inbound frame dispatch (type
  * routing, validation, decryption, reassembly) and outbound message
@@ -487,17 +490,19 @@ internal class MeshEngine(
                 return
             }
             is ChunkAcceptResult.Ack -> {
+                val wireAckSeq = if (result.ackSeq < 0) NO_CONTIGUOUS_ACK else result.ackSeq.toUShort()
                 val ack = ChunkCodec.encodeChunkAck(
                     messageId = chunk.messageId,
-                    ackSequence = result.ackSeq.toUShort(),
+                    ackSequence = wireAckSeq,
                     sackBitmask = result.sackBitmask,
                 )
                 transport.sendFrame(fromPeerId, ack)
             }
             is ChunkAcceptResult.MessageComplete -> {
+                val wireAckSeq = if (result.ackSeq < 0) NO_CONTIGUOUS_ACK else result.ackSeq.toUShort()
                 val ack = ChunkCodec.encodeChunkAck(
                     messageId = chunk.messageId,
-                    ackSequence = result.ackSeq.toUShort(),
+                    ackSequence = wireAckSeq,
                     sackBitmask = result.sackBitmask,
                 )
                 transport.sendFrame(fromPeerId, ack)
