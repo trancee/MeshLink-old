@@ -1,10 +1,9 @@
 package io.meshlink.crypto
 
 /**
- * Native: fixed at 10 iterations. The pure-Kotlin Ed25519 implementation
- * takes ~2 seconds per keygen+sign+verify cycle on CI runners, so 200
- * iterations would take 7+ minutes per test method (19 methods total =
- * 130+ minutes, far exceeding CI timeout). 10 iterations still validates
- * algebraic properties (commutativity, round-trip, determinism).
+ * Native: fixed at 5 iterations. Pure-Kotlin Ed25519 on Kotlin/Native
+ * takes ~2s per keygen+sign+verify on CI runners. 5 iterations is
+ * sufficient to validate algebraic properties (commutativity, round-trip,
+ * determinism) while keeping the test suite under CI timeout limits.
  */
 actual fun cryptoTestIterations(): Int = 5

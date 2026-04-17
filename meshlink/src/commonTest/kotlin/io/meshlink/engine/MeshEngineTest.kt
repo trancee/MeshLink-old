@@ -204,14 +204,6 @@ class MeshEngineTest {
         engine.flushPendingFor(peerB.toKey(), this)
     }
 
-    @Test
-    fun clearPendingRemovesAll() = runTest {
-        val (engine, _) = createEngine()
-        engine.send(this, peerB, "pending".encodeToByteArray())
-        engine.clearPending()
-        // No crash, pending queue is empty
-    }
-
     // ── Outbound lifecycle ───────────────────────────────────────
 
     @Test

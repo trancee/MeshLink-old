@@ -1,5 +1,4 @@
 @file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
-@file:Suppress("UNCHECKED_CAST")
 
 package io.meshlink.crypto
 
@@ -235,11 +234,11 @@ internal class LinuxOpenSslCryptoProvider : CryptoProvider {
                 }
             }
             if (aad.isNotEmpty()) {
-                aad.safePinned { ap ->
+                aad.usePinned { ap ->
                     memScoped {
                         val outl = alloc<IntVar>()
                         check(
-                            EVP_EncryptUpdate(ctx, null, outl.ptr, ap.ub(), aad.size) == 1
+                            EVP_EncryptUpdate(ctx, null, outl.ptr, ap.addressOf(0).ub(), aad.size) == 1
                         )
                     }
                 }
@@ -248,14 +247,14 @@ internal class LinuxOpenSslCryptoProvider : CryptoProvider {
             memScoped {
                 val outl = alloc<IntVar>()
                 if (plaintext.isNotEmpty()) {
-                    plaintext.safePinned { pp ->
+                    plaintext.usePinned { pp ->
                         ciphertext.usePinned { cp ->
                             check(
                                 EVP_EncryptUpdate(
                                     ctx,
                                     cp.addressOf(0).ub(),
                                     outl.ptr,
-                                    pp.ub(),
+                                    pp.addressOf(0).ub(),
                                     plaintext.size,
                                 ) == 1
                             )
@@ -300,11 +299,11 @@ internal class LinuxOpenSslCryptoProvider : CryptoProvider {
                 }
             }
             if (aad.isNotEmpty()) {
-                aad.safePinned { ap ->
+                aad.usePinned { ap ->
                     memScoped {
                         val outl = alloc<IntVar>()
                         check(
-                            EVP_DecryptUpdate(ctx, null, outl.ptr, ap.ub(), aad.size) == 1
+                            EVP_DecryptUpdate(ctx, null, outl.ptr, ap.addressOf(0).ub(), aad.size) == 1
                         )
                     }
                 }
@@ -314,11 +313,11 @@ internal class LinuxOpenSslCryptoProvider : CryptoProvider {
                 val outl = alloc<IntVar>()
                 if (ct.isNotEmpty()) {
                     ct.usePinned { ctp ->
-                        plaintext.safePinned { pp ->
+                        plaintext.usePinned { pp ->
                             check(
                                 EVP_DecryptUpdate(
                                     ctx,
-                                    pp.ub(),
+                                    pp.addressOf(0).ub(),
                                     outl.ptr,
                                     ctp.addressOf(0).ub(),
                                     ct.size,

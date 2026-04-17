@@ -288,7 +288,6 @@ class MeshLink(
 
     private fun clearState() {
         c.stateManager.clearAll()
-        c.meshEngine.clearPending()
     }
 
     override fun pause() {

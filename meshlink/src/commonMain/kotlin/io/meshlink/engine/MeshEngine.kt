@@ -347,11 +347,6 @@ internal class MeshEngine(
         }
     }
 
-    fun clearPending() {
-        // Pending messages are owned by deliveryPipeline; cleared via
-        // deliveryPipeline.clear() in MeshStateManager.clearAll().
-    }
-
     // ── Outbound tracking (read-only view for external consumers) ──
 
     /** Returns the set of all tracked outbound message keys. */
