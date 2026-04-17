@@ -504,16 +504,16 @@ sequenceDiagram
     Note right of R: Evict buffer copies
 ```
 
-Per-chunk ACKs for 410 chunks add ~2 seconds of radio overhead. SACK reduces this while enabling precise retransmission of only missing chunks. The SACK window **adapts to connection quality** (GATT mode only):
-- **Initial SACK interval:** every 8 chunks
-- **On 2 consecutive ACK timeouts** (retransmissions needed): halve the interval (multiplicative decrease, minimum every 2 chunks)
-- **On 4 consecutive clean ACK rounds** (no retransmissions): increase interval by 2 (additive increase, maximum every 16 chunks)
-- **On reconnect:** reset to initial interval (every 8 chunks)
+Per-chunk ACKs for 410 chunks add ~2 seconds of radio overhead. SACK reduces this while enabling precise retransmission of only missing chunks. The SACK window **adapts to connection quality** via an AIMD congestion window (GATT mode only). The window controls how many chunks the sender may have in-flight (unacknowledged) at once:
+- **Initial window:** 1 chunk
+- **On 2 consecutive ACK timeouts** (retransmissions needed): halve the window (multiplicative decrease, minimum 1)
+- **On 4 consecutive clean ACK rounds** (no retransmissions): increase window by 2 (additive increase)
+- **On reconnect:** reset to initial window (1)
 - **AIMD** (Chiu & Jain, 1989): additive increase / multiplicative decrease avoids oscillation in the interference-prone 2.4 GHz band.
 
 ```
-// SACK AIMD pseudocode (GATT mode only)
-var sackInterval = 8              // chunks between SACKs
+// Congestion window AIMD pseudocode (GATT mode only)
+var window = 1                    // chunks in-flight (unacked)
 var consecutiveTimeouts = 0
 var consecutiveCleanRounds = 0
 
@@ -521,21 +521,23 @@ fun onAckTimeout():
     consecutiveCleanRounds = 0
     consecutiveTimeouts++
     if consecutiveTimeouts >= 2:
-        sackInterval = max(sackInterval / 2, 2)   // multiplicative decrease
+        window = max(window / 2, 1)            // multiplicative decrease
         consecutiveTimeouts = 0
 
 fun onCleanAckRound():
     consecutiveTimeouts = 0
     consecutiveCleanRounds++
     if consecutiveCleanRounds >= 4:
-        sackInterval = min(sackInterval + 2, 16)   // additive increase
+        window = window + 2                    // additive increase
         consecutiveCleanRounds = 0
 
 fun onReconnect():
-    sackInterval = 8
+    window = 1
     consecutiveTimeouts = 0
     consecutiveCleanRounds = 0
 ```
+
+> **Note:** `MeshLinkConfig.ackWindowMin` (default 2) and `ackWindowMax` (default 16) are reserved for future clamping of the AIMD window. The current `AimdController` does not enforce these bounds.
 
 **Single-chunk messages:** Messages that fit in a single chunk still use the standard SACK format (chunk_ack with bitmask). No special fast-path - the uniform code path minimizes branching complexity for negligible overhead (27-byte SACK vs. a custom single-chunk ACK).
 
@@ -971,39 +973,42 @@ MeshLink uses two distinct encryption layers to secure messages over multi-hop r
 
 | Layer | Scheme | Purpose | Scope |
 |-------|--------|---------|-------|
-| **End-to-end (E2E)** | Noise K (`Noise_K_25519_ChaChaPoly_SHA256`) | Encrypt payload so only the final recipient can read it; authenticates sender | Sender → Recipient |
+| **End-to-end (E2E)** | Noise K–inspired (`DH(e,rs) + HKDF + ChaCha20-Poly1305`) | Encrypt payload so only the final recipient can read it; authenticates sender via session secret | Sender → Recipient |
 | **Hop-by-hop** | Noise XX (`Noise_XX_25519_ChaChaPoly_SHA256`) | Encrypt transport between adjacent peers | Peer → Adjacent Peer |
 
-### E2E Layer: Noise K (One-Shot, 0-RTT, Sender-Authenticated)
+### E2E Layer: Noise K–Inspired (One-Shot, 0-RTT, Session-Authenticated)
 
-The sender knows the recipient's static Curve25519 public key (exchanged during discovery/handshake). Using the **Noise K pattern** (sender = initiator), the sender:
+The sender knows the recipient's static Curve25519 public key (exchanged during discovery/handshake). Using a **Noise K–inspired one-pass scheme**, the sender:
 1. Generates an ephemeral Curve25519 keypair (`e`)
-2. Computes DH(e, rs) + DH(s, rs) where `rs` = recipient's static Curve25519 key, `s` = sender's static Curve25519 key
-3. Derives a symmetric key from the DH outputs via the Noise KDF chain (HKDF with SHA-256)
-4. Encrypts the sealed payload with ChaCha20-Poly1305 using the derived key
-5. Output: `ephemeral_pubkey(32 bytes) + ciphertext(N + 16 bytes AEAD tag)`
+2. Computes DH(e, rs) where `rs` = recipient's static Curve25519 key
+3. If a **session secret** exists for this recipient (from the Noise XX handshake), it is concatenated with the DH output before key derivation — this binds the message to the mutually-authenticated session and provides sender authentication
+4. Derives a symmetric key via HKDF-SHA-256 with info string `"NoiseK-seal"`
+5. Encrypts the payload with ChaCha20-Poly1305 using the derived key (AAD = ephemeral public key)
+6. Output: `ephemeral_pubkey(32 bytes) + ciphertext(N + 16 bytes AEAD tag)`
 
-**Preconditions:** Sender has the recipient's Curve25519 public key (from the peer table, populated during Noise XX handshake, derived from Ed25519). Recipient has the sender's Curve25519 public key (same source). Both keys must be present before encryption/decryption is attempted - messages to unknown peers fail at send time with `recipientKeyUnknown`.
+**Preconditions:** Sender has the recipient's X25519 public key (from the peer table, populated during Noise XX handshake). Recipient has established a Noise XX session with the sender (providing the shared session secret). Messages to unknown peers fail at send time with `recipientKeyUnknown`.
 
-The recipient decrypts by: loading the sender's static Curve25519 key from the peer table, computing the same DH operations with their own static private key and the ephemeral key from the message, deriving the same symmetric key, and decrypting. If decryption succeeds, the sender is authenticated.
+The recipient decrypts by: computing DH(own_static_priv, ephemeral_pub), concatenating the session secret (if available), deriving the same symmetric key, and decrypting. If no session secret is available, the recipient falls back to DH-only decryption (no sender authentication in this mode).
+
+**Deviation from standard Noise K:** Standard Noise K includes `DH(s, rs)` (sender's static key × recipient's static key) for built-in sender authentication. This implementation omits the `DH(s, rs)` step and instead achieves sender authentication through session secret mixing from the Noise XX handshake. The practical effect is equivalent for MeshLink's use case: E2E messages are only sent after a mutually-authenticated Noise XX session exists, so the session secret reliably binds sender identity to the sealed payload. Without a session secret (edge case: session lost, key rotation in progress), confidentiality is preserved but sender authentication is not available — the recipient cannot verify who sealed the message.
 
 **Properties:**
 - **Confidentiality:** Recipient-only decryption
-- **Sender authentication:** Built into Noise K handshake
+- **Sender authentication:** Via session secret mixing from Noise XX handshake (not available without an active session)
 - **Sender forward secrecy:** Ephemeral key per message
 - **Recipient forward secrecy:** Session-key mixing - after Noise XX handshake, a 32-byte session secret (derived from the shared chaining key) is mixed into the per-message HKDF key derivation. Session secrets are memory-only; deleted on restart. Compromising the static key without the session secret cannot decrypt past messages from that session.
 - **No server/prekey distribution needed**
-- **Prerequisite:** Recipient must know sender's public key (via Noise XX handshake)
+- **Prerequisite:** A Noise XX session with the recipient must exist for sender authentication; without it, only confidentiality is provided
 
 **Edge case - message before route discovery:** Messages to recipients who lack the sender's public key are dropped (not buffered - buffering unverifiable messages is an attack vector). The sender's retry mechanism handles recovery; route discovery and handshake propagate keys before retry timeout.
 
-**Ed25519 key derivation:** The Curve25519 key is derived from the Ed25519 identity key (see Identity section above). Invalid Ed25519 public keys from peers are rejected during TOFU verification before conversion is attempted.
+**Ed25519 and X25519 keys:** The two keypairs are generated independently (not derived from each other). The X25519 key is used for Noise K and Noise XX; the Ed25519 key is used for broadcast signing and delivery ACK authentication. Invalid public keys from peers are rejected during TOFU verification.
 
 **Sealed payload layout:** See [diagrams.md § Wire Format - Routed Message](diagrams.md#2-wire-format--routed-message-noise-k-sealed-payload) for the byte layout.
 
-The sender's identity is authenticated by the Noise K handshake itself - no explicit public key or signature in the payload.
+The sender's identity is authenticated through the session secret mixed into key derivation — not through an explicit public key or signature in the payload.
 
-**Recipient verification:** Noise K decryption succeeds only if the sender's static key matches. Failed decryption = sender authentication failure.
+**Recipient verification:** Decryption with the correct session secret succeeds only if both parties share the same Noise XX session. Without session secret, decryption succeeds for any sender who knows the recipient's public key (confidentiality-only mode).
 
 **Note on broadcasts:** Broadcast messages do NOT use Noise K. They are **Ed25519-signed but unencrypted** (see §6).
 
@@ -1125,7 +1130,9 @@ Babel route signing prevents key forgery in Update messages but does not prevent
 
 ### Identity
 
-**Decision:** Static Ed25519 keypair generated on first launch. The Ed25519 public key IS the identity. A Curve25519 keypair is derived from the Ed25519 key (via the standard birational map) for use in Noise protocol handshakes.
+**Decision:** Two independent static keypairs generated on first launch: an **X25519 keypair** for Noise protocol encryption (key agreement) and an **Ed25519 keypair** for broadcast signing and delivery ACK authentication. The **peer ID** is the first 12 bytes of SHA-256 of the X25519 public key. Both keypairs are persisted to platform secure storage and rotated together via `rotateIdentity()`.
+
+> **Architectural note:** The original design specified a single Ed25519 identity key with the X25519 key derived via the standard birational map (Ed25519 → X25519). The current implementation generates them independently. This simplifies the crypto provider interface (no conversion function needed) but means the two keys are not cryptographically bound. Both approaches are secure for MeshLink’s use case.
 
 - No usernames, no registration, no central authority
 - **No multi-device support** - one key lives on one device, period
@@ -1150,7 +1157,7 @@ Babel route signing prevents key forgery in Update messages but does not prevent
 ```kotlin
 meshLink.rotateIdentity()  // generates new Ed25519 keypair, broadcasts rotation announcement
 ```
-- Generates a new Ed25519 keypair and derives new Curve25519 key
+- Generates new X25519 and Ed25519 keypairs independently
 - Signs a **rotation announcement** with the OLD private key: `{oldPubKey, newPubKey, timestamp, signature}`
 - **Rotation sequence (strict ordering):**
   1. Broadcast the rotation announcement to all connected neighbors
@@ -1195,7 +1202,7 @@ When a device first discovers a peer's public key in the mesh, it **pins that ke
 
 **Duplicate identity detection:** When a peer's public key is registered (via handshake completion or key propagation), the library checks if the same key is already registered for a different peer ID. If a duplicate is found, a `DUPLICATE_IDENTITY` diagnostic event (severity WARN) is emitted with both peer IDs. The library does not auto-resolve the conflict - the consuming app decides (e.g., revoke and `rotateIdentity()`).
 
-**Key storage requirement:** Ed25519 private keys MUST be stored in platform secure storage (Android Keystore via EncryptedSharedPreferences, iOS Keychain). This is a security requirement, not a suggestion - storing keys in plaintext files or shared preferences would allow trivial key extraction and identity cloning. Post-v1: hardware key attestation could bind keys to specific devices, preventing cloning entirely.
+**Key storage requirement:** Both X25519 and Ed25519 private keys MUST be stored in platform secure storage (Android Keystore via EncryptedSharedPreferences, iOS Keychain). This is a security requirement, not a suggestion - storing keys in plaintext files or shared preferences would allow trivial key extraction and identity cloning. Post-v1: hardware key attestation could bind keys to specific devices, preventing cloning entirely.
 
 ### Cryptographic Implementation Requirements
 
@@ -1360,7 +1367,7 @@ Post-v1 mitigations:
 
 | Mode | Description |
 |------|-------------|
-| **1:1** | E2E encrypted message to a specific recipient (Noise K - sender authenticated) |
+| **1:1** | E2E encrypted message to a specific recipient (Noise K–inspired — session-authenticated via Noise XX) |
 | **Broadcast** | **Signed** (Ed25519) but unencrypted message relayed hop-by-hop up to `broadcastTtl` hops (default 2) |
 
 **Broadcast propagation model:** Broadcasts relay hop-by-hop. Each receiving peer re-sends the broadcast to all its neighbors (except the source), decrementing a hop counter. The broadcast is dropped when hop counter reaches 0 or dedup detects a duplicate. This bounds amplification: at `broadcastTtl=2` with 5 neighbors, a single broadcast generates ~10-15 relay messages. The `broadcastTtl` config parameter (default 2, range 1-`maxHops`) controls reach vs. overhead. `broadcastTtl` is configurable in the range **1-`maxHops`** (default 2). Setting `broadcastTtl > maxHops` is rejected by config validation.
@@ -1371,7 +1378,7 @@ Post-v1 mitigations:
 
 **Outbound broadcast rate limit:** The `broadcastRateLimitPerMin` is also enforced **locally on the sending device** - `broadcast()` returns an error (`broadcastRateLimitExceeded`) if the consuming app exceeds the configured rate. This prevents a buggy or misbehaving consuming app from flooding the mesh at the source, before airtime is wasted. Without this, each remote peer would independently drop excess broadcasts via its inbound rate limit, but BLE airtime would already be consumed.
 
-**Broadcast signing:** Ed25519-signed (sender identity key) for authenticity and integrity without confidentiality:
+**Broadcast signing:** Ed25519-signed (dedicated Ed25519 broadcast keypair) for authenticity and integrity without confidentiality:
 
 **Broadcast wire format:** See [wire-format-spec.md § Broadcast](wire-format-spec.md#0x09--broadcast) for the byte layout. The signature covers `messageId + origin + appIdHash + payload`. The remaining hop count is **not** signed (mutable for relay decrement). Receivers clamp incoming `broadcastTtl` to their local config value.
 
@@ -1524,7 +1531,7 @@ When battery level crosses a threshold and the power mode changes:
 1. **Level-based dead zone (±2%):** Downward crossings require the battery to drop 2% below the threshold; upward crossings require rising 2% above. A device at 79% stays in Performance (threshold 80-2=78).
 2. **Time-based delay (30s):** After leaving the dead zone, downward transitions require the battery to remain below for 30 seconds continuously. Upward transitions are immediate.
 
-**Cascading transitions during grace:** Once a 30-second grace period starts, further **downward** transitions do NOT shorten or cancel it - the timer runs to completion regardless of additional battery drops. The 30-second window is already short enough that further power savings are negligible. However, an **upward** transition (e.g., charger plugged in) **cancels the grace period immediately** - the higher power mode provides sufficient connection slots, making the grace period unnecessary.
+**Cascading transitions during grace:** If the battery drops below a deeper threshold during the 30-second grace period (e.g., pending BALANCED transition and battery hits POWER_SAVER zone), the pending target is updated to the deeper mode and the 30-second timer **restarts**. This delays the transition by another 30 seconds but ensures the final mode reflects the current battery state. An **upward** transition (e.g., charger plugged in) **cancels the grace period immediately** - the higher power mode provides sufficient connection slots, making the grace period unnecessary.
 
 Connections are evicted by lowest priority (see §3 Connection Priority).
 
@@ -1729,7 +1736,7 @@ events. `sentData` captures outbound frames for assertions.
 3. **100KB multi-hop reliability** - resumable chunked transfers over 3-4 BLE hops need extensive real-device testing
 4. **Mesh scalability** - routing table overhead and deduplication set size in dense meshes (50+ devices) need profiling
 5. **Dual-role BLE stack stability** - simultaneous peripheral + central operation stresses some Android BLE stacks; requires broad device testing matrix
-6. **E2E Noise K sender authentication** - the Noise K handshake binds the sender's static key to the message; the recipient must have the sender's public key (from Noise XX handshake) to decrypt. Ensure the consuming app has a way to pin/trust public keys to prevent impersonation
+6. **E2E sender authentication** — the Noise K–inspired E2E scheme authenticates the sender through the Noise XX session secret mixed into key derivation; without an active session, only confidentiality is provided. Ensure the consuming app has a way to pin/trust public keys to prevent impersonation
 
 ### Post-v1 Candidates
 
