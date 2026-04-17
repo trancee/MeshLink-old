@@ -286,7 +286,7 @@ Overhead: 4 bytes per message (vs 1 byte on GATT). Negligible at data-plane mess
 
 On the L2CAP path, **SACK is not needed** - L2CAP's credit-based flow control provides automatic backpressure. Credit management is fully delegated to the OS Bluetooth stack; the library treats L2CAP as a stream socket. Chunk sequence numbers and message IDs are still required for relay cut-through forwarding, resume-on-disconnect, and concurrent transfer demuxing.
 
-**Backpressure → GATT fallback:** 3 **strictly consecutive** L2CAP writes each exceeding 100ms within the `l2capBackpressureWindow` (default **7s**, configurable 3–15s) (starting from the first slow write) triggers teardown of the L2CAP channel and fallback to GATT (`resume_request` sent for in-flight transfers). A single write completing in ≤100ms resets the consecutive counter to 0. L2CAP is NOT retried until the next fresh connection — corrupted credit state may persist. Window resets if it expires without reaching 3 slow writes. `L2CAP_FALLBACK` diagnostic emitted on teardown.
+**Backpressure → GATT fallback:** 3 L2CAP writes each exceeding 100ms within the `l2capBackpressureWindowMillis` sliding window (default **7s**, configurable 3–15s) triggers teardown of the L2CAP channel and fallback to GATT (`resume_request` sent for in-flight transfers). The 3 slow writes need not be consecutive — any mix of slow and fast writes is counted, and fast writes do not reset the slow-write counter. The sliding window evicts entries older than the window duration. L2CAP is NOT retried until the next fresh connection — corrupted credit state may persist. `L2CAP_FALLBACK` diagnostic emitted on teardown.
 
 **L2CAP chunk size negotiation:** The chunk size is determined by the **lower power mode** of the two connected peers, negotiated at connection time:
 
@@ -324,7 +324,7 @@ flowchart TD
     J -- Yes --> K["Mark peer GATT-only\n(permanent for session)"]
     J -- No --> G
     H -- Yes --> L["Data plane upgraded\nto L2CAP"]
-    L --> M{"3 consecutive >100ms\nwrite blocks in 7s window?"}
+    L --> M{"3 slow writes (>100ms)\nin 7s sliding window?"}
     M -- Yes --> N["Tear down L2CAP"]
     N --> O["Send resume_request\non GATT"]
     O --> P["Resume transfer on GATT\nfrom byte offset"]
@@ -1074,7 +1074,7 @@ flowchart LR
 
 - **Outbound (sender's) counter - pre-increment persist:** The counter is written to platform secure storage (EncryptedSharedPreferences / Keychain) **before** the message is sent. Sequence: `persist(counter+1) → increment in memory → send`. If the process crashes after persist but before send, the counter jumps by 1 (the receiver's sliding window tolerates gaps). If the process crashes before persist, the counter is unchanged and the message was never sent. This eliminates any replay vulnerability window. Cost: 1 synchronous write per outbound message (~1-5ms on mobile, negligible relative to BLE latency).
 
-- **Inbound (per-sender highest-seen) counter - periodic persist:** The per-sender sliding window state is flushed to secure storage **every 1 second**. Worst-case replay window on crash: 1s of messages. Cost: ~1 additional write/second per active sender (negligible on modern flash). Defense-in-depth: the dedup set provides backup duplicate detection.
+- **Inbound (per-sender highest-seen) counter - immediate persist on high-water-mark advance:** The per-sender highest-seen counter is persisted to secure storage **immediately** whenever the high-water mark advances (a new counter exceeds the previous `highestSeen`). This eliminates the replay vulnerability window that a periodic-persist strategy would have. After restart, the sliding-window bitmask is set to all-ones (conservative: only counters strictly above the persisted `highestSeen` are accepted). Defense-in-depth: the dedup set provides backup duplicate detection.
 
 This creates **defense-in-depth**: replay counter (primary) + dedup set (backup). Both must fail simultaneously for a duplicate to reach the consuming app after a crash.
 
