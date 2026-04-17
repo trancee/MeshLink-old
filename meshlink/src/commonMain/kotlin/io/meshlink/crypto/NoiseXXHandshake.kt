@@ -63,6 +63,23 @@ class NoiseXXHandshake private constructor(
     val isComplete: Boolean get() = messageIndex >= 3
 
     /**
+     * Zeroize all intermediate key material after the handshake is finalized.
+     * Call this after extracting session keys via [finalize] to reduce the
+     * window during which sensitive material is readable from process memory.
+     */
+    fun destroy() {
+        chainingKey.fill(0)
+        handshakeHash.fill(0)
+        symmetricKey.fill(0)
+        localEphemeral?.let { it.privateKey.fill(0) }
+        localEphemeral = null
+        remoteEphemeralPub?.fill(0)
+        remoteEphemeralPub = null
+        remoteStaticPub = null
+        nonce = 0
+    }
+
+    /**
      * Write the next outbound handshake message.
      * Call order: initiator writes msg1, msg3; responder writes msg2.
      */

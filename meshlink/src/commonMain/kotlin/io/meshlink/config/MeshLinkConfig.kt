@@ -20,7 +20,7 @@ data class MeshLinkConfig(
     val maxHops: UByte = 10u,
     val broadcastTtl: UByte = 2u,
     val appId: String? = null,
-    val trustMode: TrustMode = TrustMode.SOFT_REPIN,
+    val trustMode: TrustMode = TrustMode.STRICT,
     val deliveryAckEnabled: Boolean = true,
     val diagnosticsEnabled: Boolean = true,
     /** When true, peer IDs in diagnostic messages are replaced with
@@ -176,7 +176,7 @@ class MeshLinkConfigBuilder(
     var maxHops: UByte = 10u,
     var broadcastTtl: UByte = 2u,
     var appId: String? = null,
-    var trustMode: TrustMode = TrustMode.SOFT_REPIN,
+    var trustMode: TrustMode = TrustMode.STRICT,
     var deliveryAckEnabled: Boolean = true,
     var diagnosticsEnabled: Boolean = true,
     var diagnosticRedactPeerIds: Boolean = false,

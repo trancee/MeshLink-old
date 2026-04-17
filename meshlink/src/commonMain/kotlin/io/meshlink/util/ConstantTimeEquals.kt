@@ -6,6 +6,13 @@ package io.meshlink.util
  * Unlike [ByteArray.contentEquals], this function always examines every byte,
  * preventing an attacker from learning how many leading bytes match.
  * Use for all security-sensitive comparisons (AEAD tags, signatures, keys).
+ *
+ * Note: The length comparison on the first line is NOT constant-time — it
+ * reveals whether two values have the same length. This is acceptable because
+ * all callers in MeshLink compare fixed-size cryptographic values (32-byte
+ * keys, 64-byte signatures, 16-byte AEAD tags). If variable-length
+ * constant-time comparison is ever needed, this function must be revised
+ * to pad and compare in fixed time regardless of input lengths.
  */
 fun constantTimeEquals(a: ByteArray, b: ByteArray): Boolean {
     if (a.size != b.size) return false

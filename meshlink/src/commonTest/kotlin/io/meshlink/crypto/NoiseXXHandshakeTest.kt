@@ -178,6 +178,35 @@ class NoiseXXHandshakeTest {
         assertEquals(32, aliceResult.sessionSecret.size, "Session secret should be 32 bytes")
     }
 
+    // ── Vertical slice 8: destroy zeroizes key material after finalize ──
+
+    @Test
+    fun destroyZeroizesKeyMaterialAfterFinalize() {
+        val aliceStatic = crypto.generateX25519KeyPair()
+        val bobStatic = crypto.generateX25519KeyPair()
+
+        val alice = NoiseXXHandshake.initiator(crypto, aliceStatic)
+        val bob = NoiseXXHandshake.responder(crypto, bobStatic)
+
+        bob.readMessage(alice.writeMessage())
+        alice.readMessage(bob.writeMessage())
+        bob.readMessage(alice.writeMessage())
+
+        // Both sides have ephemeral keys before destroy
+        assertTrue(alice.localEphemeralPublicKey != null, "Ephemeral key should exist before destroy")
+        assertTrue(bob.localEphemeralPublicKey != null, "Ephemeral key should exist before destroy")
+
+        alice.finalize()
+        bob.finalize()
+
+        alice.destroy()
+        bob.destroy()
+
+        // After destroy, ephemeral public key should be cleared
+        assertTrue(alice.localEphemeralPublicKey == null, "Ephemeral key should be null after destroy")
+        assertTrue(bob.localEphemeralPublicKey == null, "Ephemeral key should be null after destroy")
+    }
+
     @Test
     fun differentHandshakesProduceDifferentSessionSecrets() {
         val aliceStatic = crypto.generateX25519KeyPair()

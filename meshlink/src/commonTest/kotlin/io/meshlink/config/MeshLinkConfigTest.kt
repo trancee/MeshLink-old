@@ -1,5 +1,6 @@
 package io.meshlink.config
 
+import io.meshlink.crypto.TrustMode
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -301,5 +302,41 @@ class MeshLinkConfigTest {
             visitedListEnabled = false
         }
         assertFalse(config.visitedListEnabled)
+    }
+
+    // --- Security: default TrustMode should be STRICT ---
+
+    @Test
+    fun defaultTrustModeIsStrict() {
+        val config = MeshLinkConfig()
+        assertEquals(
+            TrustMode.STRICT,
+            config.trustMode,
+            "Default trust mode should be STRICT to prevent silent key replacement attacks",
+        )
+    }
+
+    @Test
+    fun dslBuilderDefaultTrustModeIsStrict() {
+        val config = meshLinkConfig { }
+        assertEquals(
+            TrustMode.STRICT,
+            config.trustMode,
+            "DSL builder default trust mode should be STRICT",
+        )
+    }
+
+    @Test
+    fun presetsDefaultTrustModeIsStrict() {
+        assertEquals(TrustMode.STRICT, MeshLinkConfig.smallPayloadLowLatency().trustMode)
+        assertEquals(TrustMode.STRICT, MeshLinkConfig.largePayloadHighThroughput().trustMode)
+        assertEquals(TrustMode.STRICT, MeshLinkConfig.minimalResourceUsage().trustMode)
+        assertEquals(TrustMode.STRICT, MeshLinkConfig.minimalOverhead().trustMode)
+    }
+
+    @Test
+    fun trustModeCanBeOverriddenToSoftRepin() {
+        val config = meshLinkConfig { trustMode = TrustMode.SOFT_REPIN }
+        assertEquals(TrustMode.SOFT_REPIN, config.trustMode)
     }
 }

@@ -151,6 +151,7 @@ internal class PeerHandshakeManager(
 
         if (hs.isComplete) {
             sessionKeys[key] = hs.finalize()
+            hs.destroy()
             handshakes.remove(key)
             diagnosticSink?.emit(
                 DiagnosticCode.HANDSHAKE_EVENT,
@@ -172,6 +173,7 @@ internal class PeerHandshakeManager(
 
         if (hs.isComplete) {
             sessionKeys[key] = hs.finalize()
+            hs.destroy()
             handshakes.remove(key)
             diagnosticSink?.emit(
                 DiagnosticCode.HANDSHAKE_EVENT,
@@ -192,7 +194,7 @@ internal class PeerHandshakeManager(
     /** Clear handshake and session state for a single peer. */
     fun clearPeer(peerId: ByteArray) {
         val key = peerId.toKey()
-        handshakes.remove(key)
+        handshakes.remove(key)?.destroy()
         sessionKeys.remove(key)?.let { result ->
             zeroize(result.sendKey)
             zeroize(result.receiveKey)
@@ -201,6 +203,7 @@ internal class PeerHandshakeManager(
 
     /** Clear all handshake and session state. Called on mesh stop. */
     fun clear() {
+        handshakes.values.forEach { it.destroy() }
         handshakes.clear()
         sessionKeys.values.forEach { result ->
             zeroize(result.sendKey)
