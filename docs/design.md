@@ -1,6 +1,6 @@
 # MeshLink - Design Document
 
-> A secure, decentralized, peer-to-peer messaging library for Android and iOS over Bluetooth Low Energy mesh networks.
+> A secure, decentralized, peer-to-peer messaging library for Android, iOS, macOS, Linux, and JVM over Bluetooth Low Energy mesh networks.
 
 ## How to Read This Document
 
@@ -37,7 +37,7 @@ It answers *why* design decisions were made — not *how* to use the library or
 
 ## 1. Product Vision
 
-MeshLink is a **library-first SDK** that enables developers to embed encrypted, serverless, offline-capable messaging into their Android and iOS apps. Communication happens entirely over BLE mesh - no internet, no servers, no accounts.
+MeshLink is a **library-first SDK** that enables developers to embed encrypted, serverless, offline-capable messaging into their Android, iOS, macOS, Linux, and JVM apps. Communication happens entirely over BLE mesh - no internet, no servers, no accounts.
 
 A **reference app** ships alongside the library to demonstrate integration patterns and serve as a development/testing tool.
 
@@ -73,12 +73,17 @@ shared/                    ← KMP module (Kotlin, ~85% of code)
   ├── mesh/                ← Routing (Babel), keepalive, presence, dedup, buffering
   ├── transport/           ← Chunking, ACKs, flow control
   └── power/               ← Power mode state machine
-android/                   ← Platform-specific (~8%)
-  └── ble/                 ← android.bluetooth BleTransport implementation
+android/                   ← Platform-specific
+  ├── ble/                 ← android.bluetooth BleTransport implementation
   └── storage/             ← EncryptedSharedPreferences key storage
-ios/                       ← Platform-specific (~7%)
-  └── ble/                 ← CoreBluetooth BleTransport implementation
+apple/                     ← Platform-specific (iOS + macOS)
+  ├── ble/                 ← CoreBluetooth BleTransport implementation
   └── storage/             ← Keychain key storage
+linux/                     ← Platform-specific
+  ├── ble/                 ← BlueZ D-Bus BleTransport + L2CAP sockets
+  └── storage/             ← File-based encrypted storage
+jvm/                       ← Platform-specific (Desktop)
+  └── storage/             ← File-based encrypted storage
 ```
 
 **Crypto library strategy:** Crypto primitives (Curve25519, Ed25519, ChaCha20-Poly1305, SHA-256) use **platform-native crypto where available**, with a pure-Kotlin fallback. JVM/Desktop: Java 21 JCA built-in (`JvmCryptoProvider` - Ed25519, X25519, ChaCha20-Poly1305, SHA-256). Android API 33+: JCA native (`AndroidJcaCryptoProvider`, with fallback to `PureKotlinCryptoProvider` if JCA init fails). Android API 26-32: `PureKotlinCryptoProvider` (JCA lacks Ed25519/X25519 before API 33). Apple (iOS/macOS): `AppleCryptoKitProvider` - hardware-accelerated CryptoKit via a Swift static library bridge (`@_cdecl` functions compiled per Apple target). Provides Curve25519.Signing (Ed25519), Curve25519.KeyAgreement (X25519), ChaChaPoly (ChaCha20-Poly1305), SHA256, and HKDF<SHA256>. Linux: `PureKotlinCryptoProvider` (pure Kotlin implementations of all primitives). The Noise Protocol state machine (XX + K patterns) is implemented in shared Kotlin code on top of these primitives (~500-800 lines).
@@ -259,7 +264,7 @@ See [Platform Notes § L2CAP Wiring](platform-notes.md#l2cap-wiring-all-platform
 
 If **both** peers advertise L2CAP support:
 1. Peripheral publishes an insecure L2CAP channel (no BLE-level encryption - MeshLink encrypts at app layer)
-2. Peripheral sends the assigned **PSM** (Protocol/Service Multiplexer, 2-byte little-endian) to central via GATT control characteristic
+2. Peripheral sends the assigned **PSM** (Protocol/Service Multiplexer) to central inside the Noise XX handshake payload (2-byte big-endian; see §5 Noise XX Handshake Payload Sequencing)
 3. Central opens an L2CAP channel to that PSM
 4. Data plane upgraded - all chunk transfers, routed messages, and broadcasts use L2CAP
 
@@ -316,7 +321,8 @@ flowchart TD
     B --> C{"Both peers support L2CAP?\n(bit 0 = 1)"}
     C -- No --> D["Remain on GATT\ndata characteristics"]
     C -- Yes --> E["Peripheral publishes\ninsecure L2CAP channel"]
-    E --> F["Peripheral sends PSM\nvia GATT Control Characteristic"]
+    E --> F["PSM exchanged in
+Noise XX handshake payload"]
     F --> G["Central opens\nL2CAP channel to PSM"]
     G --> H{"L2CAP open\nsuccessful?"}
     H -- No --> I["Retry\n(4 total attempts,\nexp. backoff 200ms→400ms→800ms)"]
@@ -1108,6 +1114,8 @@ Rationale: 20/min = 4× typical app messaging rate (~5 msg/min). At 50 senders �
 
 **Per-neighbor aggregate rate limit:** In addition to per-sender limits, each peer caps **total incoming user-level messages from any single neighbor** at `neighborAggregateLimitPerMin` (default: **100 messages/min**, configurable). Applied after per-sender limits. Excess messages dropped with `RATE_LIMIT_HIT` diagnostic. Control-plane messages are exempt.
 
+**Per-sender inbound rate limit (destination):** The **final destination** also enforces a per-sender rate limit of `inboundRateLimitPerSenderPerMin` (default: **30 messages/min**, configurable; `0` = disabled). This is separate from the per-sender-per-neighbor relay limit — it applies at the receiving endpoint regardless of which neighbor delivered the message. When the limit is exceeded, the message is dropped with a `RATE_LIMIT_HIT` diagnostic.
+
 **NACK rate limiting:** To prevent amplification attacks (attacker floods with many fake sender IDs, causing the peer to emit a NACK for each), outgoing NACKs are rate-limited to **10 per second per neighbor**. NACKs beyond this threshold are silently dropped - the attacker receives no feedback, limiting the attack's effectiveness.
 
 **Residual risk:** A coordinated attack from multiple BLE devices could still overwhelm a peer. BLE's proximity requirement (~30m range) limits the practical attack surface.
@@ -1193,12 +1201,12 @@ When a device first discovers a peer's public key in the mesh, it **pins that ke
 
 **TOFU pinning trigger:** Key pinning occurs **only after a successful Noise XX handshake** - NOT on route discovery. Public keys learned via Babel Updates are treated as **routing candidates** (used for route selection and address resolution) but are NOT trusted for TOFU pinning until mutual authentication via Noise XX confirms the peer actually holds the corresponding private key. This prevents a malicious relay from racing to inject a forged key via route discovery before the legitimate peer's announcement arrives. Once a key is pinned via handshake, subsequent announcements for that peer are validated against the pinned key.
 
-- **Default behavior (`softRepin`):** If a previously-pinned peer appears with a different public key (e.g., user reinstalled the app), the new key is silently accepted and re-pinned. The `onKeyChanged(peer, oldKey, newKey)` callback fires for app-level awareness - the app can alert the user or log the event. This prioritizes UX for typical use cases (festivals, hiking, casual chat) where app reinstalls are common.
-- **Strict mode (`strict`):** Messages from that peer are **rejected**. The library emits a `KeyChangeEvent` on the `keyChanges` flow. The consuming app must call **`repinKey(peerIdHex)`** to explicitly accept the new key. This follows the SSH `known_hosts` model and is recommended for high-security deployments (enterprise, activism). Enabled via `trustMode = TrustMode.STRICT`.
+- **`softRepin` mode:** If a previously-pinned peer appears with a different public key (e.g., user reinstalled the app), the new key is silently accepted and re-pinned. The `onKeyChanged(peer, oldKey, newKey)` callback fires for app-level awareness - the app can alert the user or log the event. This prioritizes UX for typical use cases (festivals, hiking, casual chat) where app reinstalls are common.
+- **`strict` mode (default):** Messages from that peer are **rejected**. The library emits a `KeyChangeEvent` on the `keyChanges` flow. The consuming app must call **`repinKey(peerIdHex)`** to explicitly accept the new key. This follows the SSH `known_hosts` model and is the default because MeshLink is a security library — explicit trust decisions should be opt-out, not opt-in. Apps targeting casual use cases (festivals, hiking) should set `trustMode = TrustMode.SOFT_REPIN`.
 - **Security hook:** The **`onKeyChanged`** callback fires in both modes. In strict mode, the app must act on it. In softRepin mode, it's informational.
 - **No verification ceremony in the library itself** - the library does not implement safety number comparison or QR code verification. These are the consuming app's responsibility if needed.
 
-**Tradeoff:** `softRepin` prioritizes usability - a peer reinstalling their app doesn't break communication with the entire mesh. `strict` mode is available for apps in adversarial environments.
+**Tradeoff:** `strict` mode (the default) prioritizes security — key changes require explicit app-level acceptance. `softRepin` prioritizes usability — a peer reinstalling their app doesn't break communication with the entire mesh.
 
 **Duplicate identity detection:** When a peer's public key is registered (via handshake completion or key propagation), the library checks if the same key is already registered for a different peer ID. If a duplicate is found, a `DUPLICATE_IDENTITY` diagnostic event (severity WARN) is emitted with both peer IDs. The library does not auto-resolve the conflict - the consuming app decides (e.g., revoke and `rotateIdentity()`).
 
