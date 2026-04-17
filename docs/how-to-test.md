@@ -27,6 +27,17 @@ import kotlinx.coroutines.test.runTest
 ## Create a Two-Peer Test
 
 ```kotlin
+import io.meshlink.MeshLink
+import io.meshlink.config.meshLinkConfig
+import io.meshlink.transport.VirtualMeshTransport
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
 @OptIn(ExperimentalCoroutinesApi::class)
 @Test
 fun twoDevicesExchangeMessages() = runTest {
