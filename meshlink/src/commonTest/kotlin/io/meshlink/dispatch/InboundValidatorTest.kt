@@ -166,4 +166,81 @@ class InboundValidatorTest {
         // When no security engine, all signatures are "valid" (plaintext mode)
         assertTrue(v.validateSignature(ByteArray(0), ByteArray(0), ByteArray(0)))
     }
+
+    // ── Inbound rate limiting ────────────────────────────────
+
+    @Test
+    fun inboundRateUnlimitedWhenLimitZero() {
+        val v = validator(config = MeshLinkConfig(
+            requireEncryption = false,
+            inboundRateLimitPerSenderPerMin = 0,
+        ))
+        assertTrue(v.checkInboundRate(key("origin")))
+    }
+
+    @Test
+    fun inboundRateAcceptedUnderLimit() {
+        val v = validator(config = MeshLinkConfig(
+            requireEncryption = false,
+            inboundRateLimitPerSenderPerMin = 100,
+        ))
+        assertTrue(v.checkInboundRate(key("origin")))
+    }
+
+    // ── Relay rate limiting ─────────────────────────────────
+
+    @Test
+    fun relayRateAcceptedWhenAllowed() {
+        val v = validator()
+        assertTrue(v.checkRelayRate(key("origin"), key("neighbor")))
+    }
+
+    // ── unsealPayload (E2E unseal with context) ─────────────
+
+    @Test
+    fun unsealPayloadReturnsPlaintextWithoutCrypto() {
+        val v = validator(securityEngine = null)
+        val data = "payload".encodeToByteArray()
+        val result = v.unsealPayload(data, "test")
+        assertNotNull(result)
+        assertEquals("payload", result.decodeToString())
+    }
+
+    @Test
+    fun unsealPayloadReturnsNullOnDecryptionFailure() {
+        val crypto = CryptoProvider()
+        val se = SecurityEngine(crypto)
+        val v = validator(securityEngine = se)
+        // Garbage: large enough to not be "too short" but still undecryptable
+        val garbage = ByteArray(64) { 0xFF.toByte() }
+        val result = v.unsealPayload(garbage, "test-context")
+        assertNull(result)
+    }
+
+    @Test
+    fun unsealPayloadReturnsNullOnTooShort() {
+        val crypto = CryptoProvider()
+        val se = SecurityEngine(crypto)
+        val v = validator(securityEngine = se)
+        // Too short for any envelope
+        val tooShort = ByteArray(2) { 0x01 }
+        val result = v.unsealPayload(tooShort, "test-context")
+        assertNull(result)
+    }
+
+    // ── cryptoRequired property ─────────────────────────────
+
+    @Test
+    fun cryptoRequiredFalseWithoutSecurityEngine() {
+        val v = validator(securityEngine = null)
+        assertTrue(!v.cryptoRequired)
+    }
+
+    @Test
+    fun cryptoRequiredTrueWithSecurityEngine() {
+        val crypto = CryptoProvider()
+        val se = SecurityEngine(crypto)
+        val v = validator(securityEngine = se)
+        assertTrue(v.cryptoRequired)
+    }
 }

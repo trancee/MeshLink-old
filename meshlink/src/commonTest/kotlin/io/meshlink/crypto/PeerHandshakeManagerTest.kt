@@ -164,4 +164,167 @@ class PeerHandshakeManagerTest {
         assertNotNull(aliceKeys)
         assertNotNull(bobKeys)
     }
+
+    // --- TDD Cycle 7: clearPeer removes handshake and session state ---
+
+    @Test
+    fun clearPeerRemovesSessionState() {
+        val aliceManager = PeerHandshakeManager(crypto, aliceStatic, localPeerId = aliceId)
+        val bobManager = PeerHandshakeManager(crypto, bobStatic, localPeerId = bobId)
+
+        // Complete handshake
+        val msg1 = aliceManager.initiateHandshake(bobId)!!
+        val msg2 = bobManager.handleIncoming(aliceId, msg1)!!
+        val msg3 = aliceManager.handleIncoming(bobId, msg2)!!
+        bobManager.handleIncoming(aliceId, msg3)
+
+        assertTrue(aliceManager.isComplete(bobId))
+        aliceManager.clearPeer(bobId)
+        assertFalse(aliceManager.isComplete(bobId))
+        assertNull(aliceManager.getSessionKeys(bobId))
+        assertFalse(aliceManager.isInProgress(bobId))
+    }
+
+    @Test
+    fun clearPeerDuringInProgress() {
+        val manager = PeerHandshakeManager(crypto, aliceStatic, localPeerId = aliceId)
+        manager.initiateHandshake(bobId)
+        assertTrue(manager.isInProgress(bobId))
+
+        manager.clearPeer(bobId)
+        assertFalse(manager.isInProgress(bobId))
+    }
+
+    // --- TDD Cycle 8: clear() removes all state ---
+
+    @Test
+    fun clearRemovesAllState() {
+        val aliceManager = PeerHandshakeManager(crypto, aliceStatic, localPeerId = aliceId)
+        val bobManager = PeerHandshakeManager(crypto, bobStatic, localPeerId = bobId)
+
+        // Complete a handshake
+        val msg1 = aliceManager.initiateHandshake(bobId)!!
+        val msg2 = bobManager.handleIncoming(aliceId, msg1)!!
+        val msg3 = aliceManager.handleIncoming(bobId, msg2)!!
+        bobManager.handleIncoming(aliceId, msg3)
+        assertTrue(aliceManager.isComplete(bobId))
+
+        // Also start a second handshake in progress
+        val charlieId = byteArrayOf(0xCC.toByte())
+        aliceManager.initiateHandshake(charlieId)
+        assertTrue(aliceManager.isInProgress(charlieId))
+
+        aliceManager.clear()
+        assertFalse(aliceManager.isComplete(bobId))
+        assertFalse(aliceManager.isInProgress(charlieId))
+        assertNull(aliceManager.getSessionKeys(bobId))
+    }
+
+    // --- TDD Cycle 9: Duplicate initiate returns null ---
+
+    @Test
+    fun duplicateInitiateReturnsNull() {
+        val manager = PeerHandshakeManager(crypto, aliceStatic, localPeerId = aliceId)
+        assertNotNull(manager.initiateHandshake(bobId))
+        assertNull(manager.initiateHandshake(bobId), "Second initiate should return null")
+    }
+
+    @Test
+    fun initiateAfterCompleteReturnsNull() {
+        val aliceManager = PeerHandshakeManager(crypto, aliceStatic, localPeerId = aliceId)
+        val bobManager = PeerHandshakeManager(crypto, bobStatic, localPeerId = bobId)
+
+        val msg1 = aliceManager.initiateHandshake(bobId)!!
+        val msg2 = bobManager.handleIncoming(aliceId, msg1)!!
+        val msg3 = aliceManager.handleIncoming(bobId, msg2)!!
+        bobManager.handleIncoming(aliceId, msg3)
+        assertTrue(aliceManager.isComplete(bobId))
+
+        assertNull(aliceManager.initiateHandshake(bobId), "No re-initiate after completion")
+    }
+
+    // --- TDD Cycle 10: Peer restart clears old session keys ---
+
+    @Test
+    fun peerRestartClearsOldSessionKeys() {
+        val aliceManager = PeerHandshakeManager(crypto, aliceStatic, localPeerId = aliceId)
+        val bobManager = PeerHandshakeManager(crypto, bobStatic, localPeerId = bobId)
+
+        // Complete first handshake
+        val msg1 = aliceManager.initiateHandshake(bobId)!!
+        val msg2 = bobManager.handleIncoming(aliceId, msg1)!!
+        val msg3 = aliceManager.handleIncoming(bobId, msg2)!!
+        bobManager.handleIncoming(aliceId, msg3)
+        assertTrue(bobManager.isComplete(aliceId))
+        val oldKeys = bobManager.getSessionKeys(aliceId)
+        assertNotNull(oldKeys)
+
+        // Alice restarts: new key pair, initiates fresh handshake
+        val aliceStatic2 = crypto.generateX25519KeyPair()
+        val aliceManager2 = PeerHandshakeManager(crypto, aliceStatic2, localPeerId = aliceId)
+        val newMsg1 = aliceManager2.initiateHandshake(bobId)!!
+
+        // Bob receives step-0 from Alice (who already has completed session)
+        // This should clear old session keys and start fresh
+        val newMsg2 = bobManager.handleIncoming(aliceId, newMsg1)
+        assertNotNull(newMsg2, "Bob should respond to the restarted handshake")
+
+        // Complete the new handshake
+        val newMsg3 = aliceManager2.handleIncoming(bobId, newMsg2)
+        assertNotNull(newMsg3)
+        bobManager.handleIncoming(aliceId, newMsg3)
+
+        assertTrue(bobManager.isComplete(aliceId))
+        val newKeys = bobManager.getSessionKeys(aliceId)
+        assertNotNull(newKeys)
+    }
+
+    // --- TDD Cycle 11: Stale/corrupt message is ignored gracefully ---
+
+    @Test
+    fun staleMessageDuringHandshakeIsIgnored() {
+        val aliceManager = PeerHandshakeManager(crypto, aliceStatic, localPeerId = aliceId)
+        val bobManager = PeerHandshakeManager(crypto, bobStatic, localPeerId = bobId)
+
+        // Alice initiates
+        val msg1 = aliceManager.initiateHandshake(bobId)!!
+        val msg2 = bobManager.handleIncoming(aliceId, msg1)!!
+
+        // Send garbage as step-1 to Alice instead of the real msg2
+        val garbage = io.meshlink.wire.ControlCodec.encodeHandshake(
+            step = 1u,
+            noiseMessage = ByteArray(64) { 0xFF.toByte() },
+        )
+        val result = aliceManager.handleIncoming(bobId, garbage)
+        // Should return null (gracefully ignored), not throw
+        assertNull(result)
+    }
+
+    // --- TDD Cycle 12: getPeerPayload ---
+
+    @Test
+    fun getPeerPayloadReturnsNullBeforeHandshake() {
+        val manager = PeerHandshakeManager(crypto, aliceStatic, localPeerId = aliceId)
+        assertNull(manager.getPeerPayload(bobId))
+    }
+
+    @Test
+    fun getPeerPayloadReturnsDataAfterHandshake() {
+        val alicePayload = byteArrayOf(0x01, 0x02, 0x03)
+        val aliceManager = PeerHandshakeManager(
+            crypto, aliceStatic, localPeerId = aliceId, localPayload = alicePayload,
+        )
+        val bobManager = PeerHandshakeManager(crypto, bobStatic, localPeerId = bobId)
+
+        val msg1 = aliceManager.initiateHandshake(bobId)!!
+        val msg2 = bobManager.handleIncoming(aliceId, msg1)!!
+        val msg3 = aliceManager.handleIncoming(bobId, msg2)!!
+        bobManager.handleIncoming(aliceId, msg3)
+
+        // Bob should have Alice's payload
+        val payload = bobManager.getPeerPayload(aliceId)
+        assertNotNull(payload)
+        // Alice sends payload in msg3, Bob should receive it
+        assertContentEquals(alicePayload, payload)
+    }
 }

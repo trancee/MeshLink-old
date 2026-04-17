@@ -1,14 +1,16 @@
 # Plan
 
-/double-check-plan
+> /double-check-plan
 
 # Code
 
-/skill:kotlin-multiplatform-expert analyze the codebase and propose changes to be aligned with the coding standards, naming conventions and best practices
+> /skill:kotlin-multiplatform-expert analyze the codebase and propose changes to be aligned with the coding standards, naming conventions and best practices
 
-/skill:code-maturity-assessor
+> /skill:coverage-analysis
 
-/skill:review-code
+> /skill:code-maturity-assessor
+
+> /skill:review-code
  Step 1: Analyze Current Changes
  Step 2: Formatting and Lint Checks
  Step 3: Security Scanning
@@ -32,15 +34,15 @@
  Step 9: Track Deferred Work
  Step 10: Hand Off — STOP 
 
-/double-check
+> /double-check
 
 `proceed` multiple times until satisfactory
 
 # Security
 
-make sure the security-related data classes use constant time equals
+> make sure the security-related data classes use constant time equals
 
-/skill:security-review
+> /skill:security-review
  ### Step 1: Scope Resolution
  ### Step 2: Dependency Audit
  ### Step 3: Secrets & Exposure Scan
@@ -54,7 +56,7 @@ make sure the security-related data classes use constant time equals
 
 # Documentation
 
-skill:documentation-writer go through all the documentation and propose changes to be aligned with the Diátaxis framework
+> /skill:documentation-writer go through all the documentation and propose changes to be aligned with the Diátaxis framework
 
 `proceed` multiple times until satisfactory
 

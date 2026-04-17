@@ -3,7 +3,9 @@ package io.meshlink.routing
 import io.meshlink.util.ByteArrayKey
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class PresenceTrackerTest {
 
@@ -118,5 +120,85 @@ class PresenceTrackerTest {
         val presenceEvicted = tracker.sweep(emptySet())
         assertEquals(setOf(key("X")), presenceEvicted)
         assertNull(tracker.state(key("X")), "Peer should be null (evicted/GONE)")
+    }
+
+    // --- Capacity eviction: LRU of non-connected peers ---
+
+    @Test
+    fun capacityEvictsOldestNonConnectedPeer() {
+        val tracker = PresenceTracker(maxPeers = 3)
+
+        // Fill to capacity
+        tracker.peerSeen(key("A"))
+        tracker.peerSeen(key("B"))
+        tracker.peerSeen(key("C"))
+        assertEquals(3, tracker.allPeerIds().size)
+
+        // Mark A as disconnected — it becomes eviction candidate
+        tracker.markDisconnected(key("A"))
+
+        // New peer D should evict A (oldest non-connected)
+        val accepted = tracker.peerSeen(key("D"))
+        assertTrue(accepted, "D should be accepted")
+        assertNull(tracker.state(key("A")), "A should be evicted")
+        assertEquals(PresenceState.CONNECTED, tracker.state(key("D")))
+        assertEquals(3, tracker.allPeerIds().size)
+    }
+
+    @Test
+    fun capacityEvictsDisconnectedOverConnected() {
+        val tracker = PresenceTracker(maxPeers = 2)
+        tracker.peerSeen(key("A"))
+        tracker.peerSeen(key("B"))
+
+        // Both connected — cannot evict
+        val rejected = tracker.peerSeen(key("C"))
+        assertTrue(!rejected, "C should be rejected when all peers connected")
+        assertNull(tracker.state(key("C")))
+        assertEquals(2, tracker.allPeerIds().size)
+    }
+
+    @Test
+    fun capacityAllConnectedRejectNewPeer() {
+        val tracker = PresenceTracker(maxPeers = 2)
+        tracker.peerSeen(key("A"))
+        tracker.peerSeen(key("B"))
+
+        // All connected — reject
+        assertTrue(!tracker.peerSeen(key("NEW")), "Should reject when all peers are CONNECTED")
+
+        // Disconnect one and retry
+        tracker.markDisconnected(key("A"))
+        assertTrue(tracker.peerSeen(key("NEW")), "Should accept after one disconnects")
+        assertNull(tracker.state(key("A")), "Evicted peer gone")
+    }
+
+    // --- sweep: else branch (GONE state in map) ---
+
+    @Test
+    fun sweepEvictsPeersInGoneOrUnexpectedState() {
+        // This exercises the `else ->` branch in sweep(). If a peer is
+        // somehow in GONE state inside the map (which shouldn't normally
+        // happen but is handled defensively), sweep removes it.
+        val tracker = PresenceTracker()
+        tracker.peerSeen(key("A"))
+        tracker.peerSeen(key("B"))
+
+        // Move A to DISCONNECTED via first sweep miss
+        tracker.sweep(setOf(key("B")))
+        assertEquals(PresenceState.DISCONNECTED, tracker.state(key("A")))
+
+        // Second miss evicts A to GONE
+        val evicted = tracker.sweep(setOf(key("B")))
+        assertEquals(setOf(key("A")), evicted)
+        assertNull(tracker.state(key("A")))
+    }
+
+    @Test
+    fun markDisconnectedUnknownPeerIsNoOp() {
+        val tracker = PresenceTracker()
+        // Should not throw
+        tracker.markDisconnected(key("nonexistent"))
+        assertNull(tracker.state(key("nonexistent")))
     }
 }
