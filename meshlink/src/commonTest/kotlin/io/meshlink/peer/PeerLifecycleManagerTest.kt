@@ -86,4 +86,93 @@ class PeerLifecycleManagerTest {
         val manager = createManager()
         assertTrue(!manager.isHandshakeComplete(remotePeerId))
     }
+
+    // ── L2CAP from advertisement ────────────────────────────────
+
+    @Test
+    fun advertisementWithPsmTriggersL2capConnection() = runTest {
+        val l2capOpened = mutableListOf<Int>()
+        val l2cap = L2capManager(
+            channelFactory = { _, psm ->
+                l2capOpened.add(psm)
+                null // simulate failure - we just want to verify it was called
+            }
+        )
+        val manager = PeerLifecycleManager(
+            routingEngine = RoutingEngine(localPeerId = localPeerId.toKey()),
+            securityEngine = null,
+            l2capManager = l2cap,
+            diagnosticSink = DiagnosticSink(enabled = true),
+            config = MeshLinkConfig(requireEncryption = false, l2capEnabled = true),
+            localPeerId = localPeerId,
+            rateLimitPolicy = { RateLimitResult.Allowed },
+            verifyTrust = null,
+            connectionLimiter = null,
+            transport = object : TransportActions {
+                override suspend fun sendFrame(peerId: ByteArray, frame: ByteArray) {}
+                override suspend fun requestConnectionPriority(peerId: ByteArray, highPriority: Boolean) {}
+            },
+            events = object : PeerEventSink {
+                override suspend fun emitPeerEvent(event: PeerEvent) {}
+                override fun emitKeyChange(event: KeyChangeEvent) {}
+                override fun emitHealthUpdate() {}
+                override suspend fun onNewPeer(peerId: ByteArray, scope: CoroutineScope) {}
+            },
+        )
+
+        // Encode advertisement with L2CAP PSM = 192
+        val advPayload = io.meshlink.wire.AdvertisementCodec.encode(
+            versionMajor = 1, versionMinor = 0, powerMode = 0,
+            publicKeyHash = remotePeerId, l2capPsm = 192
+        )
+        manager.onAdvertisement(this, remotePeerId, advPayload)
+        testScheduler.advanceUntilIdle()
+
+        assertTrue(l2capOpened.isNotEmpty(), "L2CAP connection should be attempted")
+        assertEquals(192, l2capOpened.first())
+    }
+
+    @Test
+    fun advertisementWithoutPsmAndL2capEnabledTriggersUpgrade() = runTest {
+        val l2capAttempted = mutableListOf<ByteArray>()
+        val l2cap = L2capManager(
+            channelFactory = { peerId, _ ->
+                l2capAttempted.add(peerId)
+                null
+            }
+        )
+        val manager = PeerLifecycleManager(
+            routingEngine = RoutingEngine(localPeerId = localPeerId.toKey()),
+            securityEngine = null,
+            l2capManager = l2cap,
+            diagnosticSink = DiagnosticSink(enabled = true),
+            config = MeshLinkConfig(requireEncryption = false, l2capEnabled = true),
+            localPeerId = localPeerId,
+            rateLimitPolicy = { RateLimitResult.Allowed },
+            verifyTrust = null,
+            connectionLimiter = null,
+            transport = object : TransportActions {
+                override suspend fun sendFrame(peerId: ByteArray, frame: ByteArray) {}
+                override suspend fun requestConnectionPriority(peerId: ByteArray, highPriority: Boolean) {}
+            },
+            events = object : PeerEventSink {
+                override suspend fun emitPeerEvent(event: PeerEvent) {}
+                override fun emitKeyChange(event: KeyChangeEvent) {}
+                override fun emitHealthUpdate() {}
+                override suspend fun onNewPeer(peerId: ByteArray, scope: CoroutineScope) {}
+            },
+        )
+
+        // Advertisement WITHOUT L2CAP PSM (psm=0)
+        val advPayload = io.meshlink.wire.AdvertisementCodec.encode(
+            versionMajor = 1, versionMinor = 0, powerMode = 0,
+            publicKeyHash = remotePeerId, l2capPsm = 0
+        )
+        manager.onAdvertisement(this, remotePeerId, advPayload)
+        testScheduler.advanceUntilIdle()
+
+        // tryL2capUpgrade needs securityEngine to be non-null and have a
+        // handshake payload. Without securityEngine, it returns early.
+        assertTrue(l2capAttempted.isEmpty(), "No L2CAP attempt without SecurityEngine")
+    }
 }

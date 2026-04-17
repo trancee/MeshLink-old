@@ -1,5 +1,7 @@
 package io.meshlink.wire
 
+import io.meshlink.util.constantTimeEquals
+
 /**
  * Wire format for key rotation announcements.
  *
@@ -39,12 +41,14 @@ object RotationAnnouncement {
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
             if (other !is RotationMessage) return false
-            return oldX25519Key.contentEquals(other.oldX25519Key) &&
-                newX25519Key.contentEquals(other.newX25519Key) &&
-                oldEd25519Key.contentEquals(other.oldEd25519Key) &&
-                newEd25519Key.contentEquals(other.newEd25519Key) &&
+            // Constant-time: prevents timing side-channel leaks about key
+            // and signature material in rotation announcements.
+            return constantTimeEquals(oldX25519Key, other.oldX25519Key) &&
+                constantTimeEquals(newX25519Key, other.newX25519Key) &&
+                constantTimeEquals(oldEd25519Key, other.oldEd25519Key) &&
+                constantTimeEquals(newEd25519Key, other.newEd25519Key) &&
                 timestampMillis == other.timestampMillis &&
-                signature.contentEquals(other.signature)
+                constantTimeEquals(signature, other.signature)
         }
 
         override fun hashCode(): Int {
