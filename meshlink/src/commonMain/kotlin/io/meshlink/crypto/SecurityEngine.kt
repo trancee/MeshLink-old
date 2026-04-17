@@ -300,8 +300,11 @@ internal class SecurityEngine(
         localKeyPair = crypto.generateX25519KeyPair()
         sealer = NoiseKSealer(crypto)
         broadcastKeyPair = crypto.generateEd25519KeyPair()
-        // Clear stale session state from old identity
-        clear()
+        // Clear stale session state from old identity.
+        // IMPORTANT: use clearSessionState() — NOT clear() — because clear()
+        // also zeroizes localKeyPair/broadcastKeyPair, which now point to the
+        // NEW keys we just generated. (FIND-01)
+        clearSessionState()
 
         return IdentityRotation(
             oldX25519PublicKey = oldX25519Pub,
@@ -338,18 +341,28 @@ internal class SecurityEngine(
         lastRotationTimestampMillis.remove(key)
     }
 
-    fun clear() {
-        // Security: zeroize all sensitive key material before removing references.
-        // Prevents old keys/secrets from lingering in heap memory.
+    /**
+     * Clear peer session state (handshakes, session secrets, transport ciphers)
+     * WITHOUT zeroizing local identity keys. Used during identity rotation where
+     * the new keys must survive. (FIND-01)
+     */
+    fun clearSessionState() {
         handshakeManager.clear()
         sessionSecrets.values.forEach { zeroize(it) }
         peerPublicKeys.values.forEach { zeroize(it) }
         transportCiphers.values.forEach { it.destroy() }
-        zeroize(localKeyPair.privateKey)
-        zeroize(broadcastKeyPair.privateKey)
         peerPublicKeys.clear()
         sessionSecrets.clear()
         transportCiphers.clear()
+        lastRotationTimestampMillis.clear()
+    }
+
+    fun clear() {
+        // Security: zeroize all sensitive key material before removing references.
+        // Prevents old keys/secrets from lingering in heap memory.
+        clearSessionState()
+        zeroize(localKeyPair.privateKey)
+        zeroize(broadcastKeyPair.privateKey)
     }
 }
 

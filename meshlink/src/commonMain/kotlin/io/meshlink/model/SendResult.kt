@@ -22,4 +22,7 @@ enum class QueueReason {
 
     /** No route exists to the destination — message will be sent when a route is discovered. */
     ROUTE_PENDING,
+
+    /** Concurrent transfer limit reached — message will be sent when a slot opens. (FIND-06) */
+    TRANSFER_LIMIT,
 }

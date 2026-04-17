@@ -115,6 +115,10 @@ class MeshLink(
     private var scope: CoroutineScope? = null
     private val baseContext = coroutineContext
 
+    // FIND-07: Guard lifecycle state transitions against concurrent access.
+    // @Volatile prevents torn reads but not check-then-act races.
+    private val lifecycleLock = PlatformLock()
+
     val state: LifecycleState get() = lifecycleState
 
     private fun checkRunningOrPaused() {
@@ -153,7 +157,7 @@ class MeshLink(
         l2capPsm = localL2capPsm(),
     )
 
-    override fun start(): Result<Unit> {
+    override fun start(): Result<Unit> = lifecycleLock.withLock {
         when (lifecycleState) {
             LifecycleState.RUNNING, LifecycleState.PAUSED -> return Result.success(Unit)
             LifecycleState.TERMINAL -> throw IllegalStateException(
@@ -163,7 +167,10 @@ class MeshLink(
         }
 
         if (config.requireEncryption && crypto == null) {
-            lifecycleState = LifecycleState.TERMINAL
+            // FIND-04: Missing CryptoProvider is a configuration error, not an
+            // unrecoverable hardware failure. Use RECOVERABLE (not TERMINAL)
+            // so the instance can be retried after providing a CryptoProvider.
+            lifecycleState = LifecycleState.RECOVERABLE
             return Result.failure(
                 IllegalStateException(
                     "CryptoProvider is required when requireEncryption is true. " +
@@ -246,9 +253,9 @@ class MeshLink(
         c.peerLifecycleManager.onPeerLost(s, peerId)
     }
 
-    override fun stop() {
+    override fun stop() = lifecycleLock.withLock {
         when (lifecycleState) {
-            LifecycleState.UNINITIALIZED, LifecycleState.STOPPED, LifecycleState.TERMINAL -> return
+            LifecycleState.UNINITIALIZED, LifecycleState.STOPPED, LifecycleState.TERMINAL -> return@withLock
             LifecycleState.RUNNING, LifecycleState.PAUSED, LifecycleState.RECOVERABLE -> { /* proceed */ }
         }
         lifecycleState = LifecycleState.STOPPED
@@ -259,9 +266,16 @@ class MeshLink(
         }
         c.deliveryPipeline.cancelAllDeadlines()
         c.meshEngine.failAllOutbound()
-        for ((_, _) in c.pauseManager.drainSendQueue()) {
+        for (queued in c.pauseManager.drainSendQueue()) {
+            // FIND-18: Use the original MessageId (if available) instead of random,
+            // so callers can correlate TransferFailure with their SendResult.Queued.
+            val failureId = if (queued.messageId.isNotEmpty()) {
+                MessageId.fromBytes(queued.messageId)
+            } else {
+                MessageId.random()
+            }
             c.meshEngine.emitTransferFailure(
-                TransferFailure(MessageId.random(), DeliveryOutcome.FAILED_DELIVERY_TIMEOUT)
+                TransferFailure(failureId, DeliveryOutcome.FAILED_DELIVERY_TIMEOUT)
             )
         }
         clearState()
@@ -290,16 +304,16 @@ class MeshLink(
         c.stateManager.clearAll()
     }
 
-    override fun pause() {
-        if (lifecycleState != LifecycleState.RUNNING) return
+    override fun pause() = lifecycleLock.withLock {
+        if (lifecycleState != LifecycleState.RUNNING) return@withLock
         lifecycleState = LifecycleState.PAUSED
         c.pauseManager.pause()
         c.scanDutyCycleController.stop()
         scope?.launch { transport.stopAll() }
     }
 
-    override fun resume() {
-        if (lifecycleState != LifecycleState.PAUSED) return
+    override fun resume() = lifecycleLock.withLock {
+        if (lifecycleState != LifecycleState.PAUSED) return@withLock
         lifecycleState = LifecycleState.RUNNING
         val snapshot = c.pauseManager.resume()
         transport.advertisementServiceData = encodeAdvertisementPayload()
@@ -308,11 +322,18 @@ class MeshLink(
             val profile = c.powerManager.profile
             c.scanDutyCycleController.onTimingChanged(profile.scanOnMillis, profile.scanOffMillis)
             c.scanDutyCycleController.start(s)
+            // FIND-15: Re-launch the keepalive loop. pause() causes the old
+            // keepalive coroutine to exit (isActive() returns false for PAUSED).
+            // Without re-launching, no Hello/Update/Keepalive messages are sent
+            // and routes expire, silently degrading the mesh.
+            s.launch {
+                c.routeCoordinator.runKeepaliveLoop { lifecycleState == LifecycleState.RUNNING }
+            }
         } else {
             s.launch { transport.startAdvertisingAndScanning() }
         }
-        for ((recipient, payload) in snapshot.pendingSends) {
-            c.meshEngine.send(s, recipient, payload)
+        for (send in snapshot.pendingSends) {
+            c.meshEngine.send(s, send.recipient, send.payload)
         }
         for (relay in snapshot.pendingRelays) {
             s.launch { c.transportSender.sendFrame(relay.nextHop, relay.frame) }

@@ -11,8 +11,15 @@ internal sealed interface QueueResult {
 
 /** Snapshot of all messages queued during a pause, used on resume. */
 internal data class PauseSnapshot(
-    val pendingSends: List<Pair<ByteArray, ByteArray>>,
+    val pendingSends: List<PausedSend>,
     val pendingRelays: List<PauseManager.RelayEntry>,
+)
+
+/** A send operation queued while the mesh was paused. (FIND-18: includes messageId for failure correlation.) */
+internal data class PausedSend(
+    val recipient: ByteArray,
+    val payload: ByteArray,
+    val messageId: ByteArray,
 )
 
 /**
@@ -28,7 +35,7 @@ internal class PauseManager(
     private val relayQueueCapacity: Int = 100,
 ) {
     private var _paused = false
-    private val sendQueue = mutableListOf<Pair<ByteArray, ByteArray>>()
+    private val sendQueue = mutableListOf<PausedSend>()
     data class RelayEntry(
         val nextHop: ByteArray,
         val frame: ByteArray,
@@ -54,8 +61,8 @@ internal class PauseManager(
         return PauseSnapshot(sends, relays)
     }
 
-    fun queueSend(recipient: ByteArray, payload: ByteArray): QueueResult {
-        sendQueue.add(recipient to payload)
+    fun queueSend(recipient: ByteArray, payload: ByteArray, messageId: ByteArray = ByteArray(0)): QueueResult {
+        sendQueue.add(PausedSend(recipient, payload, messageId))
         return if (sendQueue.size > sendQueueCapacity) {
             sendQueue.removeAt(0)
             QueueResult.Evicted
@@ -76,7 +83,7 @@ internal class PauseManager(
         }
     }
 
-    fun drainSendQueue(): List<Pair<ByteArray, ByteArray>> {
+    fun drainSendQueue(): List<PausedSend> {
         val items = sendQueue.toList()
         sendQueue.clear()
         return items

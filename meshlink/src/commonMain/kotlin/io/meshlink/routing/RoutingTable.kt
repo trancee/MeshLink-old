@@ -35,8 +35,12 @@ internal class RoutingTable(
         val existing = routes[destination]
         if (existing != null) {
             val maxSeqNum = existing.values.maxOf { it.sequenceNumber }
-            if (sequenceNumber < maxSeqNum) return
-            if (sequenceNumber > maxSeqNum) {
+            // FIND-16: Use modular arithmetic for seqno comparison.
+            // Sequence numbers wrap around (65535 → 0) after ~18h of operation.
+            val seqA = sequenceNumber.toUShort()
+            val seqB = maxSeqNum.toUShort()
+            if (RoutingEngine.isSeqNoOlder(seqA, seqB)) return
+            if (RoutingEngine.isSeqNoNewer(seqA, seqB)) {
                 // Remove only routes from the SAME next-hop with the old seqno.
                 // Routes from other neighbors are preserved as fallback until
                 // those neighbors propagate their own update with the new seqno.

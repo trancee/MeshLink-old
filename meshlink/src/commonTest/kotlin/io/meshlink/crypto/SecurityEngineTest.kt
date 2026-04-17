@@ -349,4 +349,59 @@ class SecurityEngineTest {
             "Should emit DUPLICATE_IDENTITY diagnostic when same key registered for two peers",
         )
     }
+
+    // --- FIND-01: rotateIdentity must NOT zeroize new private keys ---
+
+    @Test
+    fun rotateIdentityDoesNotZeroizeNewPrivateKeys() {
+        val crypto = PureKotlinCryptoProvider()
+        val engine = SecurityEngine(crypto)
+
+        val oldPublicKey = engine.localPublicKey.copyOf()
+        val rotation = engine.rotateIdentity()
+
+        // After rotation, the engine must hold NEW keys that are NOT zeroed.
+        // Verify by sealing a message with the new identity — this will fail
+        // if the new private key was zeroized (FIND-01 regression).
+        val receiver = SecurityEngine(crypto)
+        receiver.registerPeerKey(key("sender0001"), engine.localPublicKey)
+        engine.registerPeerKey(key("receiver01"), receiver.localPublicKey)
+
+        val plaintext = "post-rotation message".encodeToByteArray()
+        val sealed = engine.seal(key("receiver01"), plaintext)
+        assertIs<SealResult.Sealed>(sealed, "Sealing after rotation must succeed (new key not zeroed)")
+
+        val unsealed = receiver.unseal(sealed.ciphertext, key("sender0001"))
+        assertIs<UnsealResult.Decrypted>(unsealed, "Unsealing after rotation must succeed")
+        assertEquals(
+            plaintext.decodeToString(),
+            unsealed.plaintext.decodeToString(),
+            "Round-trip after rotation must preserve plaintext",
+        )
+
+        // Verify old keys are different from new keys (rotation actually happened)
+        assertFalse(
+            oldPublicKey.contentEquals(engine.localPublicKey),
+            "Public key must change after rotation",
+        )
+    }
+
+    @Test
+    fun clearSessionStateDoesNotAffectIdentityKeys() {
+        val engine = createEngine()
+        val pubKeyBefore = engine.localPublicKey.copyOf()
+
+        // Register a peer, then clear session state
+        engine.registerPeerKey(key("peer01"), ByteArray(32) { 0x42 })
+        engine.clearSessionState()
+
+        // Identity keys must survive clearSessionState()
+        assertTrue(
+            pubKeyBefore.contentEquals(engine.localPublicKey),
+            "clearSessionState must not change identity keys",
+        )
+
+        // But peer state must be cleared
+        assertNull(engine.peerPublicKey(key("peer01")), "Peer keys must be cleared")
+    }
 }

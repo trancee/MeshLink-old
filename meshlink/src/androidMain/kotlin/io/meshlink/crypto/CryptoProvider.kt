@@ -118,7 +118,13 @@ private class AndroidJcaCryptoProvider : CryptoProvider {
         val ka = javax.crypto.KeyAgreement.getInstance("X25519", providerName)
         ka.init(privKey)
         ka.doPhase(pubKey, true)
-        return ka.generateSecret()
+        val secret = ka.generateSecret()
+        // FIND-02: Reject all-zero shared secret per RFC 7748 §6.1.
+        // Conscrypt and other JCE providers may not enforce this check.
+        var acc = 0
+        for (b in secret) acc = acc or b.toInt()
+        require(acc != 0) { "X25519 shared secret is the all-zero value (low-order point)" }
+        return secret
     }
 
     override fun aeadEncrypt(key: ByteArray, nonce: ByteArray, plaintext: ByteArray, aad: ByteArray): ByteArray {

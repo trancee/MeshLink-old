@@ -5,6 +5,7 @@
 # Code
 
 > /audit
+> /code-review
 > /double-check
 > /performance
 
@@ -63,6 +64,7 @@
 > /skill:crypto-protocol-diagram
 > /skill:wycheproof
 
+> /skill:constant-time-analysis
 > /skill:constant-time-testing
 
 `proceed` multiple times until satisfactory

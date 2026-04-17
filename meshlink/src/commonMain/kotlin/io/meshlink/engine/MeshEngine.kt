@@ -307,8 +307,9 @@ internal class MeshEngine(
                 Result.success(SendResult.Sent(messageId))
             }
             is SendDecision.Paused -> {
-                pauseManager.queueSend(recipient, payload)
-                Result.success(SendResult.Queued(MessageId.random(), QueueReason.PAUSED))
+                val msgId = MessageId.random()
+                pauseManager.queueSend(recipient, payload, messageId = msgId.bytes)
+                Result.success(SendResult.Queued(msgId, QueueReason.PAUSED))
             }
             is SendDecision.RateLimited -> {
                 diagnosticSink.emit(DiagnosticCode.RATE_LIMIT_HIT, Severity.WARN, "recipient=${decision.key}")
@@ -495,6 +496,7 @@ internal class MeshEngine(
             chunk.sequenceNumber.toInt(),
             totalChunks,
             chunk.payload,
+            fromPeerId = fromPeerId.toKey(),
         )
 
         when (result) {
@@ -804,7 +806,13 @@ internal class MeshEngine(
         val wirePayload = wrapAndSeal(recipient.toKey(), payload)
         val chunkSize = config.mtu - WireConstants.CHUNK_HEADER_SIZE_FIRST
         val handle = transferEngine.beginSend(key, messageId, wirePayload, chunkSize)
-            ?: return Result.failure(IllegalStateException("Concurrent transfer limit exceeded"))
+        if (handle == null) {
+            // FIND-06: Return a queued result instead of an opaque exception.
+            // Under POWER_SAVER the limit is 1, so bursts frequently hit this.
+            return Result.success(
+                SendResult.Queued(MessageId.fromBytes(messageId), QueueReason.TRANSFER_LIMIT)
+            )
+        }
         outboundTracker.registerRecipient(key, recipient)
 
         emitHealthUpdate()

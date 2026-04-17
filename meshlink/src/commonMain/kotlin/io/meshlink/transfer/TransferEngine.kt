@@ -24,6 +24,11 @@ internal class TransferEngine(
     // Inbound state: messageId → reassembly
     private val inbound = mutableMapOf<ByteArrayKey, InboundState>()
 
+    // FIND-05: Per-peer inbound session tracking to prevent a single peer
+    // from exhausting all inbound slots.
+    private val inboundCountByPeer = mutableMapOf<ByteArrayKey, Int>()
+    private val maxInboundPerPeer: Int = maxConcurrentInboundSessions / 4
+
     // --- Outbound: chunking and sending ---
 
     fun beginSend(
@@ -96,13 +101,26 @@ internal class TransferEngine(
         seqNum: Int,
         totalChunks: Int,
         chunkPayload: ByteArray,
+        fromPeerId: ByteArrayKey = ByteArrayKey(ByteArray(0)),
     ): ChunkAcceptResult {
         val existing = inbound[messageId]
-        if (existing == null && inbound.size >= maxConcurrentInboundSessions) {
-            return ChunkAcceptResult.Rejected
+        if (existing == null) {
+            // Global cap
+            if (inbound.size >= maxConcurrentInboundSessions) {
+                return ChunkAcceptResult.Rejected
+            }
+            // FIND-05: Per-peer cap to prevent a single peer from exhausting
+            // all inbound slots (DoS via reassembly table exhaustion).
+            val peerCount = inboundCountByPeer[fromPeerId] ?: 0
+            if (fromPeerId.bytes.isNotEmpty() && peerCount >= maxInboundPerPeer) {
+                return ChunkAcceptResult.Rejected
+            }
         }
-        val state = existing ?: InboundState(totalChunks, createdAtMillis = clock()).also {
+        val state = existing ?: InboundState(totalChunks, createdAtMillis = clock(), fromPeerId = fromPeerId).also {
             inbound[messageId] = it
+            if (fromPeerId.bytes.isNotEmpty()) {
+                inboundCountByPeer[fromPeerId] = (inboundCountByPeer[fromPeerId] ?: 0) + 1
+            }
         }
         state.chunks[seqNum] = chunkPayload
         state.sackTracker.record(seqNum)
@@ -111,6 +129,7 @@ internal class TransferEngine(
 
         if (state.sackTracker.isComplete()) {
             inbound.remove(messageId)
+            decrementPeerCount(state.fromPeerId)
             val totalSize = (0 until state.totalChunks).sumOf { state.chunks[it]!!.size }
             val fullPayload = ByteArray(totalSize)
             var offset = 0
@@ -148,7 +167,10 @@ internal class TransferEngine(
         val stale = inbound.entries
             .filter { (now - it.value.createdAtMillis) >= maxAgeMillis }
             .map { it.key }
-        stale.forEach { inbound.remove(it) }
+        stale.forEach {
+            inbound[it]?.let { state -> decrementPeerCount(state.fromPeerId) }
+            inbound.remove(it)
+        }
         return stale
     }
 
@@ -169,6 +191,18 @@ internal class TransferEngine(
     fun clearAll() {
         outbound.clear()
         inbound.clear()
+        inboundCountByPeer.clear()
+    }
+
+    /** Decrement the per-peer inbound session count. */
+    private fun decrementPeerCount(peerId: ByteArrayKey) {
+        if (peerId.bytes.isEmpty()) return
+        val count = (inboundCountByPeer[peerId] ?: return) - 1
+        if (count <= 0) {
+            inboundCountByPeer.remove(peerId)
+        } else {
+            inboundCountByPeer[peerId] = count
+        }
     }
 
     // --- Internal state classes ---
@@ -183,6 +217,7 @@ internal class TransferEngine(
     private class InboundState(
         val totalChunks: Int,
         val createdAtMillis: Long,
+        val fromPeerId: ByteArrayKey = ByteArrayKey(ByteArray(0)),
     ) {
         val chunks = mutableMapOf<Int, ByteArray>()
         val sackTracker = SackTracker(totalChunks)

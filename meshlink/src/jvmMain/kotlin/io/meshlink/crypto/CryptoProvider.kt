@@ -81,7 +81,14 @@ internal class JvmCryptoProvider : CryptoProvider {
         val ka = javax.crypto.KeyAgreement.getInstance("X25519")
         ka.init(privKey)
         ka.doPhase(pubKey, true)
-        return ka.generateSecret()
+        val secret = ka.generateSecret()
+        // FIND-02: Reject all-zero shared secret per RFC 7748 §6.1.
+        // The pure-Kotlin and Apple providers already check this; the JCA API
+        // does not guarantee rejection across all JCE providers.
+        var acc = 0
+        for (b in secret) acc = acc or b.toInt()
+        require(acc != 0) { "X25519 shared secret is the all-zero value (low-order point)" }
+        return secret
     }
 
     override fun aeadEncrypt(key: ByteArray, nonce: ByteArray, plaintext: ByteArray, aad: ByteArray): ByteArray {

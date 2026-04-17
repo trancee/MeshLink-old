@@ -67,6 +67,23 @@ internal class RoutingEngine(
 
         /** Minimum delivery samples before reputation affects routing. */
         const val REPUTATION_MIN_SAMPLES = 10
+
+        /**
+         * FIND-16: Modular 16-bit sequence number comparison per RFC 8966.
+         * Returns true if [a] is strictly newer than [b] using modular distance.
+         * The half-space rule: if the unsigned distance (a - b) mod 2^16 is in
+         * [1, 0x7FFF], then a is "ahead" of b.
+         */
+        internal fun isSeqNoNewer(a: UShort, b: UShort): Boolean {
+            if (a == b) return false
+            val diff = (a - b).toUShort()
+            return diff.toInt() in 1..0x7FFF
+        }
+
+        /**
+         * Returns true if [a] is strictly older than [b] using modular distance.
+         */
+        internal fun isSeqNoOlder(a: UShort, b: UShort): Boolean = isSeqNoNewer(b, a)
     }
 
     // ── Presence ──────────────────────────────────────────────────
@@ -96,7 +113,7 @@ internal class RoutingEngine(
         // The cost to reach a destination via a neighbor cannot be lower
         // than the link cost to that neighbor itself.
         val linkCost = if (costCalculator.hasData(nextHop)) costCalculator.computeCost(nextHop) else null
-        if (linkCost != null && cost < linkCost && cost > 0.0) {
+        if (linkCost != null && cost < linkCost && cost >= 0.0) {
             // Suspiciously low cost — clamp to at least the link cost.
             // This prevents trivial blackhole attacks where a malicious peer
             // advertises cost=0.1 for all destinations.
@@ -216,8 +233,16 @@ internal class RoutingEngine(
 
         if (existing != null && fd != null) {
             val existingSeqNo = existing.sequenceNumber.toUShort()
-            if (seqNo < existingSeqNo) return null // older seqNo → reject
+            // FIND-16: Use modular arithmetic for seqno comparison per RFC 8966.
+            // Sequence numbers are 16-bit and wrap around (65535 → 0). Straight
+            // comparison `seqNo < existingSeqNo` breaks at the wrap boundary.
+            if (isSeqNoOlder(seqNo, existingSeqNo)) return null // older seqNo → reject
             if (seqNo == existingSeqNo && totalMetric >= fd) return null // not feasible
+            // FIND-08: When seqNo is strictly newer, reset FD for the new epoch.
+            // A stale FD from an old seqno could incorrectly reject valid routes.
+            if (isSeqNoNewer(seqNo, existingSeqNo)) {
+                feasibilityDistance[destination] = totalMetric
+            }
         }
 
         routingTable.addRoute(destination, fromPeerId, totalMetric, seqNo.toUInt())

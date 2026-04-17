@@ -534,4 +534,64 @@ class RoutingEngineTest {
         assertIs<NextHopResult.ViaRoute>(result)
         assertEquals(relay, result.nextHop, "Should not penalize with <10 samples")
     }
+
+    // ── FIND-16: Modular seqno comparison ─────────────────────────
+
+    @Test
+    fun isSeqNoNewerHandlesWraparound() {
+        // Normal case: 5 is newer than 3
+        assertTrue(RoutingEngine.isSeqNoNewer(5u, 3u))
+        assertFalse(RoutingEngine.isSeqNoNewer(3u, 5u))
+
+        // Wraparound: 1 is newer than 65534 (wrapped from 65535 → 0 → 1)
+        assertTrue(RoutingEngine.isSeqNoNewer(1u, 65534u))
+        assertFalse(RoutingEngine.isSeqNoOlder(1u, 65534u))
+
+        // Equal is neither newer nor older
+        assertFalse(RoutingEngine.isSeqNoNewer(100u, 100u))
+        assertFalse(RoutingEngine.isSeqNoOlder(100u, 100u))
+
+        // Boundary: 0 is newer than 65535 (just wrapped)
+        assertTrue(RoutingEngine.isSeqNoNewer(0u, 65535u))
+    }
+
+    @Test
+    fun handleUpdateAcceptsWrappedSeqNo() {
+        val re = engine()
+        val dest = peerId(5)
+        val from = peerId(2)
+        val pubKey = ByteArray(32) { 0x42 }
+
+        // Install route with seqNo near max
+        re.handleUpdate(from, dest, 5u, 65534u, pubKey)
+        val route1 = re.bestRoute(dest)
+        assertNotNull(route1)
+        assertEquals(65534u, route1.sequenceNumber)
+
+        // Wrapped seqNo (1) should be accepted as newer, not rejected
+        re.handleUpdate(from, dest, 5u, 1u, pubKey)
+        val route2 = re.bestRoute(dest)
+        assertNotNull(route2)
+        assertEquals(1u, route2.sequenceNumber, "Wrapped seqNo=1 should be accepted as newer than 65534")
+    }
+
+    // ── FIND-17: Route cost sanity with cost=0.0 ─────────────────
+
+    @Test
+    fun routeCostSanityRejectsCostZero() {
+        val re = engine()
+        val dest = peerId(5)
+        val nextHop = peerId(2)
+
+        // Record enough link data so costCalculator has a non-zero link cost
+        repeat(5) { re.recordLinkMeasurement(nextHop, -60, 0.0) }
+        val linkCost = re.computeLinkCost(nextHop)
+        assertTrue(linkCost > 0.0, "Link cost must be positive")
+
+        // cost=0.0 should be clamped to at least linkCost (FIND-17)
+        re.addRoute(dest, nextHop, 0.0, 1u)
+        val route = re.bestRoute(dest)
+        assertNotNull(route)
+        assertTrue(route.cost >= linkCost, "cost=0.0 should be clamped to at least link cost")
+    }
 }

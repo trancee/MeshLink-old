@@ -80,17 +80,18 @@ class JvmFileSecureStorage(
             SecretKeySpec(keyFile.readBytes(), AES)
         } else {
             val keyBytes = ByteArray(AES_KEY_SIZE).also { SecureRandom().nextBytes(it) }
-            keyFile.writeBytes(keyBytes)
-            // Restrict master key file to owner-only access. On platforms
-            // that do not support POSIX permissions (Windows) this is a
-            // best-effort no-op — the try/catch prevents startup failure.
+            // FIND-03: Create the file with owner-only permissions BEFORE writing
+            // the key bytes. The old pattern (writeBytes then setPosixFilePermissions)
+            // had a TOCTOU window where the key file was world-readable.
             try {
-                Files.setPosixFilePermissions(
+                Files.createFile(
                     keyFile.toPath(),
-                    PosixFilePermissions.fromString("rw-------"),
+                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")),
                 )
+                Files.write(keyFile.toPath(), keyBytes)
             } catch (_: UnsupportedOperationException) {
-                // Non-POSIX filesystem (e.g. Windows) — skip
+                // Non-POSIX filesystem (e.g. Windows) — fall back to write then best-effort chmod
+                keyFile.writeBytes(keyBytes)
             }
             // Security: zeroize raw key material after wrapping (R3)
             val key = SecretKeySpec(keyBytes.copyOf(), AES)
