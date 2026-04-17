@@ -323,6 +323,8 @@ class MeshLink(
     // ── Delegated diagnostics / sweep / health ──────────────────
 
     override fun meshHealth(): MeshHealthSnapshot = c.stateManager.snapshot()
+
+    @Deprecated("Use diagnosticEvents flow instead", replaceWith = ReplaceWith("diagnosticEvents"))
     override fun drainDiagnostics(): List<DiagnosticEvent> {
         val events = mutableListOf<DiagnosticEvent>()
         @Suppress("DEPRECATION")
