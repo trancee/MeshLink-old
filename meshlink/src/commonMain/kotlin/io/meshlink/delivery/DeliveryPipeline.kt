@@ -45,6 +45,7 @@ internal sealed interface BufferResult {
 internal data class PendingMessage(
     val recipient: ByteArray,
     val payload: ByteArray,
+    val messageId: ByteArray,
     val enqueueTimeMillis: Long,
 ) {
     override fun equals(other: Any?): Boolean {
@@ -52,12 +53,14 @@ internal data class PendingMessage(
         if (other !is PendingMessage) return false
         return enqueueTimeMillis == other.enqueueTimeMillis &&
             recipient.contentEquals(other.recipient) &&
-            payload.contentEquals(other.payload)
+            payload.contentEquals(other.payload) &&
+            messageId.contentEquals(other.messageId)
     }
 
     override fun hashCode(): Int {
         var result = recipient.contentHashCode()
         result = 31 * result + payload.contentHashCode()
+        result = 31 * result + messageId.contentHashCode()
         result = 31 * result + enqueueTimeMillis.hashCode()
         return result
     }
@@ -198,10 +201,11 @@ internal class DeliveryPipeline(
         recipientId: ByteArrayKey,
         recipient: ByteArray,
         payload: ByteArray,
+        messageId: ByteArray,
         capacity: Int,
     ): BufferResult {
         val list = pendingMessages.getOrPut(recipientId) { mutableListOf() }
-        list.add(PendingMessage(recipient, payload, clock()))
+        list.add(PendingMessage(recipient, payload, messageId, clock()))
         return if (list.size > capacity) {
             list.removeAt(0)
             BufferResult.Evicted
@@ -216,19 +220,24 @@ internal class DeliveryPipeline(
         return if (ttlMillis > 0) msgs.filter { now - it.enqueueTimeMillis < ttlMillis } else msgs
     }
 
-    fun sweepExpiredPending(ttlMillis: Long): Int {
-        if (ttlMillis <= 0) return 0
+    fun sweepExpiredPending(ttlMillis: Long): List<PendingMessage> {
+        if (ttlMillis <= 0) return emptyList()
         val now = clock()
-        var count = 0
+        val expired = mutableListOf<PendingMessage>()
         val emptyKeys = mutableListOf<ByteArrayKey>()
         for ((peerId, messages) in pendingMessages) {
-            val before = messages.size
-            messages.removeAll { (now - it.enqueueTimeMillis) >= ttlMillis }
-            count += before - messages.size
+            val iter = messages.iterator()
+            while (iter.hasNext()) {
+                val msg = iter.next()
+                if ((now - msg.enqueueTimeMillis) >= ttlMillis) {
+                    expired.add(msg)
+                    iter.remove()
+                }
+            }
             if (messages.isEmpty()) emptyKeys.add(peerId)
         }
         for (key in emptyKeys) pendingMessages.remove(key)
-        return count
+        return expired
     }
 
     val pendingCount: Int

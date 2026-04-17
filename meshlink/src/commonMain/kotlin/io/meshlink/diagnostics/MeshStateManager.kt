@@ -121,12 +121,19 @@ internal class MeshStateManager(
 
     fun sweepExpiredPendingMessages(): Int {
         val expired = engines.deliveryPipeline.sweepExpiredPending(config.pendingMessageTtlMillis)
-        repeat(expired) {
+        for (msg in expired) {
             emitTransferFailure(
-                TransferFailure(MessageId.random(), DeliveryOutcome.FAILED_DELIVERY_TIMEOUT)
+                TransferFailure(MessageId.fromBytes(msg.messageId), DeliveryOutcome.FAILED_DELIVERY_TIMEOUT)
+            )
+            diagnosticSink.emit(
+                DiagnosticCode.DELIVERY_TIMEOUT,
+                Severity.WARN,
+                "pending message expired: messageId=${msg.messageId.joinToString("") {
+                    it.toInt().and(0xFF).toString(16).padStart(2, '0')
+                }}",
             )
         }
-        return expired
+        return expired.size
     }
 
     fun shedMemoryPressure(): List<String> {

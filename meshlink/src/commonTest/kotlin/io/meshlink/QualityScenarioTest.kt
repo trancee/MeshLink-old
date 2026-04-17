@@ -375,12 +375,14 @@ class QualityScenarioTest {
         val sink = DiagnosticSink(enabled = true)
         val pipeline = DeliveryPipeline(clock = { now }, diagnosticSink = sink)
         val recip = peerId(0xB)
-        pipeline.bufferPending(recip.toKey(), recip, "msg".encodeToByteArray(), 10)
+        val msgId = byteArrayOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
+        pipeline.bufferPending(recip.toKey(), recip, "msg".encodeToByteArray(), msgId, 10)
         assertEquals(1, pipeline.pendingCount)
 
         now += 120_000L
         val swept = pipeline.sweepExpiredPending(60_000L)
-        assertEquals(1, swept)
+        assertEquals(1, swept.size)
+        assertTrue(msgId.contentEquals(swept[0].messageId), "Swept message should have original ID")
         assertEquals(0, pipeline.pendingCount)
     }
 

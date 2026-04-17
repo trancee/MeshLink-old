@@ -147,7 +147,7 @@ class DeliveryPipelineTest {
     @Test
     fun bufferAndFlushPendingMessages() {
         val dp = pipeline()
-        val result = dp.bufferPending(key("peer1"), byteArrayOf(1), byteArrayOf(10, 20), 10)
+        val result = dp.bufferPending(key("peer1"), byteArrayOf(1), byteArrayOf(10, 20), byteArrayOf(0, 1), 10)
         assertIs<BufferResult.Buffered>(result)
         assertEquals(1, dp.pendingCount)
 
@@ -160,9 +160,9 @@ class DeliveryPipelineTest {
     @Test
     fun bufferEvictsOldestWhenOverCapacity() {
         val dp = pipeline()
-        dp.bufferPending(key("peer1"), byteArrayOf(1), byteArrayOf(1), 2)
-        dp.bufferPending(key("peer1"), byteArrayOf(1), byteArrayOf(2), 2)
-        val result = dp.bufferPending(key("peer1"), byteArrayOf(1), byteArrayOf(3), 2)
+        dp.bufferPending(key("peer1"), byteArrayOf(1), byteArrayOf(1), byteArrayOf(0, 1), 2)
+        dp.bufferPending(key("peer1"), byteArrayOf(1), byteArrayOf(2), byteArrayOf(0, 2), 2)
+        val result = dp.bufferPending(key("peer1"), byteArrayOf(1), byteArrayOf(3), byteArrayOf(0, 3), 2)
         assertIs<BufferResult.Evicted>(result)
         assertEquals(2, dp.pendingCount)
         // Flush and verify oldest was evicted
@@ -175,9 +175,9 @@ class DeliveryPipelineTest {
     fun flushPendingRespectsttl() {
         var now = 0L
         val dp = pipeline(clock = { now })
-        dp.bufferPending(key("peer1"), byteArrayOf(1), byteArrayOf(10), 10)
+        dp.bufferPending(key("peer1"), byteArrayOf(1), byteArrayOf(10), byteArrayOf(0, 1), 10)
         now = 5000L
-        dp.bufferPending(key("peer1"), byteArrayOf(1), byteArrayOf(20), 10)
+        dp.bufferPending(key("peer1"), byteArrayOf(1), byteArrayOf(20), byteArrayOf(0, 2), 10)
         now = 6000L
         // TTL 5500ms: first message (age 6000ms) expired, second (age 1000ms) still valid
         val flushed = dp.flushPending(key("peer1"), ttlMillis = 5500L)
@@ -189,12 +189,15 @@ class DeliveryPipelineTest {
     fun sweepExpiredPendingMessages() {
         var now = 0L
         val dp = pipeline(clock = { now })
-        dp.bufferPending(key("peer1"), byteArrayOf(1), byteArrayOf(10), 10)
-        dp.bufferPending(key("peer2"), byteArrayOf(2), byteArrayOf(20), 10)
+        dp.bufferPending(key("peer1"), byteArrayOf(1), byteArrayOf(10), byteArrayOf(0, 1), 10)
+        dp.bufferPending(key("peer2"), byteArrayOf(2), byteArrayOf(20), byteArrayOf(0, 2), 10)
         now = 10_000L
         val expired = dp.sweepExpiredPending(ttlMillis = 5000L)
-        assertEquals(2, expired)
+        assertEquals(2, expired.size)
         assertEquals(0, dp.pendingCount)
+        // Verify original message IDs are returned
+        assertTrue(byteArrayOf(0, 1).contentEquals(expired[0].messageId))
+        assertTrue(byteArrayOf(0, 2).contentEquals(expired[1].messageId))
     }
 
     // ── 6. Deadline timer integration ─────────────────────────────
@@ -233,7 +236,7 @@ class DeliveryPipelineTest {
         dp.recordReversePath(key("msg2"), byteArrayOf(1))
         dp.checkReplay(key("origin1"), 5u)
         dp.checkInboundRate(key("sender1"), 10)
-        dp.bufferPending(key("peer1"), byteArrayOf(1), byteArrayOf(10), 10)
+        dp.bufferPending(key("peer1"), byteArrayOf(1), byteArrayOf(10), byteArrayOf(0, 1), 10)
 
         dp.clear()
 
