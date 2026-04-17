@@ -4,9 +4,15 @@ import io.meshlink.util.ByteArrayKey
 import io.meshlink.util.currentTimeMillis
 import io.meshlink.wire.RoutingCodec
 
+/** Routing lookup result for a destination peer. */
 sealed interface NextHopResult {
+    /** The destination is a direct BLE neighbor. */
     data class Direct(val peerId: ByteArrayKey) : NextHopResult
+
+    /** The destination is reachable via [nextHop]. */
     data class ViaRoute(val nextHop: ByteArrayKey) : NextHopResult
+
+    /** No route to the destination exists. */
     data object Unreachable : NextHopResult
 }
 

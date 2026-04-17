@@ -1,10 +1,15 @@
 package io.meshlink.util
 
+/** Outcome of enqueuing a message while the mesh is paused. */
 sealed interface QueueResult {
+    /** The message was successfully queued. */
     data object Queued : QueueResult
+
+    /** An older queued message was evicted to make room. */
     data object Evicted : QueueResult
 }
 
+/** Snapshot of all messages queued during a pause, used on resume. */
 data class PauseSnapshot(
     val pendingSends: List<Pair<ByteArray, ByteArray>>,
     val pendingRelays: List<PauseManager.RelayEntry>,

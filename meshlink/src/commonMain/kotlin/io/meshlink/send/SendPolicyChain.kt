@@ -5,15 +5,33 @@ import io.meshlink.util.ByteArrayKey
 import io.meshlink.util.RateLimitResult
 import io.meshlink.util.toKey
 
+/** Outcome of the outbound send policy evaluation. */
 sealed interface SendDecision {
+    /** Outbound buffer is full; message rejected. */
     data object BufferFull : SendDecision
+
+    /** Message is addressed to the local peer; short-circuit delivery. */
     data object Loopback : SendDecision
+
+    /** Mesh is paused; message will be queued. */
     data object Paused : SendDecision
+
+    /** Per-peer rate limit exceeded. */
     data class RateLimited(val key: ByteArrayKey) : SendDecision
+
+    /** Per-peer circuit breaker is open due to repeated failures. */
     data object CircuitBreakerOpen : SendDecision
+
+    /** Recipient is a direct BLE neighbor. */
     data class Direct(val recipientId: ByteArrayKey) : SendDecision
+
+    /** Recipient is reachable via multi-hop route through [nextHopId]. */
     data class Routed(val nextHopId: ByteArrayKey) : SendDecision
+
+    /** No route to the recipient exists. */
     data object Unreachable : SendDecision
+
+    /** Recipient's public key is not yet known (handshake incomplete). */
     data object MissingPublicKey : SendDecision
 }
 

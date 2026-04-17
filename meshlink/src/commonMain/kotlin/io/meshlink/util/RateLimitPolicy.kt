@@ -2,8 +2,12 @@ package io.meshlink.util
 
 import io.meshlink.config.MeshLinkConfig
 
+/** Outcome of a rate-limit or circuit-breaker check. */
 sealed interface RateLimitResult {
+    /** The operation is within limits. */
     data object Allowed : RateLimitResult
+
+    /** The operation was rejected; [scope] and [key] identify which limit was exceeded. */
     data class Limited(val scope: String, val key: String) : RateLimitResult
 }
 

@@ -188,16 +188,62 @@ data class OutboundHandle(
     val messageId: ByteArray,
     val chunks: List<ChunkData>,
     val totalChunks: Int,
-)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is OutboundHandle) return false
+        return totalChunks == other.totalChunks &&
+            messageId.contentEquals(other.messageId) &&
+            chunks == other.chunks
+    }
+
+    override fun hashCode(): Int {
+        var result = messageId.contentHashCode()
+        result = 31 * result + chunks.hashCode()
+        result = 31 * result + totalChunks
+        return result
+    }
+}
 
 data class ChunkData(
     val seqNum: Int,
     val totalChunks: Int,
     val payload: ByteArray,
-)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ChunkData) return false
+        return seqNum == other.seqNum &&
+            totalChunks == other.totalChunks &&
+            payload.contentEquals(other.payload)
+    }
+
+    override fun hashCode(): Int {
+        var result = seqNum
+        result = 31 * result + totalChunks
+        result = 31 * result + payload.contentHashCode()
+        return result
+    }
+}
 
 sealed interface TransferUpdate {
-    data class Complete(val messageId: ByteArray, val ackedCount: Int, val totalChunks: Int) : TransferUpdate
+    data class Complete(val messageId: ByteArray, val ackedCount: Int, val totalChunks: Int) : TransferUpdate {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is Complete) return false
+            return ackedCount == other.ackedCount &&
+                totalChunks == other.totalChunks &&
+                messageId.contentEquals(other.messageId)
+        }
+
+        override fun hashCode(): Int {
+            var result = messageId.contentHashCode()
+            result = 31 * result + ackedCount
+            result = 31 * result + totalChunks
+            return result
+        }
+    }
+
     data class Progress(
         val ackedCount: Int,
         val totalChunks: Int,
@@ -212,7 +258,23 @@ sealed interface ChunkAcceptResult {
         val ackSeq: Int,
         val sackBitmask: ULong,
         val reassembledPayload: ByteArray,
-    ) : ChunkAcceptResult
+    ) : ChunkAcceptResult {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is MessageComplete) return false
+            return ackSeq == other.ackSeq &&
+                sackBitmask == other.sackBitmask &&
+                reassembledPayload.contentEquals(other.reassembledPayload)
+        }
+
+        override fun hashCode(): Int {
+            var result = ackSeq
+            result = 31 * result + sackBitmask.hashCode()
+            result = 31 * result + reassembledPayload.contentHashCode()
+            return result
+        }
+    }
+
     data object Rejected : ChunkAcceptResult
 }
 
@@ -220,4 +282,19 @@ data class OutboundInfo(
     val messageId: ByteArray,
     val isComplete: Boolean,
     val isFailed: Boolean,
-)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is OutboundInfo) return false
+        return isComplete == other.isComplete &&
+            isFailed == other.isFailed &&
+            messageId.contentEquals(other.messageId)
+    }
+
+    override fun hashCode(): Int {
+        var result = messageId.contentHashCode()
+        result = 31 * result + isComplete.hashCode()
+        result = 31 * result + isFailed.hashCode()
+        return result
+    }
+}

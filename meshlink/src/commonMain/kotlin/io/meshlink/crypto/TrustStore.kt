@@ -20,7 +20,12 @@ sealed interface VerifyResult {
     data object Trusted : VerifyResult
 
     /** The peer presented a different key than the one pinned. */
-    data class KeyChanged(val previousKey: ByteArray) : VerifyResult
+    data class KeyChanged(val previousKey: ByteArray) : VerifyResult {
+        override fun equals(other: Any?): Boolean =
+            other is KeyChanged && previousKey.contentEquals(other.previousKey)
+
+        override fun hashCode(): Int = previousKey.contentHashCode()
+    }
 }
 
 /**
@@ -58,7 +63,23 @@ class TrustStore private constructor(val mode: TrustMode, private val pins: Muta
         pins[peerId] = publicKey.copyOf()
     }
 
-    data class Snapshot(val mode: TrustMode, val pins: Map<String, ByteArray>)
+    data class Snapshot(val mode: TrustMode, val pins: Map<String, ByteArray>) {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is Snapshot) return false
+            if (mode != other.mode) return false
+            if (pins.size != other.pins.size) return false
+            return pins.all { (k, v) -> other.pins[k]?.contentEquals(v) == true }
+        }
+
+        override fun hashCode(): Int {
+            var result = mode.hashCode()
+            result = 31 * result + pins.entries.fold(0) { acc, (k, v) ->
+                acc + k.hashCode() * 31 + v.contentHashCode()
+            }
+            return result
+        }
+    }
 
     fun snapshot(): Snapshot = Snapshot(mode, pins.mapValues { it.value.copyOf() })
 

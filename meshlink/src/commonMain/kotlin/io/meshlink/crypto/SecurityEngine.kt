@@ -254,7 +254,26 @@ class SecurityEngine(
         val oldEd25519PublicKey: ByteArray,
         val newEd25519PublicKey: ByteArray,
         val oldEd25519PrivateKey: ByteArray,
-    )
+    ) {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is IdentityRotation) return false
+            return oldX25519PublicKey.contentEquals(other.oldX25519PublicKey) &&
+                newX25519PublicKey.contentEquals(other.newX25519PublicKey) &&
+                oldEd25519PublicKey.contentEquals(other.oldEd25519PublicKey) &&
+                newEd25519PublicKey.contentEquals(other.newEd25519PublicKey) &&
+                oldEd25519PrivateKey.contentEquals(other.oldEd25519PrivateKey)
+        }
+
+        override fun hashCode(): Int {
+            var result = oldX25519PublicKey.contentHashCode()
+            result = 31 * result + newX25519PublicKey.contentHashCode()
+            result = 31 * result + oldEd25519PublicKey.contentHashCode()
+            result = 31 * result + newEd25519PublicKey.contentHashCode()
+            result = 31 * result + oldEd25519PrivateKey.contentHashCode()
+            return result
+        }
+    }
 
     fun rotateIdentity(): IdentityRotation {
         val oldX25519Pub = localKeyPair.publicKey.copyOf()
@@ -323,31 +342,94 @@ class SecurityEngine(
 
 // --- Sealed result types ---
 
+/** Outcome of encrypting a payload for a specific recipient. */
 sealed interface SealResult {
-    data class Sealed(val ciphertext: ByteArray) : SealResult
+    /** Encryption succeeded. */
+    data class Sealed(val ciphertext: ByteArray) : SealResult {
+        override fun equals(other: Any?): Boolean =
+            other is Sealed && ciphertext.contentEquals(other.ciphertext)
+
+        override fun hashCode(): Int = ciphertext.contentHashCode()
+    }
+
+    /** No session key exists for the recipient. */
     data object UnknownRecipient : SealResult
 }
 
+/** Outcome of decrypting an inbound payload. */
 sealed interface UnsealResult {
-    data class Decrypted(val plaintext: ByteArray) : UnsealResult
-    data class Failed(val originalPayload: ByteArray) : UnsealResult
-    data class TooShort(val originalPayload: ByteArray) : UnsealResult
+    /** Decryption succeeded. */
+    data class Decrypted(val plaintext: ByteArray) : UnsealResult {
+        override fun equals(other: Any?): Boolean =
+            other is Decrypted && plaintext.contentEquals(other.plaintext)
+
+        override fun hashCode(): Int = plaintext.contentHashCode()
+    }
+
+    /** Decryption failed (authentication error). */
+    data class Failed(val originalPayload: ByteArray) : UnsealResult {
+        override fun equals(other: Any?): Boolean =
+            other is Failed && originalPayload.contentEquals(other.originalPayload)
+
+        override fun hashCode(): Int = originalPayload.contentHashCode()
+    }
+
+    /** Payload too short to contain a valid ciphertext. */
+    data class TooShort(val originalPayload: ByteArray) : UnsealResult {
+        override fun equals(other: Any?): Boolean =
+            other is TooShort && originalPayload.contentEquals(other.originalPayload)
+
+        override fun hashCode(): Int = originalPayload.contentHashCode()
+    }
 }
 
+/** A detached Ed25519 signature and the signer's public key. */
 data class SignedPayload(
     val signature: ByteArray,
     val signerPublicKey: ByteArray,
-)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is SignedPayload) return false
+        return signature.contentEquals(other.signature) &&
+            signerPublicKey.contentEquals(other.signerPublicKey)
+    }
 
+    override fun hashCode(): Int {
+        var result = signature.contentHashCode()
+        result = 31 * result + signerPublicKey.contentHashCode()
+        return result
+    }
+}
+
+/** Outcome of registering a peer's public key after handshake. */
 sealed interface KeyRegistrationResult {
+    /** First time seeing this peer's key. */
     data object New : KeyRegistrationResult
-    data class Changed(val previousKey: ByteArray) : KeyRegistrationResult
+
+    /** The peer's key differs from the previously pinned one. */
+    data class Changed(val previousKey: ByteArray) : KeyRegistrationResult {
+        override fun equals(other: Any?): Boolean =
+            other is Changed && previousKey.contentEquals(other.previousKey)
+
+        override fun hashCode(): Int = previousKey.contentHashCode()
+    }
+
+    /** The peer's key matches the already-pinned one. */
     data object Unchanged : KeyRegistrationResult
 }
 
+/** Outcome of processing a peer's identity rotation announcement. */
 sealed interface RotationResult {
+    /** Rotation accepted; the [event] should be emitted to consumers. */
     data class Accepted(val event: KeyChangeEvent) : RotationResult
+
+    /** Rotation rejected (invalid signature or trust violation). */
     data object Rejected : RotationResult
+
+    /** Rotation timestamp is not newer than the last accepted one. */
     data object Stale : RotationResult
+
+    /** The rotating peer is not known. */
     data object UnknownPeer : RotationResult
 }

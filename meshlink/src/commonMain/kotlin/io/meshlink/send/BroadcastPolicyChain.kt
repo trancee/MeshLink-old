@@ -10,13 +10,32 @@ import io.meshlink.wire.MessagingCodec
 /** Must match the wire format peer ID size in MessagingCodec. */
 private const val WIRE_PEER_ID_SIZE = 12
 
+/** Outcome of the broadcast send policy evaluation. */
 sealed interface BroadcastDecision {
+    /** Outbound buffer is full; broadcast rejected. */
     data object BufferFull : BroadcastDecision
+
+    /** Broadcast rate limit exceeded. */
     data object RateLimited : BroadcastDecision
+
+    /** Broadcast accepted; [encodedFrame] is ready to flood to all peers. */
     data class Proceed(
         val encodedFrame: ByteArray,
         val messageId: ByteArray,
-    ) : BroadcastDecision
+    ) : BroadcastDecision {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is Proceed) return false
+            return encodedFrame.contentEquals(other.encodedFrame) &&
+                messageId.contentEquals(other.messageId)
+        }
+
+        override fun hashCode(): Int {
+            var result = encodedFrame.contentHashCode()
+            result = 31 * result + messageId.contentHashCode()
+            return result
+        }
+    }
 }
 
 /**

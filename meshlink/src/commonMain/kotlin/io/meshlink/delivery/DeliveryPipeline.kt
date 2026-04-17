@@ -12,22 +12,56 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/** Outcome of processing an inbound delivery acknowledgment. */
 sealed interface AckResult {
+    /** The ack confirmed delivery of a message originated by this peer. */
     data class Confirmed(val messageId: ByteArrayKey) : AckResult
-    data class ConfirmedAndRelay(val messageId: ByteArrayKey, val relayTo: ByteArray) : AckResult
+
+    /** The ack confirmed delivery and must be relayed to [relayTo]. */
+    data class ConfirmedAndRelay(val messageId: ByteArrayKey, val relayTo: ByteArray) : AckResult {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is ConfirmedAndRelay) return false
+            return messageId == other.messageId && relayTo.contentEquals(other.relayTo)
+        }
+
+        override fun hashCode(): Int = 31 * messageId.hashCode() + relayTo.contentHashCode()
+    }
+
+    /** The ack arrived after the message was already completed or timed out. */
     data class Late(val messageId: ByteArrayKey) : AckResult
 }
 
+/** Outcome of buffering a message for deferred send. */
 sealed interface BufferResult {
+    /** The message was successfully buffered. */
     data object Buffered : BufferResult
+
+    /** An older message was evicted to make room. */
     data object Evicted : BufferResult
 }
 
+/** A message queued for deferred delivery while the mesh is paused or a route is pending. */
 data class PendingMessage(
     val recipient: ByteArray,
     val payload: ByteArray,
     val enqueueTimeMillis: Long,
-)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is PendingMessage) return false
+        return enqueueTimeMillis == other.enqueueTimeMillis &&
+            recipient.contentEquals(other.recipient) &&
+            payload.contentEquals(other.payload)
+    }
+
+    override fun hashCode(): Int {
+        var result = recipient.contentHashCode()
+        result = 31 * result + payload.contentHashCode()
+        result = 31 * result + enqueueTimeMillis.hashCode()
+        return result
+    }
+}
 
 /**
  * Consolidated delivery pipeline owning: delivery state tracking,
