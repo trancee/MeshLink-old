@@ -251,11 +251,7 @@ internal fun createComponents(
             override suspend fun onNewPeer(peerId: ByteArray, scope: CoroutineScope) {
                 val peerKey = peerId.toKey()
                 val preExistingTransferKeys = meshEngine.outboundRecipientKeys()
-                // Flush pending messages
-                val flushed = deliveryPipeline.flushPending(peerKey, config.pendingMessageTtlMillis)
-                for (msg in flushed) {
-                    meshEngine.send(scope, msg.recipient, msg.payload)
-                }
+                // Flush pending messages (route-pending messages stored in deliveryPipeline)
                 meshEngine.flushPendingFor(peerKey, scope)
                 // Resume transfers
                 for (key in preExistingTransferKeys) {

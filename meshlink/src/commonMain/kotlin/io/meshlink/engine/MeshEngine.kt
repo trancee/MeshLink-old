@@ -154,14 +154,9 @@ internal class MeshEngine(
         markAsSeen = { routingEngine.isDuplicate(it) },
     )
 
-    // ── Pending messages for unreachable destinations ────────────
-
-    private val pendingMessages = mutableMapOf<ByteArrayKey, MutableList<PendingSend>>()
-
-    private data class PendingSend(
-        val recipient: ByteArray,
-        val payload: ByteArray,
-    )
+    // Pending messages for unreachable destinations are stored in
+    // deliveryPipeline.bufferPending() to share TTL sweep, capacity
+    // limits, and correlated failure reporting.
 
     /** Scope reference for launching coroutines from dispatch handlers. */
     private var activeScope: CoroutineScope? = null
@@ -325,9 +320,16 @@ internal class MeshEngine(
                 doRoutedSend(scope, recipient, payload, decision.nextHopId, priority)
             is SendDecision.Unreachable -> {
                 val destKey = recipient.toKey()
-                pendingMessages.getOrPut(destKey) { mutableListOf() }.add(PendingSend(recipient, payload))
+                val messageId = MessageId.random()
+                deliveryPipeline.bufferPending(
+                    destKey,
+                    recipient,
+                    payload,
+                    messageId.bytes,
+                    config.pendingMessageCapacity,
+                )
                 scope.launch { routeCoordinator.broadcastKeepalive() }
-                Result.success(SendResult.Queued(MessageId.random(), QueueReason.ROUTE_PENDING))
+                Result.success(SendResult.Queued(messageId, QueueReason.ROUTE_PENDING))
             }
             is SendDecision.MissingPublicKey ->
                 Result.failure(IllegalStateException("Recipient public key unknown"))
@@ -339,14 +341,15 @@ internal class MeshEngine(
     // ── Pending message drain ───────────────────────────────────
 
     fun flushPendingFor(destination: ByteArrayKey, scope: CoroutineScope) {
-        val pending = pendingMessages.remove(destination) ?: return
+        val pending = deliveryPipeline.flushPending(destination, config.pendingMessageTtlMillis)
         for (msg in pending) {
             send(scope, msg.recipient, msg.payload)
         }
     }
 
     fun clearPending() {
-        pendingMessages.clear()
+        // Pending messages are owned by deliveryPipeline; cleared via
+        // deliveryPipeline.clear() in MeshStateManager.clearAll().
     }
 
     // ── Outbound tracking (read-only view for external consumers) ──
