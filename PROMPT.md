@@ -55,6 +55,7 @@
  ### Step 8: Patches
 
 > /skill:zeroize-audit
+> /skill:vector-forge
 
 `proceed` multiple times until satisfactory
 
