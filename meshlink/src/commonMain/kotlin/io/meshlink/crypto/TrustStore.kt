@@ -21,8 +21,9 @@ sealed interface VerifyResult {
 
     /** The peer presented a different key than the one pinned. */
     data class KeyChanged(val previousKey: ByteArray) : VerifyResult {
+        // Constant-time: prevents timing side-channel leaks about key material.
         override fun equals(other: Any?): Boolean =
-            other is KeyChanged && previousKey.contentEquals(other.previousKey)
+            other is KeyChanged && constantTimeEquals(previousKey, other.previousKey)
 
         override fun hashCode(): Int = previousKey.contentHashCode()
     }
@@ -64,12 +65,16 @@ class TrustStore private constructor(val mode: TrustMode, private val pins: Muta
     }
 
     data class Snapshot(val mode: TrustMode, val pins: Map<String, ByteArray>) {
+        // Constant-time: prevents timing side-channel leaks about pinned key material.
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
             if (other !is Snapshot) return false
             if (mode != other.mode) return false
             if (pins.size != other.pins.size) return false
-            return pins.all { (k, v) -> other.pins[k]?.contentEquals(v) == true }
+            return pins.all { (k, v) ->
+                val otherV = other.pins[k] ?: return false
+                constantTimeEquals(v, otherV)
+            }
         }
 
         override fun hashCode(): Int {

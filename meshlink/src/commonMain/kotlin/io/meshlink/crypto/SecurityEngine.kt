@@ -255,14 +255,15 @@ class SecurityEngine(
         val newEd25519PublicKey: ByteArray,
         val oldEd25519PrivateKey: ByteArray,
     ) {
+        // Constant-time: prevents timing side-channel leaks about key material.
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
             if (other !is IdentityRotation) return false
-            return oldX25519PublicKey.contentEquals(other.oldX25519PublicKey) &&
-                newX25519PublicKey.contentEquals(other.newX25519PublicKey) &&
-                oldEd25519PublicKey.contentEquals(other.oldEd25519PublicKey) &&
-                newEd25519PublicKey.contentEquals(other.newEd25519PublicKey) &&
-                oldEd25519PrivateKey.contentEquals(other.oldEd25519PrivateKey)
+            return constantTimeEquals(oldX25519PublicKey, other.oldX25519PublicKey) &&
+                constantTimeEquals(newX25519PublicKey, other.newX25519PublicKey) &&
+                constantTimeEquals(oldEd25519PublicKey, other.oldEd25519PublicKey) &&
+                constantTimeEquals(newEd25519PublicKey, other.newEd25519PublicKey) &&
+                constantTimeEquals(oldEd25519PrivateKey, other.oldEd25519PrivateKey)
         }
 
         override fun hashCode(): Int {
@@ -346,8 +347,9 @@ class SecurityEngine(
 sealed interface SealResult {
     /** Encryption succeeded. */
     data class Sealed(val ciphertext: ByteArray) : SealResult {
+        // Constant-time: prevents timing side-channel leaks about ciphertext.
         override fun equals(other: Any?): Boolean =
-            other is Sealed && ciphertext.contentEquals(other.ciphertext)
+            other is Sealed && constantTimeEquals(ciphertext, other.ciphertext)
 
         override fun hashCode(): Int = ciphertext.contentHashCode()
     }
@@ -360,8 +362,9 @@ sealed interface SealResult {
 sealed interface UnsealResult {
     /** Decryption succeeded. */
     data class Decrypted(val plaintext: ByteArray) : UnsealResult {
+        // Constant-time: prevents timing side-channel leaks about plaintext.
         override fun equals(other: Any?): Boolean =
-            other is Decrypted && plaintext.contentEquals(other.plaintext)
+            other is Decrypted && constantTimeEquals(plaintext, other.plaintext)
 
         override fun hashCode(): Int = plaintext.contentHashCode()
     }
@@ -388,11 +391,13 @@ data class SignedPayload(
     val signature: ByteArray,
     val signerPublicKey: ByteArray,
 ) {
+    // Constant-time: prevents timing side-channel leaks about
+    // signature and key material.
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is SignedPayload) return false
-        return signature.contentEquals(other.signature) &&
-            signerPublicKey.contentEquals(other.signerPublicKey)
+        return constantTimeEquals(signature, other.signature) &&
+            constantTimeEquals(signerPublicKey, other.signerPublicKey)
     }
 
     override fun hashCode(): Int {
@@ -409,8 +414,9 @@ sealed interface KeyRegistrationResult {
 
     /** The peer's key differs from the previously pinned one. */
     data class Changed(val previousKey: ByteArray) : KeyRegistrationResult {
+        // Constant-time: prevents timing side-channel leaks about key material.
         override fun equals(other: Any?): Boolean =
-            other is Changed && previousKey.contentEquals(other.previousKey)
+            other is Changed && constantTimeEquals(previousKey, other.previousKey)
 
         override fun hashCode(): Int = previousKey.contentHashCode()
     }

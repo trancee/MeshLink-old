@@ -1,5 +1,7 @@
 package io.meshlink.crypto
 
+import io.meshlink.util.constantTimeEquals
+
 /**
  * An Ed25519 or X25519 key pair containing the raw public and private key bytes.
  *
@@ -7,11 +9,12 @@ package io.meshlink.crypto
  * 64-byte expanded private key depending on the algorithm.
  */
 data class CryptoKeyPair(val publicKey: ByteArray, val privateKey: ByteArray) {
+    // Constant-time: prevents timing side-channel leaks about key material.
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is CryptoKeyPair) return false
-        return publicKey.contentEquals(other.publicKey) &&
-            privateKey.contentEquals(other.privateKey)
+        return constantTimeEquals(publicKey, other.publicKey) &&
+            constantTimeEquals(privateKey, other.privateKey)
     }
 
     override fun hashCode(): Int {

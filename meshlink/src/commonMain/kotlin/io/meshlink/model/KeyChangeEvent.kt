@@ -1,5 +1,7 @@
 package io.meshlink.model
 
+import io.meshlink.util.constantTimeEquals
+
 /**
  * Emitted via [MeshLinkApi.keyChanges] when a peer rotates their
  * Ed25519 identity key, carrying both the previous and new public keys.
@@ -9,12 +11,14 @@ data class KeyChangeEvent(
     val previousKey: ByteArray,
     val newKey: ByteArray,
 ) {
+    // Constant-time on key fields: prevents timing side-channel leaks
+    // about key material. The peerId is not secret so contentEquals is fine.
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is KeyChangeEvent) return false
         return peerId.contentEquals(other.peerId) &&
-            previousKey.contentEquals(other.previousKey) &&
-            newKey.contentEquals(other.newKey)
+            constantTimeEquals(previousKey, other.previousKey) &&
+            constantTimeEquals(newKey, other.newKey)
     }
 
     override fun hashCode(): Int {
