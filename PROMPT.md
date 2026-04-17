@@ -1,0 +1,63 @@
+# Plan
+
+/double-check-plan
+
+# Code
+
+/skill:kotlin-multiplatform-expert analyze the codebase and propose changes to be aligned with the coding standards, naming conventions and best practices
+
+/skill:code-maturity-assessor
+
+/skill:review-code
+ Step 1: Analyze Current Changes
+ Step 2: Formatting and Lint Checks
+ Step 3: Security Scanning
+ Step 3: Security Scanning (SAST)
+ Step 4: Accessibility Audit
+ Step 5: Review Council
+ ### Security Engineer
+ ### QA Lead
+ ### DevX Engineer
+ ### Domain Specialist (Kotlin/KMP)
+ Step 6: Consolidated Review Report
+ ### Critical / Blocking Issues
+ ### High Priority Issues
+ ### Medium Priority Issues
+ ### Low Priority / Suggestions
+ ### Review Decision Summary
+ ### CHECKPOINT
+ Step 7: Apply Fixes
+ ### CHECKPOINT
+ Step 8: Commit
+ Step 9: Track Deferred Work
+ Step 10: Hand Off — STOP 
+
+/double-check
+
+`proceed` multiple times until satisfactory
+
+# Security
+
+make sure the security-related data classes use constant time equals
+
+/skill:security-review
+ ### Step 1: Scope Resolution
+ ### Step 2: Dependency Audit
+ ### Step 3: Secrets & Exposure Scan
+ ### Step 4: Vulnerability Deep Scan
+ ### Step 5: Cross-File Data Flow Analysis
+ ### Step 6: Self-Verification Pass
+ ### Step 7: Security Report
+ ### Step 8: Patches
+
+`proceed` multiple times until satisfactory
+
+# Documentation
+
+skill:documentation-writer go through all the documentation and propose changes to be aligned with the Diátaxis framework
+
+`proceed` multiple times until satisfactory
+
+### Notes
+
+ Note: Kover (JetBrains' KMP-native coverage tool) is incompatible with the `com.android.kotlin.multiplatform.library` AGP plugin as of 2026-04. JaCoCo covers JVM test execution which runs all `commonMain` + `commonTest` code — the same test suite CI depends on.
