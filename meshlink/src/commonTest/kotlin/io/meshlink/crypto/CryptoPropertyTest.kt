@@ -24,7 +24,7 @@ class CryptoPropertyTest {
 
     private val rng = Random(seed = 42)
     private val crypto: CryptoProvider = CryptoProvider()
-    private val iterations = 200
+    private val iterations = cryptoTestIterations()
 
     // ── Ed25519: sign/verify round-trip ─────────────────────────
 
