@@ -138,11 +138,14 @@ jobs:
       - name: Compile Android + build samples
         run: ./gradlew :meshlink:compileAndroidMain :meshlink-sample:android:assembleDebug :meshlink-sample:jvm:build --parallel --build-cache
 
-  ios-test:
-    name: iOS Simulator Tests
+  # iOS: compile-only (no simulator). All commonTest code is already
+  # covered by macosArm64Test. The only iosMain-specific file is
+  # BatteryMonitor.kt (UIKit), which is exercised by Maestro E2E flows.
+  ios-compile:
+    name: iOS Compile
     needs: lint
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 10
     env:
       GRADLE_OPTS: >-
         -Dorg.gradle.workers.max=3
@@ -170,23 +173,8 @@ jobs:
           build-scan-terms-of-use-agree: 'yes'
           cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
 
-      - name: Run iOS simulator tests
-        run: ./gradlew :meshlink:iosSimulatorArm64Test --build-cache
-
-      - name: Publish test report
-        if: success() || failure()
-        uses: mikepenz/action-junit-report@bccf2e31636835cf0874589931c4116687171386 # v6
-        with:
-          report_paths: 'meshlink/build/test-results/iosSimulatorArm64Test/**/*.xml'
-          check_name: 'iOS Test Results'
-
-      - name: Upload test reports
-        if: success() || failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: ios-test-reports
-          path: meshlink/build/reports/tests/iosSimulatorArm64Test/
-          retention-days: 14
+      - name: Compile iOS targets
+        run: ./gradlew :meshlink:compileKotlinIosArm64 :meshlink:compileKotlinIosSimulatorArm64 --build-cache
 
   macos-test:
     name: macOS Tests

@@ -58,6 +58,24 @@ import platform.posix.size_tVar
 private fun CPointer<kotlinx.cinterop.ByteVar>.ub(): CPointer<UByteVar> =
     this.reinterpret()
 
+// Sentinel byte used when pinning empty arrays — prevents addressOf(0)
+// on a zero-length array (which throws ArrayIndexOutOfBoundsException
+// on Kotlin/Native). The C function receives length=0 so the pointer
+// is never dereferenced.
+private val SENTINEL = ByteArray(1)
+
+/**
+ * Pin [this] byte array and provide a C-compatible pointer.
+ * Empty arrays use a 1-byte [SENTINEL] so that [addressOf] is valid;
+ * the caller passes the real length (0) to the C function.
+ */
+private inline fun <R> ByteArray.safePinned(
+    block: (CPointer<kotlinx.cinterop.ByteVar>) -> R,
+): R {
+    val arr = if (isEmpty()) SENTINEL else this
+    return arr.usePinned { pinned -> block(pinned.addressOf(0)) }
+}
+
 /**
  * Linux CryptoProvider backed by OpenSSL 3.x libcrypto via cinterop.
  *
@@ -84,14 +102,14 @@ internal class LinuxOpenSslCryptoProvider : CryptoProvider {
                 memScoped {
                     val sigLen = alloc<size_tVar>()
                     sigLen.value = 64u
-                    data.usePinned { dp ->
+                    data.safePinned { dp ->
                         sig.usePinned { sp ->
                             check(
                                 EVP_DigestSign(
                                     mdCtx,
                                     sp.addressOf(0).ub(),
                                     sigLen.ptr,
-                                    dp.addressOf(0).ub(),
+                                    dp.ub(),
                                     data.size.toULong(),
                                 ) == 1
                             )
@@ -118,12 +136,12 @@ internal class LinuxOpenSslCryptoProvider : CryptoProvider {
             try {
                 if (EVP_DigestVerifyInit(mdCtx, null, null, null, pkey) != 1) return false
                 return signature.usePinned { sp ->
-                    data.usePinned { dp ->
+                    data.safePinned { dp ->
                         EVP_DigestVerify(
                             mdCtx,
                             sp.addressOf(0).ub(),
                             signature.size.toULong(),
-                            dp.addressOf(0).ub(),
+                            dp.ub(),
                             data.size.toULong(),
                         ) == 1
                     }
@@ -179,11 +197,11 @@ internal class LinuxOpenSslCryptoProvider : CryptoProvider {
         val hash = ByteArray(32)
         memScoped {
             val mdLen = alloc<UIntVar>()
-            data.usePinned { dp ->
+            data.safePinned { dp ->
                 hash.usePinned { hp ->
                     check(
                         EVP_Digest(
-                            dp.addressOf(0),
+                            dp,
                             data.size.toULong(),
                             hp.addressOf(0).ub(),
                             mdLen.ptr,
@@ -217,11 +235,11 @@ internal class LinuxOpenSslCryptoProvider : CryptoProvider {
                 }
             }
             if (aad.isNotEmpty()) {
-                aad.usePinned { ap ->
+                aad.safePinned { ap ->
                     memScoped {
                         val outl = alloc<IntVar>()
                         check(
-                            EVP_EncryptUpdate(ctx, null, outl.ptr, ap.addressOf(0).ub(), aad.size) == 1
+                            EVP_EncryptUpdate(ctx, null, outl.ptr, ap.ub(), aad.size) == 1
                         )
                     }
                 }
@@ -230,14 +248,14 @@ internal class LinuxOpenSslCryptoProvider : CryptoProvider {
             memScoped {
                 val outl = alloc<IntVar>()
                 if (plaintext.isNotEmpty()) {
-                    plaintext.usePinned { pp ->
+                    plaintext.safePinned { pp ->
                         ciphertext.usePinned { cp ->
                             check(
                                 EVP_EncryptUpdate(
                                     ctx,
                                     cp.addressOf(0).ub(),
                                     outl.ptr,
-                                    pp.addressOf(0).ub(),
+                                    pp.ub(),
                                     plaintext.size,
                                 ) == 1
                             )
@@ -282,11 +300,11 @@ internal class LinuxOpenSslCryptoProvider : CryptoProvider {
                 }
             }
             if (aad.isNotEmpty()) {
-                aad.usePinned { ap ->
+                aad.safePinned { ap ->
                     memScoped {
                         val outl = alloc<IntVar>()
                         check(
-                            EVP_DecryptUpdate(ctx, null, outl.ptr, ap.addressOf(0).ub(), aad.size) == 1
+                            EVP_DecryptUpdate(ctx, null, outl.ptr, ap.ub(), aad.size) == 1
                         )
                     }
                 }
@@ -296,11 +314,11 @@ internal class LinuxOpenSslCryptoProvider : CryptoProvider {
                 val outl = alloc<IntVar>()
                 if (ct.isNotEmpty()) {
                     ct.usePinned { ctp ->
-                        plaintext.usePinned { pp ->
+                        plaintext.safePinned { pp ->
                             check(
                                 EVP_DecryptUpdate(
                                     ctx,
-                                    pp.addressOf(0).ub(),
+                                    pp.ub(),
                                     outl.ptr,
                                     ctp.addressOf(0).ub(),
                                     ct.size,
