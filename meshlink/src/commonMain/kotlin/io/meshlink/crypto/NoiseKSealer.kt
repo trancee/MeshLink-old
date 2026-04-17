@@ -34,20 +34,26 @@ class NoiseKSealer(private val crypto: CryptoProvider) {
         sessionSecret: ByteArray? = null,
     ): ByteArray {
         val ephemeral = crypto.generateX25519KeyPair()
-        val es = crypto.x25519SharedSecret(ephemeral.privateKey, recipientStaticPub)
-        val ss = crypto.x25519SharedSecret(senderStaticPriv, recipientStaticPub)
-        // Security: zeroize ephemeral private key immediately after DH.
-        zeroize(ephemeral.privateKey)
-        val ikm = es + ss + (sessionSecret ?: byteArrayOf())
-        val key = crypto.hkdfSha256(ikm, byteArrayOf(), "NoiseK-seal".encodeToByteArray(), 32)
-        // Security: zeroize intermediate key material.
-        zeroize(es)
-        zeroize(ss)
-        zeroize(ikm)
-        val nonce = ByteArray(12) // zero nonce is safe because key is unique per message
-        val ciphertext = crypto.aeadEncrypt(key, nonce, plaintext, ephemeral.publicKey)
-        zeroize(key)
-        return ephemeral.publicKey + ciphertext
+        var es: ByteArray? = null
+        var ss: ByteArray? = null
+        var ikm: ByteArray? = null
+        var key: ByteArray? = null
+        try {
+            es = crypto.x25519SharedSecret(ephemeral.privateKey, recipientStaticPub)
+            ss = crypto.x25519SharedSecret(senderStaticPriv, recipientStaticPub)
+            zeroize(ephemeral.privateKey)
+            ikm = es + ss + (sessionSecret ?: byteArrayOf())
+            key = crypto.hkdfSha256(ikm, byteArrayOf(), "NoiseK-seal".encodeToByteArray(), 32)
+            val nonce = ByteArray(12)
+            val ciphertext = crypto.aeadEncrypt(key, nonce, plaintext, ephemeral.publicKey)
+            return ephemeral.publicKey + ciphertext
+        } finally {
+            zeroize(ephemeral.privateKey)
+            es?.let { zeroize(it) }
+            ss?.let { zeroize(it) }
+            ikm?.let { zeroize(it) }
+            key?.let { zeroize(it) }
+        }
     }
 
     /**
@@ -68,20 +74,25 @@ class NoiseKSealer(private val crypto: CryptoProvider) {
     ): ByteArray {
         require(sealed.size >= WireConstants.MIN_SEALED_SIZE) {
             "Sealed data too short: ${sealed.size}"
-        } // 32 pub + 16 min tag
+        }
         val ephemeralPub = sealed.copyOfRange(0, 32)
         val ciphertext = sealed.copyOfRange(32, sealed.size)
-        val es = crypto.x25519SharedSecret(recipientStaticPriv, ephemeralPub)
-        val ss = crypto.x25519SharedSecret(recipientStaticPriv, senderStaticPub)
-        val ikm = es + ss + (sessionSecret ?: byteArrayOf())
-        val key = crypto.hkdfSha256(ikm, byteArrayOf(), "NoiseK-seal".encodeToByteArray(), 32)
-        // Security: zeroize intermediate key material.
-        zeroize(es)
-        zeroize(ss)
-        zeroize(ikm)
-        val nonce = ByteArray(12)
-        val plaintext = crypto.aeadDecrypt(key, nonce, ciphertext, ephemeralPub)
-        zeroize(key)
-        return plaintext
+        var es: ByteArray? = null
+        var ss: ByteArray? = null
+        var ikm: ByteArray? = null
+        var key: ByteArray? = null
+        try {
+            es = crypto.x25519SharedSecret(recipientStaticPriv, ephemeralPub)
+            ss = crypto.x25519SharedSecret(recipientStaticPriv, senderStaticPub)
+            ikm = es + ss + (sessionSecret ?: byteArrayOf())
+            key = crypto.hkdfSha256(ikm, byteArrayOf(), "NoiseK-seal".encodeToByteArray(), 32)
+            val nonce = ByteArray(12)
+            return crypto.aeadDecrypt(key, nonce, ciphertext, ephemeralPub)
+        } finally {
+            es?.let { zeroize(it) }
+            ss?.let { zeroize(it) }
+            ikm?.let { zeroize(it) }
+            key?.let { zeroize(it) }
+        }
     }
 }

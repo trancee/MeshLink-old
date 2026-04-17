@@ -117,6 +117,7 @@ internal class PeerHandshakeManager(
             sessionKeys.remove(key)?.let { result ->
                 zeroize(result.sendKey)
                 zeroize(result.receiveKey)
+                zeroize(result.sessionSecret)
             }
             diagnosticSink?.emit(
                 DiagnosticCode.HANDSHAKE_EVENT,
@@ -198,6 +199,7 @@ internal class PeerHandshakeManager(
         sessionKeys.remove(key)?.let { result ->
             zeroize(result.sendKey)
             zeroize(result.receiveKey)
+            zeroize(result.sessionSecret)
         }
     }
 
@@ -208,6 +210,7 @@ internal class PeerHandshakeManager(
         sessionKeys.values.forEach { result ->
             zeroize(result.sendKey)
             zeroize(result.receiveKey)
+            zeroize(result.sessionSecret)
         }
         sessionKeys.clear()
     }

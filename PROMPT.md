@@ -54,6 +54,8 @@
  ### Step 7: Security Report
  ### Step 8: Patches
 
+> /skill:zeroize-audit
+
 `proceed` multiple times until satisfactory
 
 # Documentation

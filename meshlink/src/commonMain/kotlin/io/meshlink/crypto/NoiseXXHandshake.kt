@@ -75,6 +75,7 @@ class NoiseXXHandshake private constructor(
         localEphemeral = null
         remoteEphemeralPub?.fill(0)
         remoteEphemeralPub = null
+        remoteStaticPub?.fill(0)
         remoteStaticPub = null
         nonce = 0
     }
@@ -133,7 +134,7 @@ class NoiseXXHandshake private constructor(
             HandshakeResult(
                 sendKey = k1,
                 receiveKey = k2,
-                remoteStaticKey = remoteStaticPub!!,
+                remoteStaticKey = remoteStaticPub!!.copyOf(),
                 sessionSecret = sessionSecret,
                 peerPayload = _peerPayload,
             )
@@ -141,7 +142,7 @@ class NoiseXXHandshake private constructor(
             HandshakeResult(
                 sendKey = k2,
                 receiveKey = k1,
-                remoteStaticKey = remoteStaticPub!!,
+                remoteStaticKey = remoteStaticPub!!.copyOf(),
                 sessionSecret = sessionSecret,
                 peerPayload = _peerPayload,
             )
@@ -254,9 +255,13 @@ class NoiseXXHandshake private constructor(
     }
 
     private fun mixKey(inputKeyMaterial: ByteArray) {
+        val oldCk = chainingKey
         val (ck, tempK) = hkdfPair(chainingKey, inputKeyMaterial)
         chainingKey = ck
+        symmetricKey.fill(0)
         symmetricKey = tempK
+        oldCk.fill(0)
+        inputKeyMaterial.fill(0)
         nonce = 0
         hasKey = true
     }
