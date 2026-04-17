@@ -7,7 +7,8 @@ application.
 
 ## Quick Start
 
-For the basic create → start → send → stop flow, see the
+For a step-by-step introduction, see the [Tutorial](tutorial.md). For the
+basic create → start → send → stop flow, see the
 [README Quick Start](../README.md#quick-start). This guide covers dependency
 setup, advanced configuration, and integration patterns.
 
