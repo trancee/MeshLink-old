@@ -217,6 +217,25 @@ internal class MeshEngine(
             }
         }
 
+        // Rate-limit relay-capable messages from unauthenticated peers to
+        // bound bandwidth amplification. Authenticated peers are rate-limited
+        // downstream by checkRelayRate in handleRoutedMessage/handleBroadcast.
+        if (securityEngine != null && !securityEngine.isHandshakeComplete(fromPeerId)) {
+            val isRelayCapable = frame[0] == WireConstants.TYPE_ROUTED_MESSAGE ||
+                frame[0] == WireConstants.TYPE_BROADCAST
+            if (isRelayCapable) {
+                val peerKey = fromPeerId.toKey()
+                if (!validator.checkRelayRate(peerKey, peerKey)) {
+                    diagnosticSink.emit(
+                        DiagnosticCode.RATE_LIMIT_HIT,
+                        Severity.WARN,
+                        "pre-auth relay rate limit exceeded, peer=$peerKey",
+                    )
+                    return
+                }
+            }
+        }
+
         try {
             when (frame[0]) {
                 WireConstants.TYPE_HANDSHAKE -> handleHandshake(fromPeerId, frame)
