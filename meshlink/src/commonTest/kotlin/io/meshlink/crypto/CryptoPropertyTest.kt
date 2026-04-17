@@ -211,7 +211,7 @@ class CryptoPropertyTest {
         val hashes = mutableSetOf<String>()
         repeat(iterations) {
             val data = rng.nextBytes(rng.nextInt(1, 512))
-            val hash = crypto.sha256(data).joinToString("") { "%02x".format(it) }
+            val hash = crypto.sha256(data).joinToString("") { it.toInt().and(0xFF).toString(16).padStart(2, '0') }
             assertTrue(hashes.add(hash), "SHA-256 collision at iteration $it")
         }
     }
