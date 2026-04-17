@@ -371,16 +371,18 @@ internal sealed interface UnsealResult {
 
     /** Decryption failed (authentication error). */
     data class Failed(val originalPayload: ByteArray) : UnsealResult {
+        // Constant-time: consistent with all other byte-array comparisons in this file.
         override fun equals(other: Any?): Boolean =
-            other is Failed && originalPayload.contentEquals(other.originalPayload)
+            other is Failed && constantTimeEquals(originalPayload, other.originalPayload)
 
         override fun hashCode(): Int = originalPayload.contentHashCode()
     }
 
     /** Payload too short to contain a valid ciphertext. */
     data class TooShort(val originalPayload: ByteArray) : UnsealResult {
+        // Constant-time: consistent with all other byte-array comparisons in this file.
         override fun equals(other: Any?): Boolean =
-            other is TooShort && originalPayload.contentEquals(other.originalPayload)
+            other is TooShort && constantTimeEquals(originalPayload, other.originalPayload)
 
         override fun hashCode(): Int = originalPayload.contentHashCode()
     }
