@@ -44,7 +44,7 @@ A **reference app** ships alongside the library to demonstrate integration patte
 **License:** Unlicense (public domain dedication). See LICENSE file.
 
 **Distribution:**
-- **Android:** Maven Central - `ch.trancee:meshlink:<version>`. Gradle's KMP plugin resolves the correct platform artifact automatically.
+- **Android:** Maven Central - `io.meshlink:meshlink:<version>`. Gradle's KMP plugin resolves the correct platform artifact automatically.
 - **iOS:** Swift Package Manager (SPM) via GitHub release tags. CocoaPods as secondary option.
 - **Minimum platform versions:** Android API 26 (Android 8.0 - BLE advertising APIs), iOS 14 (stable L2CAP CoC + modern CoreBluetooth APIs).
 - **Release cadence:** Semantic versioning. Releases on feature completion, not on schedule. Patch releases for security/critical bugs.
@@ -86,7 +86,7 @@ jvm/                       ← Platform-specific (Desktop)
   └── storage/             ← File-based encrypted storage
 ```
 
-**Crypto library strategy:** Crypto primitives (Curve25519, Ed25519, ChaCha20-Poly1305, SHA-256) use **platform-native crypto where available**, with a pure-Kotlin fallback. JVM/Desktop: Java 21 JCA built-in (`JvmCryptoProvider` - Ed25519, X25519, ChaCha20-Poly1305, SHA-256). Android API 33+: JCA native (`AndroidJcaCryptoProvider`, with fallback to `PureKotlinCryptoProvider` if JCA init fails). Android API 26-32: `PureKotlinCryptoProvider` (JCA lacks Ed25519/X25519 before API 33). Apple (iOS/macOS): `AppleCryptoKitProvider` - hardware-accelerated CryptoKit via a Swift static library bridge (`@_cdecl` functions compiled per Apple target). Provides Curve25519.Signing (Ed25519), Curve25519.KeyAgreement (X25519), ChaChaPoly (ChaCha20-Poly1305), SHA256, and HKDF<SHA256>. Linux: `PureKotlinCryptoProvider` (pure Kotlin implementations of all primitives). The Noise Protocol state machine (XX + K patterns) is implemented in shared Kotlin code on top of these primitives (~500-800 lines).
+**Crypto library strategy:** Crypto primitives (Curve25519, Ed25519, ChaCha20-Poly1305, SHA-256) use **platform-native crypto where available**, with a pure-Kotlin fallback. JVM/Desktop: Java 21 JCA built-in (`JvmCryptoProvider` - Ed25519, X25519, ChaCha20-Poly1305, SHA-256). Android API 33+: JCA native (`AndroidJcaCryptoProvider`, with fallback to `PureKotlinCryptoProvider` if JCA init fails). Android API 26-32: `PureKotlinCryptoProvider` (JCA lacks Ed25519/X25519 before API 33). Apple (iOS/macOS): `AppleCryptoKitProvider` - hardware-accelerated CryptoKit via a Swift static library bridge (`@_cdecl` functions compiled per Apple target). Provides Curve25519.Signing (Ed25519), Curve25519.KeyAgreement (X25519), ChaChaPoly (ChaCha20-Poly1305), SHA256, and HKDF<SHA256>. Linux: `LinuxOpenSslCryptoProvider` (hardware-accelerated Ed25519, X25519, ChaCha20-Poly1305, SHA-256 via OpenSSL libcrypto; HKDF uses pure-Kotlin HMAC-SHA256). The Noise Protocol state machine (XX + K patterns) is implemented in shared Kotlin code on top of these primitives (~500-800 lines).
 
 **Reference app:** Built with **Compose Multiplatform** - a single codebase for both Android and iOS. Compose Multiplatform UI for iOS is Beta as of 2026, which is acceptable for a development/testing tool. **Four screens:**
 1. **Chat screen** (demo mode) - send/receive text messages to discovered peers. Demonstrates `send()`, `.messages`, `.peers` integration patterns.

@@ -37,7 +37,7 @@ The primary interface for all mesh networking operations. Implemented by
 
 | Signature | Description |
 |-----------|-------------|
-| `fun send(recipient: ByteArray, payload: ByteArray, priority: Byte = 0): Result<SendResult>` | Sends an encrypted unicast message. `recipient` is a 12-byte peer ID. `priority` controls buffer eviction order (`-1` low, `0` normal, `1` high; default `0`). Returns `SendResult.Sent` when transmission starts, or `SendResult.Queued` when the message is deferred (paused or route pending). Fails if rate-limited, circuit breaker tripped, or buffer full. |
+| `fun send(recipient: ByteArray, payload: ByteArray, priority: Byte = 0): Result<SendResult>` | Sends an encrypted unicast message. `recipient` is a 12-byte peer ID. `priority` controls buffer eviction order (`-1` low, `0` normal, `1` high; default `0`). Returns `SendResult.Sent` when transmission starts, or `SendResult.Queued` when the message is deferred (paused, route pending, or concurrent transfer limit reached). Fails if rate-limited, circuit breaker tripped, or buffer full. |
 | `fun broadcast(payload: ByteArray, maxHops: UByte, priority: Byte = 0): Result<MessageId>` | Broadcasts an unencrypted message to all peers within `maxHops` radius. `priority` controls buffer eviction order (default `0`). Returns the `MessageId`. |
 
 **Send pipeline overview:**
@@ -137,7 +137,8 @@ class MeshLink(
     trustStore: TrustStore? = null,
     cryptoDispatcher: CoroutineContext? = null,
     secureStorage: SecureStorage? = null,
-    l2capChannelFactory: (suspend (peerId: ByteArray, psm: Int) -> L2capChannel?)? = null
+    l2capChannelFactory: (suspend (peerId: ByteArray, psm: Int) -> L2capChannel?)? = null,
+    localL2capPsm: () -> Int = { 0 }
 ) : MeshLinkApi
 ```
 
@@ -152,6 +153,7 @@ class MeshLink(
 | `cryptoDispatcher` | `CoroutineContext?` | `null` (= `coroutineContext`) | Dispatcher for CPU-intensive crypto operations (Noise K seal/unseal). Defaults to the `coroutineContext` parameter. In production, pass `Dispatchers.Default` to offload crypto to a background thread pool and prevent blocking the main mesh scope. |
 | `secureStorage`    | `SecureStorage?`    | `null`                 | Platform-specific secure storage for persisting identity keys, trust pins, and replay counters across app restarts. When non-null and `crypto` is provided, enables `PersistedTrustStore` (TOFU pins survive restarts) and `PersistedReplayGuard` (outbound counter persisted on every advance). When `null`, all security state is in-memory only and lost on restart. |
 | `l2capChannelFactory` | `(suspend (ByteArray, Int) -> L2capChannel?)?` | `null` | Platform-specific factory for opening L2CAP CoC channels. Receives `(peerId, psm)`. When `null`, all data goes over GATT. Android: `AndroidL2capChannel.connect()`. iOS: `IosBleTransport.openL2capChannel()`. Linux: `LinuxL2capChannel.connect()`. JVM: `JvmL2capChannel.connect()` (Panama FFI, Linux-only — returns `null` on macOS). |
+| `localL2capPsm` | `() -> Int` | `{ 0 }` | Returns the local L2CAP PSM to advertise to peers. `0` means L2CAP is not available. Platform transports provide this after publishing an L2CAP channel. |
 
 ### Lifecycle States
 
@@ -329,7 +331,7 @@ configuration is valid. Enforced constraints:
 - `maxMessageSize > 0`
 - `bufferCapacity > 0`
 - `mtu ≤ maxMessageSize`
-- `diagnosticBufferCapacity ≥ 0`
+- `diagnosticBufferCapacity ≥ 1`
 - `dedupCapacity > 0`
 - `rateLimitWindowMillis > 0` when `rateLimitMaxSends > 0`
 - `circuitBreakerCooldownMillis > 0` when `circuitBreakerMaxFailures > 0`
@@ -381,15 +383,13 @@ Constructs a `MeshLinkConfig` using a builder DSL:
 val config = meshLinkConfig {
     maxMessageSize = 50_000
     mtu = 512
-    advanced {
-        routeCacheTtlMillis = 120_000L
-    }
+    routeCacheTtlMillis = 120_000L
 }
 ```
 
-Public parameters are set directly on the builder. Internal protocol
-parameters live in the `advanced { }` block. For backward compatibility,
-internal parameters can also be set directly (without the `advanced` wrapper).
+All parameters — both commonly tuned and internal protocol settings — are
+set directly on the builder. For the full field list with defaults and
+descriptions, see [Fields](#fields) above.
 
 ---
 
@@ -405,6 +405,41 @@ value class MessageId(val hex: String)
 ```
 
 A 16-byte random message identifier, represented as a 32-character hex string.
+
+### SendResult
+
+```kotlin
+sealed class SendResult {
+    abstract val messageId: MessageId
+    data class Sent(override val messageId: MessageId) : SendResult()
+    data class Queued(override val messageId: MessageId, val reason: QueueReason) : SendResult()
+}
+```
+
+Result of a `send()` call.
+
+| Subclass | Fields | Description |
+|----------|--------|-------------|
+| `Sent` | `messageId` | Message accepted and transmission started. |
+| `Queued` | `messageId`, `reason` | Message accepted but deferred. |
+
+### QueueReason
+
+```kotlin
+enum class QueueReason {
+    PAUSED,
+    ROUTE_PENDING,
+    TRANSFER_LIMIT,
+}
+```
+
+Why a message was queued instead of sent immediately.
+
+| Value | Description |
+|-------|-------------|
+| `PAUSED` | The mesh is paused — message will be sent on `resume()`. |
+| `ROUTE_PENDING` | No route exists to the destination — message will be sent when a route is discovered. |
+| `TRANSFER_LIMIT` | Concurrent transfer limit reached — message will be sent when a slot opens. |
 
 ### Message
 
@@ -785,7 +820,7 @@ Returns the optimal `CryptoProvider` for the current platform:
 - **Android API 33+:** `AndroidJcaCryptoProvider` (JCA with hardware-accelerated Ed25519/X25519), with fallback to `PureKotlinCryptoProvider` if JCA initialization fails
 - **Android API 26–32:** `PureKotlinCryptoProvider` (JCA lacks Ed25519/X25519 before API 33)
 - **Apple (iOS/macOS):** `AppleCryptoKitProvider` (hardware-accelerated CryptoKit via Swift static library bridge — Curve25519.Signing, Curve25519.KeyAgreement, ChaChaPoly, SHA256, HKDF)
-- **Linux:** `PureKotlinCryptoProvider`
+- **Linux:** `LinuxOpenSslCryptoProvider` (hardware-accelerated Ed25519, X25519, ChaCha20-Poly1305, SHA-256 via OpenSSL libcrypto)
 
 **Associated type:**
 

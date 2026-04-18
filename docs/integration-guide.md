@@ -52,19 +52,13 @@ import io.meshlink.config.meshLinkConfig
 val config = meshLinkConfig {
     maxMessageSize = 50_000
     maxHops = 5u
-    advanced {
-        routeCacheTtlMillis = 120_000L
-        keepaliveIntervalMillis = 30_000L
-    }
+    routeCacheTtlMillis = 120_000L
+    keepaliveIntervalMillis = 30_000L
 }
 ```
 
-Public parameters (e.g., `maxMessageSize`, `maxHops`) are set directly on the
-builder. Internal protocol parameters live in the `advanced { }` block. For
-backward compatibility, internal parameters can also be set directly on the
-builder without the `advanced` wrapper.
-
-See [API Reference § Configuration](api-reference.md#fields) for the complete
+All parameters — both commonly tuned and internal protocol settings — are
+set directly on the builder. See [API Reference § Configuration](api-reference.md#fields) for the complete
 field list with defaults and descriptions.
 
 ### Using a Preset
@@ -91,7 +85,7 @@ defaults and descriptions):
 - **`maxMessageSize`** — largest expected payload in bytes (default: 10,000)
 - **`maxHops`** — limit to 3–5 for latency-sensitive apps (default: 10)
 - **`broadcastTtl`** — hop limit for broadcast propagation (default: 2)
-- **`trustMode`** — `SOFT_REPIN` (default) or `STRICT`
+- **`trustMode`** — `STRICT` (default) or `SOFT_REPIN`
 - **`compressionEnabled`** — raw DEFLATE payload compression (default: true)
 
 #### Compression
@@ -374,8 +368,8 @@ pair; ephemeral keys are discarded after use (per-message forward secrecy).
 
 | Mode          | Behavior on Key Change                          |
 |---------------|------------------------------------------------|
-| `SOFT_REPIN` (default) | Accept new key and re-pin; emit `KeyChangeEvent`|
-| `STRICT`      | Reject the peer; emit `KeyChangeEvent`          |
+| `STRICT` (default) | Reject the peer; emit `KeyChangeEvent`. Requires explicit `repinKey()`. |
+| `SOFT_REPIN`  | Accept new key and re-pin; emit `KeyChangeEvent`|
 
 ### Monitoring Key Changes
 
@@ -421,9 +415,7 @@ Enable message padding to defeat size-based traffic analysis:
 
 ```kotlin
 val config = meshLinkConfig {
-    advanced {
-        paddingBlockSize = 64  // pad payloads to 64-byte blocks before encryption
-    }
+    paddingBlockSize = 64  // pad payloads to 64-byte blocks before encryption
 }
 ```
 

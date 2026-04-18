@@ -518,4 +518,4 @@ and the [API Reference § DiagnosticCode](api-reference.md#diagnosticcode) table
 
 - [API Reference](api-reference.md) — complete public API surface
 - [Wire Format Spec](wire-format-spec.md) — binary protocol byte layouts
-- [Diagrams](diagrams.md) — 11 architecture and protocol diagrams
+- [Diagrams](diagrams.md) — 14 architecture and protocol diagrams
