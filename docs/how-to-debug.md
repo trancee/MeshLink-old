@@ -245,9 +245,11 @@ mesh.updateBattery(batteryPercent = 45, isCharging = false)
 ## Further Reading
 
 - [API Reference § Diagnostics](api-reference.md#diagnostics) — all 22
-  diagnostic codes
+  diagnostic codes with alert classifications
 - [API Reference § MeshHealthSnapshot](api-reference.md#meshhealthsnapshot) —
   health snapshot fields
 - [API Reference § DeliveryOutcome](api-reference.md#deliveryoutcome) —
   failure reasons
+- [How to Monitor & Alert](how-to-monitor.md) — threshold-based alerting and
+  incident response
 - [Threat Model](threat-model.md) — security-related diagnostic events

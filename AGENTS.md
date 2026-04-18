@@ -358,6 +358,12 @@ Keep documentation in sync with the implementation:
   attack surfaces or mitigations.
 - **`docs/integration-guide.md`** — Consumer-facing integration guide. Update
   when the API surface or configuration changes.
+- **`docs/how-to-monitor.md`** — Diagnostic monitoring, alerting, and incident
+  response. Update when adding diagnostic codes or health snapshot fields.
+- **`docs/how-to-power-management.md`** — Power mode management. Update when
+  changing power tiers, thresholds, or chunk size adaptation.
+- **`docs/best-practices.md`** — Production deployment guidance. Update when
+  recommended practices change.
 
 ## Debugging Tips
 

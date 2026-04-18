@@ -676,32 +676,34 @@ enum class Severity { INFO, WARN, ERROR, FATAL }
 
 ### DiagnosticCode
 
-All 22 diagnostic codes:
+All 22 diagnostic codes with recommended alert classification for production
+deployments. See [How to Monitor & Alert](how-to-monitor.md) for threshold
+configuration recipes and incident response playbooks.
 
-| Code | Typical Severity | Description |
-|------|-----------------|-------------|
-| `L2CAP_FALLBACK` | WARN | BLE transport fell back from L2CAP to connectionless mode. |
-| `RATE_LIMIT_HIT` | WARN | Outbound rate limit was triggered; message was dropped. |
-| `ROUTE_CHANGED` | INFO | A route to a destination was added, updated, or removed. |
-| `PEER_PRESENCE_EVICTED` | WARN | A peer was presence-evicted (removed from the active peer list after 2 consecutive sweep misses). |
-| `BUFFER_PRESSURE` | WARN | Buffer utilization exceeded 80%. Consider shedding load. |
-| `TRANSPORT_MODE_CHANGED` | INFO | The BLE transport operating mode changed (e.g., L2CAP ↔ connectionless). |
-| `GOSSIP_TRAFFIC_REPORT` | INFO | A route exchange event completed. Payload may contain route counts. |
-| `BLE_STACK_UNRESPONSIVE` | ERROR | The BLE hardware stack is not responding. Requires recovery action. |
-| `MEMORY_PRESSURE` | ERROR | Memory threshold exceeded. Tiered shedding has been initiated. |
-| `LATE_DELIVERY_ACK` | WARN | A delivery ACK arrived after the delivery deadline had expired. |
-| `DECRYPTION_FAILED` | WARN | AEAD decryption authentication failed. Message was discarded. |
-| `HOP_LIMIT_EXCEEDED` | INFO | A routed message reached its maximum hop count and was discarded. |
-| `LOOP_DETECTED` | WARN | A message loop was detected (peer re-forwarded a message). |
-| `REPLAY_REJECTED` | WARN | The replay guard rejected a message with a duplicate or out-of-window counter. |
-| `MALFORMED_DATA` | WARN | Wire format parsing failed. The received data is malformed. |
-| `SEND_FAILED` | WARN | An outbound send operation failed at the transport layer. |
-| `NEXTHOP_UNRELIABLE` | WARN | A routing next-hop has a delivery failure rate exceeding 50%. Payload includes the next-hop ID and failure rate. |
-| `APP_ID_REJECTED` | INFO | A received message's app ID does not match the local filter. Silently dropped. |
-| `UNKNOWN_MESSAGE_TYPE` | WARN | A wire message with an unrecognized type byte was received. |
-| `DELIVERY_TIMEOUT` | WARN | End-to-end delivery ACK was not received within the configured deadline. |
-| `HANDSHAKE_EVENT` | INFO | Noise XX handshake lifecycle event (initiation, message received, completion). |
-| `DUPLICATE_IDENTITY` | WARN | The same Ed25519 public key was observed from two different peer IDs (potential key theft or cloning). |
+| Code | Typical Severity | Alert Level | Description |
+|------|-----------------|-------------|-------------|
+| `DUPLICATE_IDENTITY` | WARN | 🔴 Critical | The same Ed25519 public key was observed from two different peer IDs (potential key theft or cloning). Log peer IDs, alert operator. |
+| `BLE_STACK_UNRESPONSIVE` | ERROR | 🔴 Critical | The BLE hardware stack is not responding. Requires recovery action (restart BLE subsystem). |
+| `DECRYPTION_FAILED` | WARN | 🔴 Critical | AEAD decryption authentication failed. Message was discarded. If sustained from one peer, investigate key compromise. |
+| `REPLAY_REJECTED` | WARN | 🟡 Threshold (> 10/min) | The replay guard rejected a message with a duplicate or out-of-window counter. |
+| `RATE_LIMIT_HIT` | WARN | 🟡 Threshold (> 5/min) | Outbound rate limit was triggered; message was dropped. |
+| `BUFFER_PRESSURE` | WARN | 🟡 Threshold (any) | Buffer utilization exceeded 80%. Consider shedding load. |
+| `MEMORY_PRESSURE` | ERROR | 🟡 Threshold (any) | Memory threshold exceeded. Tiered shedding has been initiated. |
+| `NEXTHOP_UNRELIABLE` | WARN | 🟡 Threshold (> 3 in 5 min) | A routing next-hop has a delivery failure rate exceeding 50%. Payload includes the next-hop ID and failure rate. |
+| `LOOP_DETECTED` | WARN | 🟡 Threshold (any) | A message loop was detected (peer re-forwarded a message). |
+| `HOP_LIMIT_EXCEEDED` | INFO | 🟡 Threshold (> 5/min) | A routed message reached its maximum hop count and was discarded. |
+| `ROUTE_CHANGED` | INFO | ℹ️ Log only | A route to a destination was added, updated, or removed. |
+| `PEER_PRESENCE_EVICTED` | WARN | ℹ️ Log only | A peer was presence-evicted (removed from the active peer list after 2 consecutive sweep misses). |
+| `TRANSPORT_MODE_CHANGED` | INFO | ℹ️ Log only | The BLE transport operating mode changed (e.g., L2CAP ↔ connectionless). |
+| `L2CAP_FALLBACK` | WARN | ℹ️ Log only | BLE transport fell back from L2CAP to connectionless mode. |
+| `GOSSIP_TRAFFIC_REPORT` | INFO | ℹ️ Log only | A route exchange event completed. Payload may contain route counts. |
+| `HANDSHAKE_EVENT` | INFO | ℹ️ Log only | Noise XX handshake lifecycle event (initiation, message received, completion). |
+| `LATE_DELIVERY_ACK` | WARN | ℹ️ Log only | A delivery ACK arrived after the delivery deadline had expired. |
+| `SEND_FAILED` | WARN | ℹ️ Log only | An outbound send operation failed at the transport layer. |
+| `DELIVERY_TIMEOUT` | WARN | ℹ️ Log only | End-to-end delivery ACK was not received within the configured deadline. |
+| `APP_ID_REJECTED` | INFO | ℹ️ Log only | A received message's app ID does not match the local filter. Silently dropped. |
+| `UNKNOWN_MESSAGE_TYPE` | WARN | ℹ️ Log only | A wire message with an unrecognized type byte was received. |
+| `MALFORMED_DATA` | WARN | ℹ️ Log only | Wire format parsing failed. The received data is malformed. |
 
 ### MeshHealthSnapshot
 

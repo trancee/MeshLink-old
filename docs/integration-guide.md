@@ -250,33 +250,16 @@ considering RSSI, packet loss rate, freshness, and stability.
 
 ## Power Mode Management
 
-MeshLink automatically adjusts BLE behavior based on battery level.
+MeshLink automatically adjusts BLE advertising, scanning, and chunk sizes
+based on battery level. See
+[How to Manage Power Modes](how-to-power-management.md) for the full setup,
+tier tables, and manual overrides.
+
+Quick start — report battery state so MeshLink can adapt:
 
 ```kotlin
 mesh.updateBattery(batteryPercent = 72, isCharging = false)
 ```
-
-### Three Power Tiers
-
-| Mode          | Battery     | Adv Interval | Scan Duty | Max Concurrent Transfers |
-|---------------|-------------|--------------|-----------|--------------------------|
-| PERFORMANCE   | > 80%       | 250 ms       | 80%       | 8                        |
-| BALANCED      | 30% – 80%   | 500 ms       | 50%       | 4                        |
-| POWER_SAVER   | < 30%       | 1000 ms      | 17%       | 1                        |
-
-Thresholds are configurable via `powerModeThresholds` (default: `[80, 30]`).
-Downward transitions are delayed by 30 seconds (hysteresis) to prevent rapid
-mode flapping. Upward transitions and charging are immediate.
-
-### Chunk Size Adaptation
-
-| Mode        | Max Chunk Payload |
-|-------------|-------------------|
-| PERFORMANCE | 8,192 bytes       |
-| BALANCED    | 4,096 bytes       |
-| POWER_SAVER | 1,024 bytes       |
-
-The effective chunk size is `min(modeMax, mtu - 17)`.
 
 ---
 
@@ -396,7 +379,7 @@ val broadcastKey = mesh.broadcastPublicKey  // Key for broadcast verification
 ### Peer Verification (Safety Numbers)
 
 MeshLink provides a safety number API for out-of-band peer verification,
-mitigating TOFU’s first-contact vulnerability:
+mitigating TOFU's first-contact vulnerability:
 
 ```kotlin
 val safetyNumber = mesh.peerFingerprint(peerIdHex)
@@ -407,7 +390,7 @@ if (safetyNumber != null) {
 ```
 
 The 12-digit numeric string is symmetric (both sides compute the same
-number) and derived from SHA-256 of both peers’ public keys.
+number) and derived from SHA-256 of both peers' public keys.
 
 ### Traffic Analysis Resistance
 
@@ -429,7 +412,12 @@ See [Threat Model](threat-model.md) for the full security analysis.
 
 ## Diagnostics & Monitoring
 
-### Real-Time Diagnostic Events
+MeshLink emits 22 diagnostic event codes for real-time observability. See
+[How to Monitor & Alert](how-to-monitor.md) for complete setup — diagnostic
+event collection, health snapshots, threshold-based alerting, memory
+management, and incident response playbooks.
+
+Quick start — collect diagnostic events:
 
 ```kotlin
 launch {
@@ -439,106 +427,8 @@ launch {
 }
 ```
 
-See [API Reference § Diagnostics](api-reference.md#diagnostics) for
-`DiagnosticEvent` fields and the complete list of 22 diagnostic codes.
-
-### Mesh Health Snapshots
-
-```kotlin
-val health = mesh.meshHealth()
-println("Peers: ${health.connectedPeers}/${health.reachablePeers}, Buffer: ${health.bufferUtilizationPercent}%")
-
-launch {
-    mesh.meshHealthFlow.collect { health -> updateDashboard(health) }
-}
-```
-
-See [API Reference § MeshHealthSnapshot](api-reference.md#meshhealthsnapshot)
-for the full field list.
-
-### Memory Management
-
-```kotlin
-mesh.sweep(currentlySeenPeerIds)                     // Remove unseen peers
-mesh.sweepStaleTransfers(maxAgeMillis = 60_000L)     // Clean up stale transfers
-mesh.sweepStaleReassemblies(maxAgeMillis = 60_000L)  // Clean up stale reassembly buffers
-mesh.sweepExpiredPendingMessages()                   // Remove expired pending messages
-mesh.shedMemoryPressure()                            // Emergency memory pressure relief
-```
-
-### Monitoring & Alerting Guidance
-
-MeshLink emits 22 diagnostic codes via `diagnosticEvents`. The table below
-classifies them by recommended alert action for production deployments.
-
-#### Alert Immediately (CRITICAL)
-
-| Code | Meaning | Recommended Action |
-|------|---------|--------------------|
-| `DUPLICATE_IDENTITY` | Two peers share the same key hash — possible Sybil attack or key collision | Log peer IDs, alert operator, consider blacklisting if persistent |
-| `BLE_STACK_UNRESPONSIVE` | Platform BLE stack is not responding | Restart BLE subsystem; if recurring, restart the app |
-| `DECRYPTION_FAILED` | E2E or hop-by-hop decryption failed — possible tampering or key mismatch | Log sender ID; if sustained from one peer, investigate key compromise |
-
-#### Alert on Threshold (WARNING)
-
-| Code | Threshold | Meaning |
-|------|-----------|--------|
-| `REPLAY_REJECTED` | > 10/min from one sender | Possible replay attack or severely reordered transport |
-| `RATE_LIMIT_HIT` | > 5/min | A peer or the local node is being rate-limited — may indicate flood |
-| `BUFFER_PRESSURE` | Any occurrence | Outbound buffer is near capacity — messages may be dropped |
-| `MEMORY_PRESSURE` | Any occurrence | Memory shedding was triggered — mesh is under resource stress |
-| `NEXTHOP_UNRELIABLE` | > 3 in 5 min | A route's next hop is failing frequently — route may be stale |
-| `LOOP_DETECTED` | Any occurrence | A routing loop was detected and the message was dropped |
-| `HOP_LIMIT_EXCEEDED` | > 5/min | Messages are being dropped at the hop limit — mesh may be too deep |
-
-#### Log Only (INFO)
-
-| Code | Purpose |
-|------|--------|
-| `ROUTE_CHANGED` | Routing table updated — normal during topology changes |
-| `PEER_PRESENCE_EVICTED` | Stale peer removed from presence table |
-| `TRANSPORT_MODE_CHANGED` | Switched between GATT and L2CAP |
-| `L2CAP_FALLBACK` | L2CAP channel failed, fell back to GATT |
-| `GOSSIP_TRAFFIC_REPORT` | Periodic routing traffic statistics |
-| `HANDSHAKE_EVENT` | Noise XX handshake started/completed/failed |
-| `LATE_DELIVERY_ACK` | Delivery ACK arrived after transfer was already completed |
-| `SEND_FAILED` | A send operation failed (already reported via `Result`) |
-| `DELIVERY_TIMEOUT` | Delivery confirmation not received within timeout |
-| `APP_ID_REJECTED` | Message rejected due to app ID mismatch |
-| `UNKNOWN_MESSAGE_TYPE` | Received an unrecognized wire message type |
-| `MALFORMED_DATA` | Received a message that failed wire format parsing |
-
-#### Example: Threshold-Based Alerting
-
-```kotlin
-val recentCounts = mutableMapOf<DiagnosticCode, Int>()
-
-launch {
-    mesh.diagnosticEvents.collect { event ->
-        when (event.severity) {
-            Severity.ERROR, Severity.FATAL -> sendAlert(event)
-            Severity.WARN -> {
-                val count = recentCounts.merge(event.code, 1) { a, _ -> a + 1 } ?: 1
-                if (count > thresholdFor(event.code)) sendAlert(event)
-            }
-            else -> log(event)
-        }
-    }
-}
-```
-
-### Incident Response
-
-When diagnostic alerts fire in production, use the following triage guide:
-
-| Scenario | Symptoms | Response |
-|----------|----------|----------|
-| **Sybil attack** | `DUPLICATE_IDENTITY` sustained from multiple addresses | Rotate your identity (`rotateIdentity()`), alert users to verify peer fingerprints via `peerFingerprint()` |
-| **Replay flood** | `REPLAY_REJECTED` burst from one peer ID | The replay guard is working — no data is compromised. If the peer is legitimate, they may have a stale counter (app restart). Monitor for resolution. |
-| **BLE stack hang** | `BLE_STACK_UNRESPONSIVE` followed by no peer events | Call `stop()` then `start()` to reset the BLE stack. On Android, the platform may require a Bluetooth toggle. |
-| **Route blackhole** | `NEXTHOP_UNRELIABLE` + messages not arriving | Check `meshHealth()` for `reachablePeers`. Routes self-heal via Babel; if persistent, the next-hop peer may have left the mesh. |
-| **Memory exhaustion** | `MEMORY_PRESSURE` + `BUFFER_PRESSURE` | Call `shedMemoryPressure()`, increase `bufferCapacity` in config, or reduce `maxMessageSize`. Consider lowering `relayQueueCapacity` if relaying is heavy. |
-| **Key compromise suspected** | Unexpected `KeyChangeEvent` for a known peer | Verify the peer's identity out-of-band using `peerFingerprint()`. In `STRICT` trust mode, call `repinKey()` only after verification. |
+See [API Reference § DiagnosticCode](api-reference.md#diagnosticcode) for the
+complete code table with alert severity classifications.
 
 ---
 
@@ -567,46 +457,11 @@ for the full 6-state lifecycle and transition rules.
 
 ## Best Practices
 
-### General
+For production deployment guidance covering performance tuning, security
+hardening, and resource management, see
+[Best Practices](best-practices.md).
 
-- **Validate config** — call `config.validate()` during development.
-- **Collect all flows** — launch collectors for `messages`, `peers`,
-  `transferFailures`, and `diagnosticEvents` before calling `start()`.
-- **Use presets** — start with a preset and override only what you need.
-
-### Performance
-
-- **Set `maxHops` realistically** — limit to 3–5 for chat apps.
-- **Tune route cache TTL** — increase for stable meshes, decrease for mobile.
-- **Report battery state** — call `updateBattery()` on battery change
-  broadcasts so MeshLink can adapt automatically.
-- **Sweep periodically** — call `sweepStaleTransfers()` and
-  `sweepStaleReassemblies()` on a timer (e.g., every 30–60 s).
-
-### Security
-
-- **Always provide a `CryptoProvider`** in production. Without it, `start()`
-  fails by default (`requireEncryption = true`).
-- **Use `TrustMode.STRICT`** for high-security deployments. Default
-  `SOFT_REPIN` prioritizes usability for casual apps.
-- **Verify peers on first contact** — call `peerFingerprint()` and display
-  the 12-digit safety number for out-of-band comparison.
-- **Monitor `keyChanges`** — alert users when a peer's key changes unexpectedly.
-- **Enable padding** — set `paddingBlockSize = 64` in privacy-sensitive
-  deployments to defeat size-based traffic analysis.
-- **Tune rate limiting** — adjust for your use case; set to `0` to disable.
-- **Use `cryptoDispatcher = Dispatchers.Default`** in production to offload
-  Noise K seal/unseal to a background thread pool.
-
-### Resource Management
-
-- **Set `pendingMessageTtlMillis`** — prevents unbounded growth of the pending
-  message queue.
-- **Monitor `bufferUtilizationPercent`** — react before hitting capacity.
-- **Handle `BUFFER_PRESSURE` diagnostics** — shed load or pause sending when
-  buffer is above 80%.
-- **Configure `circuitBreakerMaxFailures`** — automatically stop sending to
-  persistently failing peers.
+---
 
 ## Platform-Specific Notes
 

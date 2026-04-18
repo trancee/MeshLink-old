@@ -134,7 +134,7 @@ MeshLink/
 
 ## Documentation
 
-[Tutorial](docs/tutorial.md) · [Integration Guide](docs/integration-guide.md) · [Design](docs/design.md) · [Wire Format Spec](docs/wire-format-spec.md) · [API Reference](docs/api-reference.md) · [Threat Model](docs/threat-model.md) · [Diagrams](docs/diagrams.md)
+[Tutorial](docs/tutorial.md) · [Integration Guide](docs/integration-guide.md) · [How to Monitor](docs/how-to-monitor.md) · [Best Practices](docs/best-practices.md) · [Design](docs/design.md) · [Wire Format Spec](docs/wire-format-spec.md) · [API Reference](docs/api-reference.md) · [Threat Model](docs/threat-model.md) · [Diagrams](docs/diagrams.md)
 
 ## Building
 
