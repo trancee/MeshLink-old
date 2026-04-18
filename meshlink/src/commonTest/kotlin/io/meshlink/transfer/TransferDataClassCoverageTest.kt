@@ -148,4 +148,140 @@ class TransferDataClassCoverageTest {
         assertEquals(-1, status.ackSeq) // No valid chunks recorded
         assertEquals(0uL, status.sackBitmask)
     }
+
+    // ── Additional Transfer Data Classes Coverage ──
+
+    @Test fun testOutboundInfoEquals() {
+        val messageId1 = ByteArray(16) { 1 }
+        val messageId2 = ByteArray(16) { 2 }
+
+        val a = OutboundInfo(messageId1, isComplete = true, isFailed = false)
+        val b = OutboundInfo(messageId1.copyOf(), isComplete = true, isFailed = false) // same values
+        val c = OutboundInfo(messageId2, isComplete = true, isFailed = false) // different messageId
+        val d = OutboundInfo(messageId1, isComplete = false, isFailed = false) // different isComplete
+        val e = OutboundInfo(messageId1, isComplete = true, isFailed = true) // different isFailed
+
+        // Test equals branches
+        assertTrue(a == a) // same reference
+        assertTrue(a == b) // same values
+        assertFalse(a == c) // different messageId
+        assertFalse(a == d) // different isComplete
+        assertFalse(a == e) // different isFailed
+        assertFalse(a.equals(null)) // null
+        assertFalse(a.equals("string")) // different type
+
+        // Test hashCode consistency
+        assertEquals(a.hashCode(), b.hashCode())
+    }
+
+    @Test fun testOutboundHandleEquals() {
+        val messageId1 = ByteArray(16) { 1 }
+        val messageId2 = ByteArray(16) { 2 }
+        val chunks1 = listOf(
+            ChunkData(0, 3, byteArrayOf(1, 2, 3)),
+            ChunkData(1, 3, byteArrayOf(4, 5, 6))
+        )
+        val chunks2 = listOf(
+            ChunkData(0, 2, byteArrayOf(7, 8, 9))
+        )
+
+        val a = OutboundHandle(messageId1, chunks1, 3)
+        val b = OutboundHandle(messageId1.copyOf(), chunks1, 3) // same values
+        val c = OutboundHandle(messageId2, chunks1, 3) // different messageId
+        val d = OutboundHandle(messageId1, chunks2, 3) // different chunks
+        val e = OutboundHandle(messageId1, chunks1, 5) // different totalChunks
+
+        // Test equals branches
+        assertTrue(a == a) // same reference
+        assertTrue(a == b) // same values
+        assertFalse(a == c) // different messageId
+        assertFalse(a == d) // different chunks
+        assertFalse(a == e) // different totalChunks
+        assertFalse(a.equals(null)) // null
+        assertFalse(a.equals("string")) // different type
+
+        // Test hashCode consistency
+        assertEquals(a.hashCode(), b.hashCode())
+    }
+
+    @Test fun testChunkAcceptResultMessageCompleteEquals() {
+        val payload1 = ByteArray(20) { 1 }
+        val payload2 = ByteArray(20) { 2 }
+
+        val a = ChunkAcceptResult.MessageComplete(ackSeq = 5, sackBitmask = 0xABCDu, reassembledPayload = payload1)
+        val b = ChunkAcceptResult.MessageComplete(ackSeq = 5, sackBitmask = 0xABCDu, reassembledPayload = payload1.copyOf()) // same values
+        val c = ChunkAcceptResult.MessageComplete(ackSeq = 6, sackBitmask = 0xABCDu, reassembledPayload = payload1) // different ackSeq
+        val d = ChunkAcceptResult.MessageComplete(ackSeq = 5, sackBitmask = 0x1234u, reassembledPayload = payload1) // different sackBitmask
+        val e = ChunkAcceptResult.MessageComplete(ackSeq = 5, sackBitmask = 0xABCDu, reassembledPayload = payload2) // different payload
+
+        // Test equals branches
+        assertTrue(a == a) // same reference
+        assertTrue(a == b) // same values
+        assertFalse(a == c) // different ackSeq
+        assertFalse(a == d) // different sackBitmask
+        assertFalse(a == e) // different reassembledPayload
+        assertFalse(a.equals(null)) // null
+        assertFalse(a.equals("string")) // different type
+
+        // Test against other sealed variants
+        val ack = ChunkAcceptResult.Ack(5, 0xABCDu)
+        val rejected = ChunkAcceptResult.Rejected
+        assertFalse(a.equals(ack))
+        assertFalse(a.equals(rejected))
+
+        // Test hashCode consistency
+        assertEquals(a.hashCode(), b.hashCode())
+    }
+
+    @Test fun testChunkDataEquals() {
+        val payload1 = ByteArray(10) { 1 }
+        val payload2 = ByteArray(10) { 2 }
+
+        val a = ChunkData(seqNum = 3, totalChunks = 10, payload = payload1)
+        val b = ChunkData(seqNum = 3, totalChunks = 10, payload = payload1.copyOf()) // same values
+        val c = ChunkData(seqNum = 4, totalChunks = 10, payload = payload1) // different seqNum
+        val d = ChunkData(seqNum = 3, totalChunks = 11, payload = payload1) // different totalChunks
+        val e = ChunkData(seqNum = 3, totalChunks = 10, payload = payload2) // different payload
+
+        // Test equals branches
+        assertTrue(a == a) // same reference
+        assertTrue(a == b) // same values
+        assertFalse(a == c) // different seqNum
+        assertFalse(a == d) // different totalChunks
+        assertFalse(a == e) // different payload
+        assertFalse(a.equals(null)) // null
+        assertFalse(a.equals("string")) // different type
+
+        // Test hashCode consistency
+        assertEquals(a.hashCode(), b.hashCode())
+    }
+
+    @Test fun testTransferUpdateCompleteEquals() {
+        val messageId1 = ByteArray(16) { 1 }
+        val messageId2 = ByteArray(16) { 2 }
+
+        val a = TransferUpdate.Complete(messageId = messageId1, ackedCount = 5, totalChunks = 10)
+        val b = TransferUpdate.Complete(messageId = messageId1.copyOf(), ackedCount = 5, totalChunks = 10) // same values
+        val c = TransferUpdate.Complete(messageId = messageId2, ackedCount = 5, totalChunks = 10) // different messageId
+        val d = TransferUpdate.Complete(messageId = messageId1, ackedCount = 6, totalChunks = 10) // different ackedCount
+        val e = TransferUpdate.Complete(messageId = messageId1, ackedCount = 5, totalChunks = 11) // different totalChunks
+
+        // Test equals branches
+        assertTrue(a == a) // same reference
+        assertTrue(a == b) // same values
+        assertFalse(a == c) // different messageId
+        assertFalse(a == d) // different ackedCount
+        assertFalse(a == e) // different totalChunks
+        assertFalse(a.equals(null)) // null
+        assertFalse(a.equals("string")) // different type
+
+        // Test against other sealed variants
+        val progress = TransferUpdate.Progress(ackedCount = 5, totalChunks = 10, chunksToSend = emptyList())
+        val unknown = TransferUpdate.Unknown
+        assertFalse(a.equals(progress))
+        assertFalse(a.equals(unknown))
+
+        // Test hashCode consistency
+        assertEquals(a.hashCode(), b.hashCode())
+    }
 }
