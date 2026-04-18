@@ -49,6 +49,8 @@
 
 # Test
 
+> do a code coverage gap analysis and improve the tests to achieve 100% code coverage overall
+
 > /skill:coverage-analysis
 
 # Security
