@@ -40,6 +40,28 @@ internal object WycheproofLoader {
         val result: String,
     )
 
+    data class HmacTest(
+        val tcId: Int,
+        val comment: String,
+        val key: ByteArray,
+        val msg: ByteArray,
+        val tag: ByteArray,
+        val result: String,
+        val tagSize: Int,
+    )
+
+    data class HkdfTest(
+        val tcId: Int,
+        val comment: String,
+        val ikm: ByteArray,
+        val salt: ByteArray,
+        val info: ByteArray,
+        val size: Int,
+        val okm: ByteArray,
+        val result: String,
+        val flags: List<String>,
+    )
+
     fun loadChaChaTests(json: String): List<ChaChaTest> {
         val tests = mutableListOf<ChaChaTest>()
         val groups = extractArrayBlocks(json, "tests")
@@ -102,6 +124,57 @@ internal object WycheproofLoader {
                             msg = hexToBytes(extractString(testBlock, "msg")),
                             sig = hexToBytes(extractString(testBlock, "sig")),
                             result = extractString(testBlock, "result"),
+                        )
+                    )
+                }
+            }
+        }
+        return tests
+    }
+
+    fun loadHmacTests(json: String): List<HmacTest> {
+        val tests = mutableListOf<HmacTest>()
+        val groupBlocks = extractGroupBlocks(json)
+        for (groupBlock in groupBlocks) {
+            val tagSize = extractInt(groupBlock, "tagSize")
+            val testsBlocks = extractArrayBlocks(groupBlock, "tests")
+            for (testArray in testsBlocks) {
+                for (testBlock in extractObjectBlocks(testArray)) {
+                    tests.add(
+                        HmacTest(
+                            tcId = extractInt(testBlock, "tcId"),
+                            comment = extractString(testBlock, "comment"),
+                            key = hexToBytes(extractString(testBlock, "key")),
+                            msg = hexToBytes(extractString(testBlock, "msg")),
+                            tag = hexToBytes(extractString(testBlock, "tag")),
+                            result = extractString(testBlock, "result"),
+                            tagSize = tagSize,
+                        )
+                    )
+                }
+            }
+        }
+        return tests
+    }
+
+    fun loadHkdfTests(json: String): List<HkdfTest> {
+        val tests = mutableListOf<HkdfTest>()
+        val groupBlocks = extractGroupBlocks(json)
+        for (groupBlock in groupBlocks) {
+            val testsBlocks = extractArrayBlocks(groupBlock, "tests")
+            for (testArray in testsBlocks) {
+                for (testBlock in extractObjectBlocks(testArray)) {
+                    tests.add(
+                        HkdfTest(
+                            tcId = extractInt(testBlock, "tcId"),
+                            comment = extractString(testBlock, "comment"),
+                            ikm = hexToBytes(extractString(testBlock, "ikm")),
+                            salt = hexToBytes(extractString(testBlock, "salt")),
+                            info = hexToBytes(extractString(testBlock, "info")),
+                            size = extractInt(testBlock, "size"),
+                            okm = hexToBytes(extractString(testBlock, "okm")),
+                            result = extractString(testBlock, "result"),
+                            flags = extractStringArray(testBlock, "flags"),
                         )
                     )
                 }

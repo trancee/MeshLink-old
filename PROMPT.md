@@ -49,6 +49,8 @@
 
 > make sure the security-related data classes use constant time equals
 
+> /skill:wycheproof-crypto-test-vectors analyze the codebase and find all the algorithms that are used, then add the test vectors to validate their implementation
+
 > /skill:security-review
  ### Step 1: Scope Resolution
  ### Step 2: Dependency Audit
