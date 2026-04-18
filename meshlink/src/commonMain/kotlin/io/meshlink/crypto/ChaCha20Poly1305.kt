@@ -107,10 +107,40 @@ internal object ChaCha20Poly1305 {
         data: ByteArray,
     ): ByteArray {
         val result = ByteArray(data.size)
+        // Pre-allocate arrays to eliminate per-block allocations
+        val state = IntArray(16)
+        val working = IntArray(16)
+        val keystream = ByteArray(64)
         var counter = initialCounter
         var offset = 0
+
         while (offset < data.size) {
-            val keystream = chacha20Block(key, counter, nonce)
+            // Inline ChaCha20 block generation to reuse arrays
+            // Constants: "expand 32-byte k"
+            state[0] = 0x61707865
+            state[1] = 0x3320646e
+            state[2] = 0x79622d32
+            state[3] = 0x6b206574
+            for (i in 0..7) state[4 + i] = leToInt(key, i * 4)
+            state[12] = counter
+            for (i in 0..2) state[13 + i] = leToInt(nonce, i * 4)
+
+            state.copyInto(working)
+            repeat(10) {
+                // Column rounds
+                quarterRound(working, 0, 4, 8, 12)
+                quarterRound(working, 1, 5, 9, 13)
+                quarterRound(working, 2, 6, 10, 14)
+                quarterRound(working, 3, 7, 11, 15)
+                // Diagonal rounds
+                quarterRound(working, 0, 5, 10, 15)
+                quarterRound(working, 1, 6, 11, 12)
+                quarterRound(working, 2, 7, 8, 13)
+                quarterRound(working, 3, 4, 9, 14)
+            }
+
+            for (i in 0..15) intToLE(working[i] + state[i], keystream, i * 4)
+
             val len = minOf(64, data.size - offset)
             for (i in 0 until len) {
                 result[offset + i] = (data[offset + i].toInt() xor keystream[i].toInt()).toByte()

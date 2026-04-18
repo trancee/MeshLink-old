@@ -1,3 +1,5 @@
+> never use the `anthropic` provider, only use models from the `github-copilot` provider when spawning subagents
+
 # Plan
 
 > /double-check-plan
@@ -40,6 +42,10 @@
  Step 10: Hand Off — STOP 
 
 `proceed` multiple times until satisfactory
+
+# Optimization
+
+> analyze the Pure Kotlin crypto implementation, create benchmarks, and optimize for maximum speed
 
 # Test
 

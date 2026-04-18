@@ -7,29 +7,81 @@ package io.meshlink.crypto
 internal object Sha256 {
 
     fun hash(data: ByteArray): ByteArray {
-        // Pre-processing: add padding
-        val ml = data.size.toLong() * 8 // message length in bits
-        // pad to 448 mod 512 bits (56 mod 64 bytes)
-        val padLen = (56 - (data.size + 1) % 64 + 64) % 64 + 1
-        val padded = ByteArray(data.size + padLen + 8)
-        data.copyInto(padded)
-        padded[data.size] = 0x80.toByte()
-        // Append 64-bit length (big-endian)
-        for (i in 0..7) {
-            padded[padded.size - 8 + i] = (ml shr (56 - i * 8)).toByte()
+        val digest = Digest()
+        digest.update(data)
+        return digest.finish()
+    }
+
+    /**
+     * Streaming SHA-256 digest for incremental hashing.
+     * Eliminates the need for large intermediate concatenations in HMAC.
+     */
+    internal class Digest {
+        private val h = IV.copyOf()
+        private val w = IntArray(64) // Reused across blocks
+        private val buffer = ByteArray(64)
+        private var bufferLen = 0
+        private var totalLen = 0L
+
+        fun update(data: ByteArray, offset: Int = 0, length: Int = data.size - offset) {
+            var remaining = length
+            var dataOffset = offset
+
+            while (remaining > 0) {
+                val toCopy = minOf(remaining, 64 - bufferLen)
+                data.copyInto(buffer, bufferLen, dataOffset, dataOffset + toCopy)
+                bufferLen += toCopy
+                dataOffset += toCopy
+                remaining -= toCopy
+                totalLen += toCopy
+
+                if (bufferLen == 64) {
+                    processBlock(buffer, 0)
+                    bufferLen = 0
+                }
+            }
         }
 
-        val h = IV.copyOf()
-        val w = IntArray(64)
+        fun finish(): ByteArray {
+            // Add padding: 0x80 byte followed by zeros
+            buffer[bufferLen] = 0x80.toByte()
+            bufferLen++
 
-        for (blockStart in padded.indices step 64) {
+            // If no room for 8-byte length, process this block and start new one
+            if (bufferLen > 56) {
+                buffer.fill(0, bufferLen)
+                processBlock(buffer, 0)
+                buffer.fill(0)
+                bufferLen = 0
+            }
+
+            // Pad to 56 bytes and append 64-bit length in bits (big-endian)
+            buffer.fill(0, bufferLen, 56)
+            val bitLen = totalLen * 8
+            for (i in 0..7) {
+                buffer[56 + i] = (bitLen shr (56 - i * 8)).toByte()
+            }
+            processBlock(buffer, 0)
+
+            // Generate final digest
+            val result = ByteArray(32)
+            for (i in 0..7) {
+                result[i * 4] = (h[i] shr 24).toByte()
+                result[i * 4 + 1] = (h[i] shr 16).toByte()
+                result[i * 4 + 2] = (h[i] shr 8).toByte()
+                result[i * 4 + 3] = h[i].toByte()
+            }
+            return result
+        }
+
+        private fun processBlock(data: ByteArray, offset: Int) {
             // Parse block into 16 32-bit words
             for (j in 0..15) {
-                val off = blockStart + j * 4
-                w[j] = ((padded[off].toInt() and 0xff) shl 24) or
-                    ((padded[off + 1].toInt() and 0xff) shl 16) or
-                    ((padded[off + 2].toInt() and 0xff) shl 8) or
-                    (padded[off + 3].toInt() and 0xff)
+                val off = offset + j * 4
+                w[j] = ((data[off].toInt() and 0xff) shl 24) or
+                    ((data[off + 1].toInt() and 0xff) shl 16) or
+                    ((data[off + 2].toInt() and 0xff) shl 8) or
+                    (data[off + 3].toInt() and 0xff)
             }
             // Extend to 64 words
             for (j in 16..63) {
@@ -74,15 +126,6 @@ internal object Sha256 {
             h[6] += g
             h[7] += hh
         }
-
-        val digest = ByteArray(32)
-        for (i in 0..7) {
-            digest[i * 4] = (h[i] shr 24).toByte()
-            digest[i * 4 + 1] = (h[i] shr 16).toByte()
-            digest[i * 4 + 2] = (h[i] shr 8).toByte()
-            digest[i * 4 + 3] = h[i].toByte()
-        }
-        return digest
     }
 
     private fun Int.rotateRight(n: Int): Int = (this ushr n) or (this shl (32 - n))
