@@ -33,6 +33,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class MeshEngineTest {
 
     private val localPeer = ByteArray(12) { 0x01 }

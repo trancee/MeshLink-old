@@ -315,31 +315,33 @@ class MeshLink(
         scope?.launch { transport.stopAll() }
     }
 
-    override fun resume() = lifecycleLock.withLock {
-        if (lifecycleState != LifecycleState.PAUSED) return@withLock
-        lifecycleState = LifecycleState.RUNNING
-        val snapshot = c.pauseManager.resume()
-        transport.advertisementServiceData = encodeAdvertisementPayload()
-        val s = scope ?: return
-        if (config.keepaliveIntervalMillis > 0) {
-            val profile = c.powerManager.profile
-            c.scanDutyCycleController.onTimingChanged(profile.scanOnMillis, profile.scanOffMillis)
-            c.scanDutyCycleController.start(s)
-            // FIND-15: Re-launch the keepalive loop. pause() causes the old
-            // keepalive coroutine to exit (isActive() returns false for PAUSED).
-            // Without re-launching, no Hello/Update/Keepalive messages are sent
-            // and routes expire, silently degrading the mesh.
-            s.launch {
-                c.routeCoordinator.runKeepaliveLoop { lifecycleState == LifecycleState.RUNNING }
+    override fun resume() {
+        lifecycleLock.withLock {
+            if (lifecycleState != LifecycleState.PAUSED) return@withLock
+            lifecycleState = LifecycleState.RUNNING
+            val snapshot = c.pauseManager.resume()
+            transport.advertisementServiceData = encodeAdvertisementPayload()
+            val s = scope ?: return
+            if (config.keepaliveIntervalMillis > 0) {
+                val profile = c.powerManager.profile
+                c.scanDutyCycleController.onTimingChanged(profile.scanOnMillis, profile.scanOffMillis)
+                c.scanDutyCycleController.start(s)
+                // FIND-15: Re-launch the keepalive loop. pause() causes the old
+                // keepalive coroutine to exit (isActive() returns false for PAUSED).
+                // Without re-launching, no Hello/Update/Keepalive messages are sent
+                // and routes expire, silently degrading the mesh.
+                s.launch {
+                    c.routeCoordinator.runKeepaliveLoop { lifecycleState == LifecycleState.RUNNING }
+                }
+            } else {
+                s.launch { transport.startAdvertisingAndScanning() }
             }
-        } else {
-            s.launch { transport.startAdvertisingAndScanning() }
-        }
-        for (send in snapshot.pendingSends) {
-            c.meshEngine.send(s, send.recipient, send.payload)
-        }
-        for (relay in snapshot.pendingRelays) {
-            s.launch { c.transportSender.sendFrame(relay.nextHop, relay.frame) }
+            for (send in snapshot.pendingSends) {
+                c.meshEngine.send(s, send.recipient, send.payload)
+            }
+            for (relay in snapshot.pendingRelays) {
+                s.launch { c.transportSender.sendFrame(relay.nextHop, relay.frame) }
+            }
         }
     }
 

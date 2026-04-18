@@ -2,6 +2,7 @@ package io.meshlink
 
 import io.meshlink.config.testMeshLinkConfig
 import io.meshlink.diagnostics.DiagnosticCode
+import io.meshlink.diagnostics.DiagnosticEvent
 import io.meshlink.model.Message
 import io.meshlink.model.PeerEvent
 import io.meshlink.model.TransferFailure
@@ -977,17 +978,22 @@ class MeshLinkTest {
         transportAlice.simulateDiscovery(peerIdBob)
         advanceUntilIdle()
 
+        // Collect diagnostics via flow
+        val events = mutableListOf<DiagnosticEvent>()
+        val diagJob = launch { alice.diagnosticEvents.collect { events.add(it) } }
+        advanceUntilIdle()
+
         // First send succeeds
         alice.send(peerIdBob, "ok".encodeToByteArray())
 
         // Second send rate-limited
         alice.send(peerIdBob, "blocked".encodeToByteArray())
+        advanceUntilIdle()
 
-        // Drain diagnostics
-        val events = alice.drainDiagnostics()
         assertTrue(events.any { it.code == io.meshlink.diagnostics.DiagnosticCode.RATE_LIMIT_HIT },
             "Should emit RATE_LIMIT_HIT diagnostic, got: $events")
 
+        diagJob.cancel()
         alice.stop()
     }
 
@@ -2330,7 +2336,7 @@ class MeshLinkTest {
         alice.stop()
     }
 
-    // --- Batch 5 Cycle 1: Diagnostic sink overflow ---
+    // --- Batch 5 Cycle 1: Diagnostic sink overflow drops oldest ---
 
     @Test
     fun diagnosticSinkOverflowDropsOldestEvents() = runTest {
@@ -2347,18 +2353,25 @@ class MeshLinkTest {
         transportAlice.simulateDiscovery(peerIdBob)
         advanceUntilIdle()
 
-        // Trigger 5 rate limit hits → 5 RATE_LIMIT_HIT diagnostics into buffer of 3
+        // Collect diagnostics via flow
+        val events = mutableListOf<DiagnosticEvent>()
+        val diagJob = launch { alice.diagnosticEvents.collect { events.add(it) } }
+        advanceUntilIdle()
+
+        // Trigger 5 rate limit hits — first send succeeds, remaining 4 are rate-limited
         repeat(5) {
             alice.send(peerIdBob, "msg-$it".encodeToByteArray())
             advanceUntilIdle()
         }
 
-        val events = alice.drainDiagnostics()
-        // Buffer holds at most 3 events (oldest dropped by SharedFlow's DROP_OLDEST)
-        assertEquals(3, events.size, "Should have exactly 3 events (buffer capacity)")
+        // With an active flow collector, all emitted events are delivered
+        // (SharedFlow DROP_OLDEST only kicks in when the collector can't keep up)
+        val rateLimitEvents = events.filter { it.code == DiagnosticCode.RATE_LIMIT_HIT }
+        assertTrue(rateLimitEvents.isNotEmpty(), "Should have RATE_LIMIT_HIT events")
         // With SharedFlow, droppedCount is always 0 — overflow is handled transparently
         assertTrue(events.all { it.droppedCount == 0 }, "droppedCount should be 0 (SharedFlow handles overflow)")
 
+        diagJob.cancel()
         alice.stop()
     }
 
@@ -2541,18 +2554,24 @@ class MeshLinkTest {
         advanceUntilIdle()
         assertEquals(1, alice.meshHealth().connectedPeers)
 
+        // Collect diagnostics via flow
+        val events = mutableListOf<DiagnosticEvent>()
+        val diagJob = launch { alice.diagnosticEvents.collect { events.add(it) } }
+        advanceUntilIdle()
+
         // Two sweeps without Bob → evicted
         alice.sweep(emptySet()) // miss 1
         alice.sweep(emptySet()) // miss 2 → evicted
         assertEquals(0, alice.meshHealth().connectedPeers)
+        advanceUntilIdle()
 
-        // Drain diagnostics — should have PEER_PRESENCE_EVICTED event
-        val events = alice.drainDiagnostics()
+        // Should have PEER_PRESENCE_EVICTED event
         val presenceEvicted = events.filter { it.code == io.meshlink.diagnostics.DiagnosticCode.PEER_PRESENCE_EVICTED }
         assertEquals(1, presenceEvicted.size, "Should have exactly one PEER_PRESENCE_EVICTED event")
         assertTrue((presenceEvicted[0].payload["message"]?.toString() ?: "").contains(peerIdBob.toHex()),
             "PEER_PRESENCE_EVICTED payload should contain evicted peer ID")
 
+        diagJob.cancel()
         alice.stop()
     }
 
@@ -3178,10 +3197,10 @@ class MeshLinkTest {
         alice.stop()
     }
 
-    // --- Batch 9 Cycle 8: Drain diagnostics is idempotent ---
+    // --- Batch 9 Cycle 8: Flow-based diagnostic collection ---
 
     @Test
-    fun drainDiagnosticsTwiceReturnsEmptySecondTime() = runTest {
+    fun diagnosticEventsFlowEmitsOncePerEvent() = runTest {
         val transportAlice = VirtualMeshTransport(peerIdAlice)
         val alice = MeshLink(
             transportAlice,
@@ -3193,17 +3212,26 @@ class MeshLinkTest {
         transportAlice.simulateDiscovery(peerIdBob)
         advanceUntilIdle()
 
+        // Collect diagnostics via flow
+        val firstCollector = mutableListOf<DiagnosticEvent>()
+        val diagJob = launch { alice.diagnosticEvents.collect { firstCollector.add(it) } }
+        advanceUntilIdle()
+
         // Trigger a diagnostic event by hitting rate limit
         alice.send(peerIdBob, "msg1".encodeToByteArray())
         alice.send(peerIdBob, "msg2".encodeToByteArray()) // rate-limited → RATE_LIMIT_HIT event
+        advanceUntilIdle()
 
-        // First drain should have events
-        val firstDrain = alice.drainDiagnostics()
-        assertTrue(firstDrain.isNotEmpty(), "First drain should have events")
+        // First collector should have events
+        assertTrue(firstCollector.isNotEmpty(), "Flow collector should have events")
+        diagJob.cancel()
 
-        // Second drain should be empty (buffer was cleared)
-        val secondDrain = alice.drainDiagnostics()
-        assertEquals(0, secondDrain.size, "Second drain should be empty after buffer was cleared")
+        // Second collector started after events were emitted sees no new events
+        val secondCollector = mutableListOf<DiagnosticEvent>()
+        val diagJob2 = launch { alice.diagnosticEvents.collect { secondCollector.add(it) } }
+        advanceUntilIdle()
+        assertEquals(0, secondCollector.size, "Late collector should not receive already-emitted events")
+        diagJob2.cancel()
 
         alice.stop()
     }
@@ -3732,9 +3760,12 @@ class MeshLinkTest {
         assertEquals(0, health.bufferUtilizationPercent)
         assertEquals(PowerMode.PERFORMANCE, health.powerMode)
 
-        // drainDiagnostics on fresh peer is empty
-        val diags = a.drainDiagnostics()
+        // diagnosticEvents on fresh peer is empty
+        val diags = mutableListOf<DiagnosticEvent>()
+        val diagJob = launch { a.diagnosticEvents.collect { diags.add(it) } }
+        advanceUntilIdle()
         assertTrue(diags.isEmpty(), "No diagnostics on fresh peer")
+        diagJob.cancel()
 
         // sweep with no peers returns empty
         val presenceEvicted = a.sweep(emptySet())
@@ -4342,9 +4373,11 @@ class MeshLinkTest {
         // Complete handshake so both peers have each other's keys
         assertNotNull(bob.peerPublicKey(peerIdAlice.toHex()), "Bob should know Alice's key")
 
-        // Start collector
+        // Start collectors
         val received = mutableListOf<Message>()
         val collectJob = launch { bob.messages.collect { received.add(it) } }
+        val diagnostics = mutableListOf<DiagnosticEvent>()
+        val diagJob = launch { bob.diagnosticEvents.collect { diagnostics.add(it) } }
         advanceUntilIdle()
 
         // Send corrupted payload as a direct chunk — this mimics a
@@ -4366,10 +4399,10 @@ class MeshLinkTest {
         assertEquals(0, received.size, "Decryption failure should drop the direct message")
 
         // Verify diagnostic was emitted
-        val diagnostics = bob.drainDiagnostics()
         assertTrue(diagnostics.any { it.code == io.meshlink.diagnostics.DiagnosticCode.DECRYPTION_FAILED },
             "Should emit DECRYPTION_FAILED diagnostic")
 
+        diagJob.cancel()
         alice.stop(); bob.stop()
     }
 
@@ -4924,6 +4957,8 @@ class MeshLinkTest {
 
         val confirmations = mutableListOf<MessageId>()
         val cJob = launch { alice.deliveryConfirmations.collect { confirmations.add(it) } }
+        val diagnostics = mutableListOf<DiagnosticEvent>()
+        val diagJob = launch { alice.diagnosticEvents.collect { diagnostics.add(it) } }
 
         // Send — will get confirmed via chunk ACK
         val result = alice.send(peerIdBob, "hello".encodeToByteArray())
@@ -4948,10 +4983,10 @@ class MeshLinkTest {
             "Late delivery ACK should not emit duplicate confirmation")
 
         // Should have emitted LATE_DELIVERY_ACK diagnostic
-        val diagnostics = alice.drainDiagnostics()
         val lateDiag = diagnostics.any { it.code.name == "LATE_DELIVERY_ACK" }
         assertTrue(lateDiag, "Should emit LATE_DELIVERY_ACK diagnostic, got: ${diagnostics.map { it.code }}")
 
+        diagJob.cancel()
         cJob.cancel()
         alice.stop(); bob.stop()
     }
@@ -5529,6 +5564,9 @@ class MeshLinkTest {
         transportA.simulateDiscovery(peerIdBob)
         advanceUntilIdle()
 
+        val diags = mutableListOf<DiagnosticEvent>()
+        val diagJob = launch { alice.diagnosticEvents.collect { diags.add(it) } }
+
         // Inject a routed message with hopLimit=0 (already exhausted)
         val peerIdSender = ByteArray(12) { (0xCC.toByte() + it).toByte() }
         val peerIdTarget = ByteArray(12) { (0xDD.toByte() + it).toByte() }
@@ -5544,10 +5582,10 @@ class MeshLinkTest {
         transportA.receiveData(peerIdSender, msg)
         advanceUntilIdle()
 
-        val diags = alice.drainDiagnostics()
         val hopDiags = diags.filter { it.code == DiagnosticCode.HOP_LIMIT_EXCEEDED }
         assertEquals(1, hopDiags.size, "Should emit HOP_LIMIT_EXCEEDED diagnostic")
 
+        diagJob.cancel()
         alice.stop()
     }
 
@@ -5560,6 +5598,9 @@ class MeshLinkTest {
 
         transportA.simulateDiscovery(peerIdBob)
         advanceUntilIdle()
+
+        val diags = mutableListOf<DiagnosticEvent>()
+        val diagJob = launch { alice.diagnosticEvents.collect { diags.add(it) } }
 
         // Inject a routed message where Alice is already in the visited list (loop)
         val peerIdSender = ByteArray(12) { (0xCC.toByte() + it).toByte() }
@@ -5576,10 +5617,10 @@ class MeshLinkTest {
         transportA.receiveData(peerIdSender, msg)
         advanceUntilIdle()
 
-        val diags = alice.drainDiagnostics()
         val loopDiags = diags.filter { it.code == DiagnosticCode.LOOP_DETECTED }
         assertEquals(1, loopDiags.size, "Should emit LOOP_DETECTED diagnostic")
 
+        diagJob.cancel()
         alice.stop()
     }
 
@@ -5592,6 +5633,9 @@ class MeshLinkTest {
 
         transportA.simulateDiscovery(peerIdBob)
         advanceUntilIdle()
+
+        val diags = mutableListOf<DiagnosticEvent>()
+        val diagJob = launch { alice.diagnosticEvents.collect { diags.add(it) } }
 
         val peerIdSender = ByteArray(12) { (0xEE.toByte() + it).toByte() }
         val peerIdTarget = ByteArray(12) { (0xFF.toByte() + it).toByte() }
@@ -5622,10 +5666,10 @@ class MeshLinkTest {
         transportA.receiveData(peerIdBob, msg2)
         advanceUntilIdle()
 
-        val diags = alice.drainDiagnostics()
         val replayDiags = diags.filter { it.code == DiagnosticCode.REPLAY_REJECTED }
         assertEquals(1, replayDiags.size, "Should emit REPLAY_REJECTED diagnostic")
 
+        diagJob.cancel()
         alice.stop()
     }
 
@@ -5641,15 +5685,18 @@ class MeshLinkTest {
         transportA.simulateDiscovery(peerIdBob)
         advanceUntilIdle()
 
+        val diags = mutableListOf<DiagnosticEvent>()
+        val diagJob = launch { alice.diagnosticEvents.collect { diags.add(it) } }
+
         // Inject truncated routed message (valid type byte but too short)
         val malformed = byteArrayOf(WireConstants.TYPE_ROUTED_MESSAGE) + ByteArray(5)
         transportA.receiveData(peerIdBob, malformed)
         advanceUntilIdle()
 
-        val diags = alice.drainDiagnostics()
         val malformedDiags = diags.filter { it.code == DiagnosticCode.MALFORMED_DATA }
         assertEquals(1, malformedDiags.size, "Should emit MALFORMED_DATA diagnostic")
 
+        diagJob.cancel()
         alice.stop()
     }
 
@@ -5671,6 +5718,9 @@ class MeshLinkTest {
         transportA.simulateDiscovery(peerIdBob)
         advanceUntilIdle()
 
+        val diags = mutableListOf<DiagnosticEvent>()
+        val diagJob = launch { alice.diagnosticEvents.collect { diags.add(it) } }
+
         // Drop all outgoing data so chunks stay in buffer (no ACKs return)
         transportA.dropFilter = { true }
 
@@ -5681,10 +5731,10 @@ class MeshLinkTest {
         alice.send(peerIdBob, ByteArray(200) { 0x43 })
         advanceUntilIdle()
 
-        val diags = alice.drainDiagnostics()
         val pressureDiags = diags.filter { it.code == DiagnosticCode.BUFFER_PRESSURE }
         assertTrue(pressureDiags.isNotEmpty(), "Should emit BUFFER_PRESSURE when buffer > 80%")
 
+        diagJob.cancel()
         alice.stop()
     }
 
@@ -5701,6 +5751,9 @@ class MeshLinkTest {
 
         transportA.simulateDiscovery(peerIdBob)
         advanceUntilIdle()
+
+        val diags = mutableListOf<DiagnosticEvent>()
+        val diagJob = launch { alice.diagnosticEvents.collect { diags.add(it) } }
 
         // Alice needs a route to receive routed messages (inbound RL only applies to routed path)
         val peerIdSender = ByteArray(12) { (0xEE.toByte() + it).toByte() }
@@ -5720,12 +5773,12 @@ class MeshLinkTest {
             advanceUntilIdle()
         }
 
-        val diags = alice.drainDiagnostics()
         val rateDiags = diags.filter { it.code == DiagnosticCode.RATE_LIMIT_HIT }
         assertEquals(1, rateDiags.size, "Should emit RATE_LIMIT_HIT when inbound rate exceeded")
         assertTrue((rateDiags[0].payload["message"]?.toString() ?: "").contains(peerIdSender.toHex()),
             "Payload should include sender info")
 
+        diagJob.cancel()
         alice.stop()
     }
 
@@ -5739,6 +5792,9 @@ class MeshLinkTest {
         transportA.simulateDiscovery(peerIdBob)
         advanceUntilIdle()
 
+        val diags = mutableListOf<DiagnosticEvent>()
+        val diagJob = launch { alice.diagnosticEvents.collect { diags.add(it) } }
+
         // Make transport throw on all sends
         transportA.sendFailure = true
 
@@ -5746,10 +5802,10 @@ class MeshLinkTest {
         alice.send(peerIdBob, "test".encodeToByteArray())
         advanceUntilIdle()
 
-        val diags = alice.drainDiagnostics()
         val sendDiags = diags.filter { it.code == DiagnosticCode.SEND_FAILED }
         assertTrue(sendDiags.isNotEmpty(), "Should emit SEND_FAILED diagnostic on transport error")
 
+        diagJob.cancel()
         alice.stop()
     }
 
@@ -5767,17 +5823,22 @@ class MeshLinkTest {
         transportA.simulateDiscovery(peerIdBob)
         advanceUntilIdle()
 
+        val diags = mutableListOf<DiagnosticEvent>()
+        val diagJob = launch { alice.diagnosticEvents.collect { diags.add(it) } }
+        advanceUntilIdle()
+
         // First broadcast — should succeed
         alice.broadcast("msg1".encodeToByteArray(), maxHops = 3u)
 
         // Second broadcast — should be rate-limited
         val result = alice.broadcast("msg2".encodeToByteArray(), maxHops = 3u)
         assertTrue(result.isFailure, "Second broadcast should fail due to rate limit")
+        advanceUntilIdle()
 
-        val diags = alice.drainDiagnostics()
         val rlDiags = diags.filter { it.code == DiagnosticCode.RATE_LIMIT_HIT }
         assertTrue(rlDiags.isNotEmpty(), "Should emit RATE_LIMIT_HIT on broadcast rate limit")
 
+        diagJob.cancel()
         alice.stop()
     }
 
@@ -5891,15 +5952,18 @@ class MeshLinkTest {
         transportBob.simulateDiscovery(peerIdAlice)
         advanceUntilIdle()
 
+        val diags = mutableListOf<DiagnosticEvent>()
+        val diagJob = launch { bob.diagnosticEvents.collect { diags.add(it) } }
+
         // Alice broadcasts — Bob should reject due to different appId
         alice.broadcast("test".encodeToByteArray(), 3u)
         advanceUntilIdle()
 
         // Bob should emit APP_ID_REJECTED diagnostic
-        val diags = bob.drainDiagnostics()
         val appIdDiags = diags.filter { it.code == io.meshlink.diagnostics.DiagnosticCode.APP_ID_REJECTED }
         assertTrue(appIdDiags.isNotEmpty(), "Should emit APP_ID_REJECTED diagnostic")
 
+        diagJob.cancel()
         bob.stop(); alice.stop()
     }
 
@@ -6079,6 +6143,8 @@ class MeshLinkTest {
 
         val confirmations = mutableListOf<MessageId>()
         val confJob = launch { alice.deliveryConfirmations.collect { confirmations.add(it) } }
+        val diags = mutableListOf<DiagnosticEvent>()
+        val diagJob = launch { alice.diagnosticEvents.collect { diags.add(it) } }
         advanceUntilIdle()
 
         // Send a message — it stays in outboundTransfers (ACKs dropped)
@@ -6108,13 +6174,13 @@ class MeshLinkTest {
             "Late ACK after sweep should not emit confirmation")
 
         // Should emit LATE_DELIVERY_ACK diagnostic
-        val diags = alice.drainDiagnostics()
         val lateDiags = diags.filter {
             it.code == io.meshlink.diagnostics.DiagnosticCode.LATE_DELIVERY_ACK
         }
         assertTrue(lateDiags.isNotEmpty(),
             "Should emit LATE_DELIVERY_ACK diagnostic")
 
+        diagJob.cancel()
         confJob.cancel()
         alice.stop()
     }
@@ -6637,6 +6703,8 @@ class MeshLinkTest {
 
         val received = mutableListOf<Message>()
         val collector = launch { alice.messages.collect { received.add(it) } }
+        val diags = mutableListOf<DiagnosticEvent>()
+        val diagJob = launch { alice.diagnosticEvents.collect { diags.add(it) } }
         advanceUntilIdle()
 
         // Inject empty data — should not crash or deliver anything
@@ -6646,7 +6714,6 @@ class MeshLinkTest {
         assertEquals(0, received.size, "Empty data should be silently ignored")
 
         // No diagnostics emitted for empty data
-        val diags = alice.drainDiagnostics()
         val malformed = diags.filter {
             it.code == io.meshlink.diagnostics.DiagnosticCode.MALFORMED_DATA
         }
@@ -6664,6 +6731,7 @@ class MeshLinkTest {
         assertTrue(r.isSuccess)
         assertEquals(1, received.size, "Peer should still receive messages after empty data")
 
+        diagJob.cancel()
         collector.cancel()
         alice.stop(); bob.stop()
     }

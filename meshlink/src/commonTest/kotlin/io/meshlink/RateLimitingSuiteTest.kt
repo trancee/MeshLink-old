@@ -171,6 +171,10 @@ class RateLimitingSuiteTest {
         transport.simulateDiscovery(peerIdBob)
         advanceUntilIdle()
 
+        val diagnostics = mutableListOf<DiagnosticEvent>()
+        val diagJob = launch { alice.diagnosticEvents.collect { diagnostics.add(it) } }
+        advanceUntilIdle()
+
         val messageId = ByteArray(16) { it.toByte() }
         // First 2 NACKs should succeed
         alice.sendNack(peerIdBob, messageId)
@@ -179,14 +183,11 @@ class RateLimitingSuiteTest {
         alice.sendNack(peerIdBob, messageId)
         advanceUntilIdle()
 
-        @Suppress("DEPRECATION")
-        val diagnostics = mutableListOf<DiagnosticEvent>()
-        alice.drainDiagnostics().forEach { diagnostics.add(it) }
-
         val rateLimitEvents = diagnostics.filter {
             it.code == DiagnosticCode.RATE_LIMIT_HIT && (it.payload["message"]?.toString() ?: "").contains("NACK")
         }
         assertTrue(rateLimitEvents.isNotEmpty(), "Should emit RATE_LIMIT_HIT for NACK: $diagnostics")
+        diagJob.cancel()
         alice.stop()
     }
 
@@ -209,6 +210,10 @@ class RateLimitingSuiteTest {
         transport.simulateDiscovery(peerIdBob)
         advanceUntilIdle()
 
+        val diagnostics = mutableListOf<DiagnosticEvent>()
+        val diagJob = launch { alice.diagnosticEvents.collect { diagnostics.add(it) } }
+        advanceUntilIdle()
+
         // Send messages that go through safeSend (broadcasts go to all known peers)
         // Each broadcast generates 1 safeSend call per known peer
         alice.broadcast(byteArrayOf(1), 1u)
@@ -218,14 +223,11 @@ class RateLimitingSuiteTest {
         alice.broadcast(byteArrayOf(4), 1u)
         advanceUntilIdle()
 
-        @Suppress("DEPRECATION")
-        val diagnostics = mutableListOf<DiagnosticEvent>()
-        alice.drainDiagnostics().forEach { diagnostics.add(it) }
-
         val aggregateHits = diagnostics.filter {
             it.code == DiagnosticCode.RATE_LIMIT_HIT && (it.payload["message"]?.toString() ?: "").contains("neighbor aggregate")
         }
         assertTrue(aggregateHits.isNotEmpty(), "Should emit aggregate RATE_LIMIT_HIT: $diagnostics")
+        diagJob.cancel()
         alice.stop()
     }
 
@@ -251,18 +253,19 @@ class RateLimitingSuiteTest {
         transport.simulateDiscovery(peerIdBob)
         advanceUntilIdle()
 
+        // Collect diagnostics
+        val diagnostics = mutableListOf<DiagnosticEvent>()
+        val diagJob = launch { alice.diagnosticEvents.collect { diagnostics.add(it) } }
+        advanceUntilIdle()
+
         // Should be able to send many NACKs without rate limiting
         val messageId = ByteArray(16) { it.toByte() }
         repeat(50) { alice.sendNack(peerIdBob, messageId) }
         advanceUntilIdle()
 
-        // Collect diagnostics
-        @Suppress("DEPRECATION")
-        val diagnostics = mutableListOf<DiagnosticEvent>()
-        alice.drainDiagnostics().forEach { diagnostics.add(it) }
-
         val rateLimitHits = diagnostics.filter { it.code == DiagnosticCode.RATE_LIMIT_HIT }
         assertTrue(rateLimitHits.isEmpty(), "No rate limit hits when disabled: $rateLimitHits")
+        diagJob.cancel()
         alice.stop()
     }
 

@@ -334,7 +334,7 @@ class PeerHandshakeManagerTest {
 
         // Complete the handshake from the winning (initiator) side
         if (aliceYielded) {
-            val bobMsg3 = bobManager.handleIncoming(highId, aliceResponse!!)!!
+            val bobMsg3 = bobManager.handleIncoming(highId, aliceResponse)!!
             aliceManager.handleIncoming(lowId, bobMsg3)
         } else {
             val aliceMsg3 = aliceManager.handleIncoming(lowId, bobResponse!!)!!
