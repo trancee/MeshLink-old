@@ -73,8 +73,7 @@ class MeshLink(
             c.diagnosticSink.emit(
                 DiagnosticCode.SEND_FAILED,
                 Severity.WARN,
-                "callback exception in $label: ${e.message}"
-            )
+            ) { "callback exception in $label: ${e.message}" }
         }
     }
 
@@ -196,8 +195,7 @@ class MeshLink(
             c.diagnosticSink.emit(
                 DiagnosticCode.SEND_FAILED,
                 Severity.ERROR,
-                "Uncaught: ${throwable::class.simpleName}"
-            )
+            ) { "Uncaught: ${throwable::class.simpleName}" }
         }
         val newScope = CoroutineScope(baseContext + SupervisorJob() + exceptionHandler)
         scope = newScope
@@ -397,8 +395,7 @@ class MeshLink(
             c.diagnosticSink.emit(
                 DiagnosticCode.PEER_PRESENCE_EVICTED,
                 Severity.WARN,
-                "connection evicted on power mode downgrade: peer=$peerIdHex",
-            )
+            ) { "connection evicted on power mode downgrade: peer=$peerIdHex" }
             s.launch {
                 safeEmit(
                     _peers,

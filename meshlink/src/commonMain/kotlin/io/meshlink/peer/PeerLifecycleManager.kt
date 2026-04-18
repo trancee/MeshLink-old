@@ -83,8 +83,7 @@ internal class PeerLifecycleManager(
                     diagnosticSink.emit(
                         DiagnosticCode.RATE_LIMIT_HIT,
                         Severity.WARN,
-                        "handshake rate limit exceeded, peer=${action.peerId.toHex()}",
-                    )
+                    ) { "handshake rate limit exceeded, peer=${action.peerId.toHex()}" }
                 }
                 action.handshakeMessage?.let { scope.launch { transport.sendFrame(action.peerId, it) } }
             }
@@ -190,21 +189,18 @@ internal class PeerLifecycleManager(
             diagnosticSink.emit(
                 DiagnosticCode.TRANSPORT_MODE_CHANGED,
                 Severity.INFO,
-                "L2CAP attempting connection from advertisement PSM=$psm, peer=${peerId.toHex()}",
-            )
+            ) { "L2CAP attempting connection from advertisement PSM=$psm, peer=${peerId.toHex()}" }
             val channel = l2capManager.openChannel(peerId, psm)
             if (channel != null) {
                 diagnosticSink.emit(
                     DiagnosticCode.TRANSPORT_MODE_CHANGED,
                     Severity.INFO,
-                    "L2CAP channel opened from advertisement PSM=$psm, peer=${peerId.toHex()}",
-                )
+                ) { "L2CAP channel opened from advertisement PSM=$psm, peer=${peerId.toHex()}" }
             } else {
                 diagnosticSink.emit(
                     DiagnosticCode.L2CAP_FALLBACK,
                     Severity.WARN,
-                    "L2CAP connection failed from advertisement PSM=$psm, peer=${peerId.toHex()}",
-                )
+                ) { "L2CAP connection failed from advertisement PSM=$psm, peer=${peerId.toHex()}" }
             }
         }
     }
@@ -220,8 +216,7 @@ internal class PeerLifecycleManager(
                 diagnosticSink.emit(
                     DiagnosticCode.TRANSPORT_MODE_CHANGED,
                     Severity.INFO,
-                    "L2CAP channel opened to peer=${peerId.toHex()}, psm=${channel.psm}",
-                )
+                ) { "L2CAP channel opened to peer=${peerId.toHex()}, psm=${channel.psm}" }
             }
         }
     }

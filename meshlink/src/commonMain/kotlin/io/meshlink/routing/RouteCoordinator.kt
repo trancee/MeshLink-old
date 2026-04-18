@@ -77,7 +77,6 @@ internal class RouteCoordinator(
         diagnosticSink.emit(
             DiagnosticCode.GOSSIP_TRAFFIC_REPORT,
             Severity.INFO,
-            "Babel full update: ${updates.size} routes to ${connectedPeers.size} peers",
-        )
+        ) { "Babel full update: ${updates.size} routes to ${connectedPeers.size} peers" }
     }
 }

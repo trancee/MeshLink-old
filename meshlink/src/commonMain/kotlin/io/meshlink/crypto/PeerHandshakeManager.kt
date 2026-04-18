@@ -44,16 +44,14 @@ internal class PeerHandshakeManager(
         diagnosticSink?.emit(
             DiagnosticCode.HANDSHAKE_EVENT,
             Severity.INFO,
-            "initiating Noise XX handshake (role=initiator, peer=$peerLabel…)",
-        )
+        ) { "initiating Noise XX handshake (role=initiator, peer=$peerLabel…)" }
         val hs = NoiseXXHandshake.initiator(crypto, localStaticKeyPair)
         handshakes[key] = hs
         val msg1 = hs.writeMessage(payload)
         diagnosticSink?.emit(
             DiagnosticCode.HANDSHAKE_EVENT,
             Severity.INFO,
-            "→ msg1 sent (step=0, ${msg1.size}B ephemeral key, peer=$peerLabel…)",
-        )
+        ) { "→ msg1 sent (step=0, ${msg1.size}B ephemeral key, peer=$peerLabel…)" }
         return ControlCodec.encodeHandshake(step = 0u, noiseMessage = msg1)
     }
 
@@ -90,8 +88,7 @@ internal class PeerHandshakeManager(
                 diagnosticSink?.emit(
                     DiagnosticCode.HANDSHAKE_EVENT,
                     Severity.INFO,
-                    "⚠ handshake collision — keeping initiator role (peer=$peerLabel…)",
-                )
+                ) { "⚠ handshake collision — keeping initiator role (peer=$peerLabel…)" }
                 return null
             }
             // They have the higher ID — yield to responder.
@@ -102,8 +99,7 @@ internal class PeerHandshakeManager(
             diagnosticSink?.emit(
                 DiagnosticCode.HANDSHAKE_EVENT,
                 Severity.INFO,
-                "⚠ handshake collision — yielding to responder role (peer=$peerLabel…)",
-            )
+            ) { "⚠ handshake collision — yielding to responder role (peer=$peerLabel…)" }
             handshakes.remove(key)
             // Fall through to create a fresh responder below
         }
@@ -122,8 +118,7 @@ internal class PeerHandshakeManager(
             diagnosticSink?.emit(
                 DiagnosticCode.HANDSHAKE_EVENT,
                 Severity.INFO,
-                "peer restarted — cleared old session keys (peer=$peerLabel…)",
-            )
+            ) { "peer restarted — cleared old session keys (peer=$peerLabel…)" }
         }
 
         val hs = handshakes.getOrPut(key) {
@@ -134,8 +129,7 @@ internal class PeerHandshakeManager(
         diagnosticSink?.emit(
             DiagnosticCode.HANDSHAKE_EVENT,
             Severity.INFO,
-            "← msg received (step=${hsMsg.step}, ${hsMsg.noiseMessage.size}B, role=$role, peer=$peerLabel…)",
-        )
+        ) { "← msg received (step=${hsMsg.step}, ${hsMsg.noiseMessage.size}B, role=$role, peer=$peerLabel…)" }
 
         // Read the incoming message. Catch decryption failures from stale
         // messages (e.g. leftover GATT data from a previous session after restart).
@@ -145,8 +139,7 @@ internal class PeerHandshakeManager(
             diagnosticSink?.emit(
                 DiagnosticCode.HANDSHAKE_EVENT,
                 Severity.WARN,
-                "ignoring bad handshake message (stale data?) for peer=$peerLabel\u2026",
-            )
+            ) { "ignoring bad handshake message (stale data?) for peer=$peerLabel\u2026" }
             return null
         }
 
@@ -157,8 +150,7 @@ internal class PeerHandshakeManager(
             diagnosticSink?.emit(
                 DiagnosticCode.HANDSHAKE_EVENT,
                 Severity.INFO,
-                "✅ handshake complete (role=$role, peer=$peerLabel…) — session keys derived",
-            )
+            ) { "✅ handshake complete (role=$role, peer=$peerLabel…) — session keys derived" }
             return null
         }
 
@@ -169,8 +161,7 @@ internal class PeerHandshakeManager(
         diagnosticSink?.emit(
             DiagnosticCode.HANDSHAKE_EVENT,
             Severity.INFO,
-            "→ msg sent (step=$responseStep, ${response.size}B, role=$role, peer=$peerLabel…)",
-        )
+        ) { "→ msg sent (step=$responseStep, ${response.size}B, role=$role, peer=$peerLabel…)" }
 
         if (hs.isComplete) {
             sessionKeys[key] = hs.finalize()
@@ -179,8 +170,7 @@ internal class PeerHandshakeManager(
             diagnosticSink?.emit(
                 DiagnosticCode.HANDSHAKE_EVENT,
                 Severity.INFO,
-                "✅ handshake complete after response (role=$role, peer=$peerLabel…) — session keys derived",
-            )
+            ) { "✅ handshake complete after response (role=$role, peer=$peerLabel…) — session keys derived" }
         }
 
         return ControlCodec.encodeHandshake(step = responseStep.toUByte(), noiseMessage = response)

@@ -49,8 +49,7 @@ internal class InboundValidator(
         diagnosticSink.emit(
             DiagnosticCode.APP_ID_REJECTED,
             Severity.INFO,
-            "messageId=$key",
-        )
+        ) { "messageId=$key" }
         return false
     }
 
@@ -60,8 +59,7 @@ internal class InboundValidator(
         diagnosticSink.emit(
             DiagnosticCode.REPLAY_REJECTED,
             Severity.WARN,
-            "messageId=$key, origin=$originId, counter=$replayCounter",
-        )
+        ) { "messageId=$key, origin=$originId, counter=$replayCounter" }
         return false
     }
 
@@ -70,8 +68,7 @@ internal class InboundValidator(
         diagnosticSink.emit(
             DiagnosticCode.LOOP_DETECTED,
             Severity.WARN,
-            "messageId=$key, origin=$originId",
-        )
+        ) { "messageId=$key, origin=$originId" }
         return false
     }
 
@@ -80,8 +77,7 @@ internal class InboundValidator(
         diagnosticSink.emit(
             DiagnosticCode.HOP_LIMIT_EXCEEDED,
             Severity.INFO,
-            "messageId=$key, origin=$originId",
-        )
+        ) { "messageId=$key, origin=$originId" }
         return false
     }
 
@@ -91,8 +87,7 @@ internal class InboundValidator(
         diagnosticSink.emit(
             DiagnosticCode.RATE_LIMIT_HIT,
             Severity.WARN,
-            "inbound, origin=$originId",
-        )
+        ) { "inbound, origin=$originId" }
         return false
     }
 
@@ -101,8 +96,7 @@ internal class InboundValidator(
         diagnosticSink.emit(
             DiagnosticCode.RATE_LIMIT_HIT,
             Severity.WARN,
-            "sender-neighbor relay limit exceeded, origin=$originId, neighbor=$neighborId",
-        )
+        ) { "sender-neighbor relay limit exceeded, origin=$originId, neighbor=$neighborId" }
         return false
     }
 
@@ -124,8 +118,7 @@ internal class InboundValidator(
             diagnosticSink.emit(
                 DiagnosticCode.DECRYPTION_FAILED,
                 Severity.WARN,
-                "$context (too short)",
-            )
+            ) { "$context (too short)" }
             null
         }
         null -> ciphertext
@@ -147,8 +140,7 @@ internal class InboundValidator(
                 diagnosticSink.emit(
                     DiagnosticCode.DECRYPTION_FAILED,
                     Severity.WARN,
-                    "routed message decryption failed, dropping (sender=$senderPeerId)",
-                )
+                ) { "routed message decryption failed, dropping (sender=$senderPeerId)" }
                 null
             }
         }

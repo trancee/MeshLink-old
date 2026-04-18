@@ -322,8 +322,7 @@ internal class SecurityEngine(
                 diagnosticSink?.emit(
                     DiagnosticCode.DUPLICATE_IDENTITY,
                     Severity.WARN,
-                    "same public key from peer=$peerId and peer=$existingPeer",
-                )
+                ) { "same public key from peer=$peerId and peer=$existingPeer" }
                 return
             }
         }

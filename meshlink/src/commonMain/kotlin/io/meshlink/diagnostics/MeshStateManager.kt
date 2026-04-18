@@ -98,8 +98,7 @@ internal class MeshStateManager(
             diagnosticSink.emit(
                 DiagnosticCode.BUFFER_PRESSURE,
                 Severity.WARN,
-                "utilization=$utilPercent%, used=$usedBytes, capacity=${config.bufferCapacity}"
-            )
+            ) { "utilization=$utilPercent%, used=$usedBytes, capacity=${config.bufferCapacity}" }
         }
     }
 
@@ -109,7 +108,7 @@ internal class MeshStateManager(
         val seenKeys = seenPeers.map { ByteArrayKey(it.toBytes()) }.toSet()
         val presenceEvicted = engines.routingEngine.sweepPresence(seenKeys)
         for (peerId in presenceEvicted) {
-            diagnosticSink.emit(DiagnosticCode.PEER_PRESENCE_EVICTED, Severity.INFO, "peerId=$peerId")
+            diagnosticSink.emit(DiagnosticCode.PEER_PRESENCE_EVICTED, Severity.INFO) { "peerId=$peerId" }
         }
         return presenceEvicted.map { it.toString() }.toSet()
     }
@@ -164,7 +163,7 @@ internal class MeshStateManager(
             }
         }
         if (actions.isNotEmpty()) {
-            diagnosticSink.emit(DiagnosticCode.MEMORY_PRESSURE, Severity.WARN, "actions=$actions")
+            diagnosticSink.emit(DiagnosticCode.MEMORY_PRESSURE, Severity.WARN) { "actions=$actions" }
         }
         return actions
     }

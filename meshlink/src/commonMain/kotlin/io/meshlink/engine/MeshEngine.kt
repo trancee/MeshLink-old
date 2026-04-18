@@ -175,8 +175,7 @@ internal class MeshEngine(
             diagnosticSink.emit(
                 DiagnosticCode.SEND_FAILED,
                 Severity.WARN,
-                "callback exception in $label: ${e.message}"
-            )
+            ) { "callback exception in $label: ${e.message}" }
         }
     }
 
@@ -188,8 +187,7 @@ internal class MeshEngine(
         diagnosticSink.emit(
             DiagnosticCode.TRANSPORT_MODE_CHANGED,
             Severity.INFO,
-            "dispatch: ${data.size}B from ${fromPeerId.toKey()}, type=0x${(data[0].toInt() and 0xFF).toString(16)}",
-        )
+        ) { "dispatch: ${data.size}B from ${fromPeerId.toKey()}, type=0x${(data[0].toInt() and 0xFF).toString(16)}" }
 
         val frame = decryptTransportFrame(fromPeerId, data) ?: return
         if (frame.isEmpty()) return
@@ -204,10 +202,11 @@ internal class MeshEngine(
                 diagnosticSink.emit(
                     DiagnosticCode.MALFORMED_DATA,
                     Severity.WARN,
+                ) {
                     "pre-handshake message rejected:" +
                         " type=0x${frame[0].toUByte().toString(16)}," +
-                        " peer=${fromPeerId.toKey()}",
-                )
+                        " peer=${fromPeerId.toKey()}"
+                }
                 return
             }
         }
@@ -224,8 +223,7 @@ internal class MeshEngine(
                     diagnosticSink.emit(
                         DiagnosticCode.RATE_LIMIT_HIT,
                         Severity.WARN,
-                        "pre-auth relay rate limit exceeded, peer=$peerKey",
-                    )
+                    ) { "pre-auth relay rate limit exceeded, peer=$peerKey" }
                     return
                 }
             }
@@ -249,16 +247,14 @@ internal class MeshEngine(
                     diagnosticSink.emit(
                         DiagnosticCode.UNKNOWN_MESSAGE_TYPE,
                         Severity.WARN,
-                        "type=0x${frame[0].toUByte().toString(16).padStart(2, '0')}, size=${frame.size}",
-                    )
+                    ) { "type=0x${frame[0].toUByte().toString(16).padStart(2, '0')}, size=${frame.size}" }
                 }
             }
         } catch (e: Exception) {
             diagnosticSink.emit(
                 DiagnosticCode.MALFORMED_DATA,
                 Severity.WARN,
-                "type=0x${frame[0].toUByte().toString(16)}, size=${frame.size}, error=${e.message}",
-            )
+            ) { "type=0x${frame[0].toUByte().toString(16)}, size=${frame.size}, error=${e.message}" }
         }
     }
 
@@ -312,7 +308,7 @@ internal class MeshEngine(
                 Result.success(SendResult.Queued(msgId, QueueReason.PAUSED))
             }
             is SendDecision.RateLimited -> {
-                diagnosticSink.emit(DiagnosticCode.RATE_LIMIT_HIT, Severity.WARN, "recipient=${decision.key}")
+                diagnosticSink.emit(DiagnosticCode.RATE_LIMIT_HIT, Severity.WARN) { "recipient=${decision.key}" }
                 Result.failure(IllegalStateException("Rate limit exceeded"))
             }
             is SendDecision.CircuitBreakerOpen ->
@@ -392,9 +388,10 @@ internal class MeshEngine(
                     diagnosticSink.emit(
                         DiagnosticCode.NEXTHOP_UNRELIABLE,
                         Severity.WARN,
+                    ) {
                         "nextHop=$nextHop, failureRate=" +
                             "${((routingEngine.nextHopFailureRate(nextHop) * 100).toInt())}%"
-                    )
+                    }
                 }
             }
             if (deliveryPipeline.recordFailure(key, DeliveryOutcome.FAILED_ACK_TIMEOUT)) {
@@ -711,8 +708,7 @@ internal class MeshEngine(
         diagnosticSink.emit(
             DiagnosticCode.TRANSPORT_MODE_CHANGED,
             Severity.INFO,
-            "resume_request: messageId=${request.messageId.toHex()}, bytesReceived=${request.bytesReceived}",
-        )
+        ) { "resume_request: messageId=${request.messageId.toHex()}, bytesReceived=${request.bytesReceived}" }
     }
 
     private suspend fun handleDeliveryAck(data: ByteArray) {
@@ -740,8 +736,7 @@ internal class MeshEngine(
                 diagnosticSink.emit(
                     DiagnosticCode.LATE_DELIVERY_ACK,
                     Severity.INFO,
-                    "messageId=$key",
-                )
+                ) { "messageId=$key" }
             }
         }
     }
@@ -755,13 +750,11 @@ internal class MeshEngine(
             is RotationResult.Rejected -> diagnosticSink.emit(
                 DiagnosticCode.MALFORMED_DATA,
                 Severity.WARN,
-                "rotation announcement signature verification failed from $peerId",
-            )
+            ) { "rotation announcement signature verification failed from $peerId" }
             is RotationResult.Stale -> diagnosticSink.emit(
                 DiagnosticCode.REPLAY_REJECTED,
                 Severity.WARN,
-                "stale rotation announcement from $peerId",
-            )
+            ) { "stale rotation announcement from $peerId" }
             is RotationResult.UnknownPeer -> {}
         }
     }
@@ -776,8 +769,7 @@ internal class MeshEngine(
         diagnosticSink.emit(
             DiagnosticCode.DECRYPTION_FAILED,
             Severity.WARN,
-            "transport decryption failed, peer=${fromPeerId.toKey()}",
-        )
+        ) { "transport decryption failed, peer=${fromPeerId.toKey()}" }
         return null
     }
 

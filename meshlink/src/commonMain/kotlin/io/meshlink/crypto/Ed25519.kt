@@ -137,41 +137,93 @@ internal object Ed25519 {
     )
 
     /**
-     * Point addition on -x²+y²=1+dx²y² using the unified formula.
-     * x3 = (x1*y2 + y1*x2) / (1 + d*x1*x2*y1*y2)
-     * y3 = (y1*y2 + x1*x2) / (1 - d*x1*x2*y1*y2)
+     * Pre-allocated workspace for point addition to avoid per-call allocations.
+     * Each field element is a LongArray(10). Reusing a single workspace across
+     * the ~256 iterations of scalar multiplication eliminates ~500K allocations
+     * per sign/verify operation.
      */
-    private fun geAdd(p: GeP3, q: GeP3): GeP3 {
-        val pRecip = Field25519.feInvert(p.z)
-        val px = Field25519.feMul(p.x, pRecip)
-        val py = Field25519.feMul(p.y, pRecip)
-
-        val qRecip = Field25519.feInvert(q.z)
-        val qx = Field25519.feMul(q.x, qRecip)
-        val qy = Field25519.feMul(q.y, qRecip)
-
-        val x1y2 = Field25519.feMul(px, qy)
-        val y1x2 = Field25519.feMul(py, qx)
-        val x1x2 = Field25519.feMul(px, qx)
-        val y1y2 = Field25519.feMul(py, qy)
-        val dxy = Field25519.feMul(D, Field25519.feMul(x1x2, y1y2))
-        val one = Field25519.feOne()
-
-        val x3num = Field25519.feAdd(x1y2, y1x2)
-        val x3den = Field25519.feAdd(one, dxy)
-        val y3num = Field25519.feAdd(y1y2, x1x2)
-        val y3den = Field25519.feSub(one, dxy)
-
-        val x3 = Field25519.feMul(x3num, Field25519.feInvert(x3den))
-        val y3 = Field25519.feMul(y3num, Field25519.feInvert(y3den))
-
-        return GeP3(x3, y3, Field25519.feOne(), Field25519.feMul(x3, y3))
+    private class GeAddWorkspace {
+        val pRecip = LongArray(10)
+        val px = LongArray(10)
+        val py = LongArray(10)
+        val qRecip = LongArray(10)
+        val qx = LongArray(10)
+        val qy = LongArray(10)
+        val x1y2 = LongArray(10)
+        val y1x2 = LongArray(10)
+        val x1x2 = LongArray(10)
+        val y1y2 = LongArray(10)
+        val dxy = LongArray(10)
+        val tmp = LongArray(10)
+        val x3num = LongArray(10)
+        val x3den = LongArray(10)
+        val y3num = LongArray(10)
+        val y3den = LongArray(10)
+        val invOut = LongArray(10)
     }
 
     /**
+     * Point addition on -x²+y²=1+dx²y² using the unified formula.
+     * x3 = (x1*y2 + y1*x2) / (1 + d*x1*x2*y1*y2)
+     * y3 = (y1*y2 + x1*x2) / (1 - d*x1*x2*y1*y2)
+     *
+     * Uses pre-allocated [ws] workspace to avoid heap allocations
+     * in the hot scalar multiplication loop.
+     */
+    private fun geAdd(p: GeP3, q: GeP3, ws: GeAddWorkspace): GeP3 {
+        Field25519.feInvert(ws.pRecip, p.z)
+        Field25519.feMul(ws.px, p.x, ws.pRecip)
+        Field25519.feMul(ws.py, p.y, ws.pRecip)
+
+        Field25519.feInvert(ws.qRecip, q.z)
+        Field25519.feMul(ws.qx, q.x, ws.qRecip)
+        Field25519.feMul(ws.qy, q.y, ws.qRecip)
+
+        Field25519.feMul(ws.x1y2, ws.px, ws.qy)
+        Field25519.feMul(ws.y1x2, ws.py, ws.qx)
+        Field25519.feMul(ws.x1x2, ws.px, ws.qx)
+        Field25519.feMul(ws.y1y2, ws.py, ws.qy)
+
+        // dxy = D * (x1x2 * y1y2)
+        Field25519.feMul(ws.tmp, ws.x1x2, ws.y1y2)
+        Field25519.feMul(ws.dxy, D, ws.tmp)
+
+        // x3num = x1y2 + y1x2, x3den = 1 + dxy
+        Field25519.feAdd(ws.x3num, ws.x1y2, ws.y1x2)
+        val one = Field25519.feOne()
+        Field25519.feAdd(ws.x3den, one, ws.dxy)
+
+        // y3num = y1y2 + x1x2, y3den = 1 - dxy
+        Field25519.feAdd(ws.y3num, ws.y1y2, ws.x1x2)
+        Field25519.feSub(ws.y3den, one, ws.dxy)
+
+        // x3 = x3num / x3den
+        val x3 = LongArray(10)
+        Field25519.feInvert(ws.invOut, ws.x3den)
+        Field25519.feMul(x3, ws.x3num, ws.invOut)
+
+        // y3 = y3num / y3den
+        val y3 = LongArray(10)
+        Field25519.feInvert(ws.invOut, ws.y3den)
+        Field25519.feMul(y3, ws.y3num, ws.invOut)
+
+        val t = LongArray(10)
+        Field25519.feMul(t, x3, y3)
+
+        return GeP3(x3, y3, Field25519.feOne(), t)
+    }
+
+    /** Convenience wrapper for single-use additions (verification path). */
+    private fun geAdd(p: GeP3, q: GeP3): GeP3 = geAdd(p, q, GeAddWorkspace())
+
+    /**
      * Variable-base scalar multiplication: scalar * point.
+     * Pre-allocates a single [GeAddWorkspace] and reuses it across all
+     * 256 iterations, eliminating the dominant source of heap allocation
+     * in the pure-Kotlin crypto path.
      */
     private fun geScalarMult(scalar: ByteArray, point: GeP3): GeP3 {
+        val ws = GeAddWorkspace()
         var result = geIdentity()
         var temp = point
 
@@ -181,10 +233,10 @@ internal object Ed25519 {
             if (byteIndex < scalar.size) {
                 val bit = (scalar[byteIndex].toInt() shr bitIndex) and 1
                 if (bit == 1) {
-                    result = geAdd(result, temp)
+                    result = geAdd(result, temp, ws)
                 }
             }
-            temp = geAdd(temp, temp) // doubling via self-addition
+            temp = geAdd(temp, temp, ws) // doubling via self-addition
         }
         return result
     }
@@ -199,9 +251,12 @@ internal object Ed25519 {
      * Encode a point to 32 bytes: y-coordinate with sign bit of x in MSB.
      */
     private fun geToBytes(p: GeP3): ByteArray {
-        val recip = Field25519.feInvert(p.z)
-        val x = Field25519.feMul(p.x, recip)
-        val y = Field25519.feMul(p.y, recip)
+        val recip = LongArray(10)
+        val x = LongArray(10)
+        val y = LongArray(10)
+        Field25519.feInvert(recip, p.z)
+        Field25519.feMul(x, p.x, recip)
+        Field25519.feMul(y, p.y, recip)
         val s = Field25519.fePack(y)
         s[31] = (s[31].toInt() xor (Field25519.feIsNegative(x) shl 7)).toByte()
         return s
@@ -214,30 +269,54 @@ internal object Ed25519 {
         require(s.size == 32)
         val y = Field25519.feUnpack(s)
         val z = Field25519.feOne()
-        val y2 = Field25519.feSquare(y)
-        val v = Field25519.feAdd(Field25519.feMul(y2, D), z) // dy²+1
-        val u = Field25519.feSub(y2, z) // y²-1
 
-        val v3 = Field25519.feMul(Field25519.feSquare(v), v)
-        val v7 = Field25519.feMul(Field25519.feSquare(v3), v)
-        val uv7 = Field25519.feMul(u, v7)
-        val uv3 = Field25519.feMul(u, v3)
+        // Scratch arrays for in-place computation
+        val y2 = LongArray(10)
+        val v = LongArray(10)
+        val u = LongArray(10)
+        val v2 = LongArray(10)
+        val v3 = LongArray(10)
+        val v4 = LongArray(10)
+        val v7 = LongArray(10)
+        val uv7 = LongArray(10)
+        val uv3 = LongArray(10)
+        val x = LongArray(10)
+        val check = LongArray(10)
+        val pow = LongArray(10)
+        val tmp = LongArray(10)
 
-        // x = u * v^3 * (u * v^7)^((p-5)/8)
-        var x = Field25519.feMul(uv3, Field25519.fePow22523(uv7))
+        Field25519.feSquare(y2, y) // y2 = y^2
+        Field25519.feMul(tmp, y2, D)
+        Field25519.feAdd(v, tmp, z) // v = d*y^2 + 1
+        Field25519.feSub(u, y2, z) // u = y^2 - 1
 
-        val check = Field25519.feMul(Field25519.feSquare(x), v)
+        Field25519.feSquare(v2, v) // v2 = v^2
+        Field25519.feMul(v3, v2, v) // v3 = v^3
+        Field25519.feSquare(v4, v2) // v4 = v^4
+        Field25519.feMul(v7, v4, v3) // v7 = v^7
+        Field25519.feMul(uv7, u, v7) // uv7 = u*v^7
+        Field25519.feMul(uv3, u, v3) // uv3 = u*v^3
+
+        // x = uv3 * (uv7)^((p-5)/8)
+        Field25519.fePow22523(pow, uv7)
+        Field25519.feMul(x, uv3, pow)
+
+        // check = x^2 * v
+        Field25519.feSquare(tmp, x)
+        Field25519.feMul(check, tmp, v)
+
         if (!feEqual(check, u)) {
             // Try multiplying x by sqrt(-1)
-            x = Field25519.feMul(x, SQRTM1)
-            val check2 = Field25519.feMul(Field25519.feSquare(x), v)
-            require(feEqual(check2, u)) { "Invalid Ed25519 point encoding" }
+            Field25519.feMul(x, x, SQRTM1)
+            Field25519.feSquare(tmp, x)
+            Field25519.feMul(check, tmp, v)
+            require(feEqual(check, u)) { "Invalid Ed25519 point encoding" }
         }
 
         val xIsNeg = Field25519.feIsNegative(x)
         val signBit = (s[31].toInt() shr 7) and 1
         if (xIsNeg != signBit) {
-            x = Field25519.feNeg(x)
+            Field25519.feNeg(x, x)
         }
 
         // Reject x == 0 with sign bit set
@@ -245,7 +324,8 @@ internal object Ed25519 {
             throw IllegalArgumentException("Invalid Ed25519 point: x=0 with sign bit")
         }
 
-        val t = Field25519.feMul(x, y)
+        val t = LongArray(10)
+        Field25519.feMul(t, x, y)
         return GeP3(x, y, z, t)
     }
 

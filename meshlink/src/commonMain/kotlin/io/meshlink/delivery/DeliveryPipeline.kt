@@ -295,8 +295,7 @@ internal class DeliveryPipeline(
                 diagnosticSink.emit(
                     DiagnosticCode.DELIVERY_TIMEOUT,
                     Severity.WARN,
-                    "messageId=$messageKey, deadlineMillis=$deadlineMillis",
-                )
+                ) { "messageId=$messageKey, deadlineMillis=$deadlineMillis" }
                 onTimeout?.invoke(messageKey)
             }
             deadlineTimers.remove(messageKey)

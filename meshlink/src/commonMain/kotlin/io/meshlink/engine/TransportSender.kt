@@ -38,8 +38,7 @@ internal class TransportSender(
             diagnosticSink.emit(
                 DiagnosticCode.RATE_LIMIT_HIT,
                 Severity.WARN,
-                "neighbor aggregate limit exceeded, peer=${peerId.toHex()}"
-            )
+            ) { "neighbor aggregate limit exceeded, peer=${peerId.toHex()}" }
             return
         }
         // Hop-by-hop Noise XX transport encryption: encrypt the frame
@@ -65,8 +64,7 @@ internal class TransportSender(
             diagnosticSink.emit(
                 DiagnosticCode.SEND_FAILED,
                 Severity.WARN,
-                "peer=${peerId.toHex()}, error=${e.message}"
-            )
+            ) { "peer=${peerId.toHex()}, error=${e.message}" }
         }
     }
 
@@ -85,8 +83,7 @@ internal class TransportSender(
             diagnosticSink.emit(
                 DiagnosticCode.RATE_LIMIT_HIT,
                 Severity.WARN,
-                "NACK rate limit exceeded, peer=$peerKey"
-            )
+            ) { "NACK rate limit exceeded, peer=$peerKey" }
             return
         }
         val frame = ControlCodec.encodeNack(messageId, reason)
