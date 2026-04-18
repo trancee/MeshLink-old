@@ -262,7 +262,9 @@ class MeshLink(
         // cancelled above, so runBlocking is not an option — it blocks the calling thread and
         // causes ANR when stop() is called from the Android main thread. Transport teardown is
         // best-effort; the scope self-cancels once the coroutine completes.
-        val shutdownScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        // baseContext is merged so that test dispatchers override Dispatchers.Default,
+        // keeping transport teardown deterministic in coroutine tests.
+        val shutdownScope = CoroutineScope(Dispatchers.Default + baseContext + SupervisorJob())
         shutdownScope.launch {
             withTimeoutOrNull(STOP_TIMEOUT_MILLIS) { transport.stopAll() }
             shutdownScope.cancel()
