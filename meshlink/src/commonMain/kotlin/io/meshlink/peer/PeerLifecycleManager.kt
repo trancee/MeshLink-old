@@ -168,6 +168,17 @@ internal class PeerLifecycleManager(
 
                 if (!isPinned && rateLimitPolicy(peerKey) is RateLimitResult.Limited) {
                     handshakeRateLimited = true
+                } else if (!shouldInitiate(
+                        localPowerMode = localPowerMode(),
+                        remotePowerMode = remotePowerMode,
+                        localKeyHash = localKeyHash(),
+                        remoteKeyHash = remoteKeyHash,
+                        localPeerId = localPeerId,
+                        remotePeerId = peerId,
+                    )
+                ) {
+                    // Remote peer wins the tiebreak and will initiate the handshake.
+                    // We wait rather than both sides initiating simultaneously.
                 } else {
                     handshakeMessage = securityEngine.initiateHandshake(peerId)
                 }

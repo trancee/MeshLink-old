@@ -196,7 +196,13 @@ class MeshLink(
                 Severity.ERROR,
             ) { "Uncaught: ${throwable::class.simpleName}" }
         }
-        val newScope = CoroutineScope(baseContext + SupervisorJob() + exceptionHandler)
+        // H1-FIX: Detach from caller's Job hierarchy to prevent inheriting a
+        // cancelled parent. SupervisorJob() without a parent ensures the new
+        // scope is independent — a cancelled caller context won't silently
+        // kill all launched coroutines.
+        val newScope = CoroutineScope(
+            baseContext.minusKey(kotlinx.coroutines.Job) + SupervisorJob() + exceptionHandler
+        )
         scope = newScope
         c.meshEngine.setScope(newScope)
 
@@ -272,8 +278,6 @@ class MeshLink(
         c.deliveryPipeline.cancelAllDeadlines()
         c.meshEngine.failAllOutbound()
         for (queued in c.pauseManager.drainSendQueue()) {
-            // FIND-18: Use the original MessageId (if available) instead of random,
-            // so callers can correlate TransferFailure with their SendResult.Queued.
             val failureId = if (queued.messageId.isNotEmpty()) {
                 MessageId.fromBytes(queued.messageId)
             } else {
@@ -283,6 +287,10 @@ class MeshLink(
                 TransferFailure(failureId, DeliveryOutcome.FAILED_DELIVERY_TIMEOUT)
             )
         }
+        // H2-FIX: Clear state BEFORE launching shutdown scope, not after.
+        // This prevents transport callbacks during stopAll() from accessing
+        // already-cleared state. The engine scope is already cancelled above,
+        // so no new work can be dispatched into cleared state.
         clearState()
         c.meshEngine.setScope(null)
         scope = null

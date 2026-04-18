@@ -12,14 +12,11 @@ import io.meshlink.util.ByteArrayKey
  * previously scattered across MeshLink fields.
  */
 internal class OutboundTracker(
-    private val replayAdvance: () -> ULong = { defaultReplayGuard.advance() },
+    private val replayAdvance: (() -> ULong)? = null,
 ) {
+    private val instanceReplayGuard = ReplayGuard()
     private val recipients = mutableMapOf<ByteArrayKey, ByteArray>()
     private val nextHops = mutableMapOf<ByteArrayKey, ByteArrayKey>()
-
-    companion object {
-        private val defaultReplayGuard = ReplayGuard()
-    }
 
     /** Register a direct send: message key → recipient peerId. */
     fun registerRecipient(key: ByteArrayKey, recipient: ByteArray) {
@@ -41,7 +38,7 @@ internal class OutboundTracker(
     fun removeNextHop(key: ByteArrayKey): ByteArrayKey? = nextHops.remove(key)
 
     /** Advance the replay counter and return the new value. */
-    fun advanceReplayCounter(): ULong = replayAdvance()
+    fun advanceReplayCounter(): ULong = (replayAdvance ?: instanceReplayGuard::advance)()
 
     /** Snapshot of all tracked message keys (for iteration during shutdown). */
     fun allRecipientKeys(): Set<ByteArrayKey> = recipients.keys.toSet()

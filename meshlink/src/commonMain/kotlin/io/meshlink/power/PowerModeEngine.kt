@@ -59,9 +59,15 @@ internal class PowerModeEngine(
     /**
      * Determine target power mode with a ±[deadZonePercent] band around thresholds.
      *
-     * Downward crossings require the battery to drop [deadZonePercent] below the
-     * threshold; upward crossings require it to rise [deadZonePercent] above.
-     * This prevents flapping when battery oscillates near a boundary.
+     * Dead-zone hysteresis: downward transitions require the battery to drop
+     * [deadZonePercent] below the threshold, while upward recovery requires
+     * [deadZonePercent] above. Combined with time-based hysteresis
+     * ([hysteresisMillis]), this prevents flapping near a boundary.
+     * The band width is 2×dz (e.g., 4% with dz=2).
+     *
+     * This asymmetry is intentional — it is NOT a bug. The downward dead zone
+     * (`hi - dz`) and upward recovery (`hi + dz`) form separate crossing points
+     * so that brief battery dips do not cause repeated mode transitions.
      */
     private fun modeForBattery(percent: Int, current: PowerMode): PowerMode {
         val dz = deadZonePercent

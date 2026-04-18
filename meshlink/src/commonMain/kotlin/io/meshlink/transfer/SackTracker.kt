@@ -44,9 +44,9 @@ internal class SackTracker(val totalChunks: Int) {
         ): List<Int> {
             val missing = mutableListOf<Int>()
             val base = ackSeq + 1
-            for (i in base until totalChunks) {
+            for (i in base until (base + 64).coerceAtMost(totalChunks)) {
                 val offset = i - base
-                if (offset < 64 && sackBitmask and (1uL shl offset) != 0uL) continue
+                if (sackBitmask and (1uL shl offset) != 0uL) continue
                 missing.add(i)
             }
             return missing

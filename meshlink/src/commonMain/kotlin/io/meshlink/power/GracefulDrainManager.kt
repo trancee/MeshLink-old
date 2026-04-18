@@ -33,7 +33,12 @@ internal class GracefulDrainManager(
         return clock() - entry.startedAtMillis < graceMillis
     }
 
-    /** Get all peers whose grace period has expired (ready to disconnect). */
+    /**
+     * Get all peers whose grace period has expired (ready to disconnect).
+     *
+     * TODO: wire into PeerLifecycleManager.handlePeerLost() so expired peers are
+     *  eagerly disconnected when the power-mode grace window closes.
+     */
     fun expiredPeers(): List<ByteArrayKey> {
         val now = clock()
         return draining.values

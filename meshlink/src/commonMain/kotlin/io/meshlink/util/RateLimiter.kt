@@ -13,8 +13,12 @@ class RateLimiter(
         while (timestamps.isNotEmpty() && now - timestamps.first() > windowMillis) {
             timestamps.removeFirst()
         }
+        if (timestamps.isEmpty()) {
+            events.remove(key)
+            events[key] = ArrayDeque<Long>().also { it.addLast(now) }
+            return true
+        }
         if (timestamps.size >= maxEvents) {
-            if (timestamps.isEmpty()) events.remove(key)
             return false
         }
         timestamps.addLast(now)

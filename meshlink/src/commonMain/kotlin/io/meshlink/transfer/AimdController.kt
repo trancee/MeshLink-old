@@ -9,11 +9,16 @@ internal class AimdController(
         private set
 
     private var cleanRounds: Int = 0
+    private var acksInCurrentWindow: Int = 0
     private var consecutiveTimeouts: Int = 0
 
     fun onAck() {
         consecutiveTimeouts = 0
-        cleanRounds++
+        acksInCurrentWindow++
+        if (acksInCurrentWindow >= window) {
+            acksInCurrentWindow = 0
+            cleanRounds++
+        }
         if (cleanRounds >= 4) {
             window = (window + 2).coerceAtMost(maxWindow)
             cleanRounds = 0
@@ -22,6 +27,7 @@ internal class AimdController(
 
     fun onTimeout() {
         cleanRounds = 0
+        acksInCurrentWindow = 0
         consecutiveTimeouts++
         if (consecutiveTimeouts >= 2) {
             window = (window / 2).coerceAtLeast(minWindow)
@@ -32,6 +38,7 @@ internal class AimdController(
     fun onReconnect() {
         window = initialWindow.coerceIn(minWindow, maxWindow)
         cleanRounds = 0
+        acksInCurrentWindow = 0
         consecutiveTimeouts = 0
     }
 }

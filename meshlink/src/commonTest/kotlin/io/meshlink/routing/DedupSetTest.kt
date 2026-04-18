@@ -11,7 +11,7 @@ class DedupSetTest {
     private fun key(s: String) = ByteArrayKey(s.encodeToByteArray())
 
     @Test
-    fun acceptFirstRejectDuplicateLruEviction() {
+    fun acceptFirstRejectDuplicateFifoEviction() {
         val dedup = DedupSet(capacity = 3, clock = { 0L })
 
         // First time seeing each ID → accepted
@@ -19,16 +19,16 @@ class DedupSetTest {
         assertTrue(dedup.tryInsert(key("msg2")), "msg2 first time — accept")
         assertTrue(dedup.tryInsert(key("msg3")), "msg3 first time — accept")
 
-        // Duplicates → rejected
+        // Duplicates → rejected; insertion order is unchanged (FIFO, not LRU)
         assertFalse(dedup.tryInsert(key("msg1")), "msg1 duplicate — reject")
         assertFalse(dedup.tryInsert(key("msg2")), "msg2 duplicate — reject")
-        // Access order now: [msg3, msg1, msg2] — msg3 is LRU
+        // Insertion order: [msg1, msg2, msg3] — msg1 is the oldest
 
-        // Insert msg4 → evicts LRU (msg3)
-        assertTrue(dedup.tryInsert(key("msg4")), "msg4 new — accept, evicts msg3 (LRU)")
+        // Insert msg4 → evicts oldest-inserted (msg1), not LRU
+        assertTrue(dedup.tryInsert(key("msg4")), "msg4 new — accept, evicts msg1 (oldest)")
 
-        // msg3 was evicted — now accepted as new
-        assertTrue(dedup.tryInsert(key("msg3")), "msg3 was evicted — accept as new")
+        // msg1 was evicted — now accepted as new
+        assertTrue(dedup.tryInsert(key("msg1")), "msg1 was evicted — accept as new")
 
         // msg4 should still be present
         assertFalse(dedup.tryInsert(key("msg4")), "msg4 still present — reject")

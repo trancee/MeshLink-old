@@ -12,13 +12,15 @@ class AimdControllerTest {
 
         assertEquals(1, aimd.window)
 
+        // window=1: each ACK completes a window, so 4 ACKs → 4 cleanRounds → window grows
         repeat(3) { aimd.onAck() }
         assertEquals(1, aimd.window)
 
         aimd.onAck()
         assertEquals(3, aimd.window)
 
-        repeat(4) { aimd.onAck() }
+        // window=3: need 3 ACKs per cleanRound, 4×3=12 ACKs for 4 cleanRounds → grow again
+        repeat(12) { aimd.onAck() }
         assertEquals(5, aimd.window)
     }
 
@@ -26,8 +28,9 @@ class AimdControllerTest {
     fun halveOnConsecutiveTimeoutsAndResetOnReconnect() {
         val aimd = AimdController()
 
-        // Grow window to 5
-        repeat(8) { aimd.onAck() }
+        // Grow window to 5: 4 ACKs (window=1→3), then 12 ACKs (window=3→5)
+        repeat(4) { aimd.onAck() }   // window=1: 4 cleanRounds → window=3
+        repeat(12) { aimd.onAck() }  // window=3: 4 cleanRounds → window=5
         assertEquals(5, aimd.window)
 
         // Single timeout: no halve yet (need 2 consecutive)
@@ -72,8 +75,9 @@ class AimdControllerTest {
         val aimd = AimdController(initialWindow = 4)
         assertEquals(4, aimd.window)
 
-        // Grow window
-        repeat(8) { aimd.onAck() }
+        // Grow window: window=4, need 4×4=16 ACKs per growth step (4 cleanRounds)
+        repeat(16) { aimd.onAck() }  // 4 cleanRounds → window=6
+        repeat(24) { aimd.onAck() }  // 4 cleanRounds at window=6 → window=8
         assertEquals(8, aimd.window)
 
         // Reconnect resets to initial (4), not 1
@@ -116,13 +120,14 @@ class AimdControllerTest {
         assertEquals(2, aimd.window)
 
         // Grow: 2 → 4 → 6 → 8 → 8 (capped)
-        repeat(4) { aimd.onAck() } // → 4
+        // window=2: need 2 ACKs per cleanRound, 4×2=8 ACKs for 4 cleanRounds
+        repeat(8) { aimd.onAck() }  // window=2: 4 cleanRounds → window=4
         assertEquals(4, aimd.window)
-        repeat(4) { aimd.onAck() } // → 6
+        repeat(16) { aimd.onAck() } // window=4: 4 cleanRounds → window=6
         assertEquals(6, aimd.window)
-        repeat(4) { aimd.onAck() } // → 8
+        repeat(24) { aimd.onAck() } // window=6: 4 cleanRounds → window=8
         assertEquals(8, aimd.window)
-        repeat(4) { aimd.onAck() } // → 8 (capped at max)
+        repeat(32) { aimd.onAck() } // window=8: 4 cleanRounds, but capped at max=8
         assertEquals(8, aimd.window)
     }
 
@@ -154,7 +159,8 @@ class AimdControllerTest {
     @Test
     fun onReconnectClampsToMinMax() {
         val aimd = AimdController(initialWindow = 5, minWindow = 3, maxWindow = 8)
-        repeat(8) { aimd.onAck() } // grow to max
+        repeat(20) { aimd.onAck() } // window=5: 4 cleanRounds → window=7
+        repeat(28) { aimd.onAck() } // window=7: 4 cleanRounds → window=8 (capped)
         assertEquals(8, aimd.window)
         aimd.onReconnect()
         assertEquals(5, aimd.window) // reset to initial (within range)

@@ -62,7 +62,7 @@ class SackTrackerTest {
     }
 
     @Test
-    fun chunkBeyond64BitSackWindowTreatedAsMissing() {
+    fun chunkBeyond64BitSackWindowNotReportedAsMissing() {
         val tracker = SackTracker(totalChunks = 100)
 
         // Receive chunks 0..10 contiguously, plus chunk 80 (beyond 64-bit SACK range)
@@ -74,9 +74,9 @@ class SackTrackerTest {
         // Chunk 80: offset from base(11) = 69 → beyond 64-bit SACK range
 
         val missing = SackTracker.missingChunks(100, status.ackSeq, status.sackBitmask)
-        // With 64-bit SACK, chunk 80 is outside the window and appears as missing
-        assertTrue(80 in missing,
-            "Chunk 80 (beyond 64-bit SACK window) should be in missing list")
+        // Chunk 80 is outside the SACK window (base+64 = 75) — should NOT be reported
+        assertFalse(80 in missing,
+            "Chunk 80 (beyond 64-bit SACK window) should not be in missing list")
         assertTrue(12 in missing, "Chunk 12 (within window, not received) should be missing")
         assertFalse(5 in missing, "Chunk 5 is below ackSeq, not in missing")
     }

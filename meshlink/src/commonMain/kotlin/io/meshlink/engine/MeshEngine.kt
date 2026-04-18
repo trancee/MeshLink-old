@@ -616,6 +616,14 @@ internal class MeshEngine(
 
         if (routingEngine.isDuplicate(key)) return
 
+        val originId = broadcast.origin.toKey()
+        if (!validator.checkInboundRate(originId)) {
+            diagnosticSink.emit(DiagnosticCode.RATE_LIMIT_HIT, Severity.WARN) {
+                "broadcast inbound rate limit exceeded, origin=$originId"
+            }
+            return
+        }
+
         safeEmit(_messages, Message(senderId = broadcast.origin, payload = broadcast.payload), "messages")
 
         if (broadcast.remainingHops > 0u && !pauseManager.isPaused) {
@@ -630,7 +638,6 @@ internal class MeshEngine(
                 priority = broadcast.priority,
             )
             val senderId = fromPeerId.toKey()
-            val originId = broadcast.origin.toKey()
             for (peerId in routingEngine.presence.allPeerIds()) {
                 if (peerId != senderId && validator.checkRelayRate(originId, peerId)) {
                     transport.sendFrame(peerId.bytes, reflooded)

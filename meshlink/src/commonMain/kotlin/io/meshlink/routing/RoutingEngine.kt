@@ -37,6 +37,7 @@ internal class RoutingEngine(
         expiryMillis = routeCacheTtlMillis,
         clock = clock,
         neighborCapFraction = 0.3,
+        maxDestinations = 1000,
     )
     val presence: PresenceTracker = PresenceTracker()
     private val dedup = DedupSet(capacity = dedupCapacity, clock = clock)

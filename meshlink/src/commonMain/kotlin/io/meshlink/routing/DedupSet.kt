@@ -29,10 +29,7 @@ internal class DedupSet(
         }
         val existingTs = seen[id]
         if (existingTs != null) {
-            // Move to end (most recently used)
-            seen.remove(id)
-            seen[id] = clock()
-            return false
+            return false // Duplicate — do not refresh TTL or disturb insertion order
         }
         if (seen.size >= capacity) {
             seen.remove(seen.keys.first())

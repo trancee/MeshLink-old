@@ -185,6 +185,8 @@ internal class TransferEngine(
     val outboundCount: Int get() = outbound.size
     val inboundCount: Int get() = inbound.size
 
+    fun hasCapacity(): Boolean = outbound.size < maxConcurrentOutbound()
+
     fun outboundBufferBytes(): Int =
         outbound.values.sumOf { s -> s.chunks.sumOf { it.size } }
 
