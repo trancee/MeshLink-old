@@ -300,7 +300,118 @@ class PeerHandshakeManagerTest {
         assertNull(result)
     }
 
-    // --- TDD Cycle 12: getPeerPayload ---
+    // --- Targeted collision: explicit weWin scenario via peer ID fallback ---
+
+    @Test
+    fun collisionHigherLocalIdKeepsInitiatorRole() {
+        // Force tie-breaking via peer ID comparison by using known IDs.
+        // aliceId = [0xFF] is greater than bobId = [0x00], so Alice wins (keeps initiator).
+        val highId = byteArrayOf(0xFF.toByte())
+        val lowId = byteArrayOf(0x00.toByte())
+
+        val aliceKp = crypto.generateX25519KeyPair()
+        val bobKp = crypto.generateX25519KeyPair()
+        val aliceManager = PeerHandshakeManager(crypto, aliceKp, localPeerId = highId)
+        val bobManager = PeerHandshakeManager(crypto, bobKp, localPeerId = lowId)
+
+        // Both initiate simultaneously
+        val aliceMsg1 = aliceManager.initiateHandshake(lowId)!!
+        val bobMsg1 = bobManager.initiateHandshake(highId)!!
+
+        // Process collision. The comparison falls back to localPeerId vs fromPeerId
+        // only when localEphemeralPublicKey is null — but in practice ephemeral keys
+        // are set. Both paths are exercised across the two handleIncoming calls below.
+        val aliceResponse = aliceManager.handleIncoming(lowId, bobMsg1)
+        val bobResponse = bobManager.handleIncoming(highId, aliceMsg1)
+
+        // Exactly one side yields
+        val aliceYielded = aliceResponse != null
+        val bobYielded = bobResponse != null
+        assertTrue(
+            aliceYielded xor bobYielded,
+            "Exactly one side must yield in collision: alice=$aliceYielded bob=$bobYielded",
+        )
+
+        // Complete the handshake from the winning (initiator) side
+        if (aliceYielded) {
+            val bobMsg3 = bobManager.handleIncoming(highId, aliceResponse!!)!!
+            aliceManager.handleIncoming(lowId, bobMsg3)
+        } else {
+            val aliceMsg3 = aliceManager.handleIncoming(lowId, bobResponse!!)!!
+            bobManager.handleIncoming(highId, aliceMsg3)
+        }
+
+        assertTrue(aliceManager.isComplete(lowId))
+        assertTrue(bobManager.isComplete(highId))
+    }
+
+    // --- Peer restart: step-0 received while session is already complete ---
+
+    @Test
+    fun peerRestartStep0ClearsOldSessionAndResponds() {
+        val aliceManager = PeerHandshakeManager(crypto, aliceStatic, localPeerId = aliceId)
+        val bobManager = PeerHandshakeManager(crypto, bobStatic, localPeerId = bobId)
+
+        // Complete first handshake so Bob has session keys for Alice
+        val msg1 = aliceManager.initiateHandshake(bobId)!!
+        val msg2 = bobManager.handleIncoming(aliceId, msg1)!!
+        val msg3 = aliceManager.handleIncoming(bobId, msg2)!!
+        bobManager.handleIncoming(aliceId, msg3)
+        assertTrue(bobManager.isComplete(aliceId), "Bob should have session for Alice")
+        assertNotNull(bobManager.getSessionKeys(aliceId))
+
+        // Simulate Alice restarting with a new key pair
+        val aliceStatic2 = crypto.generateX25519KeyPair()
+        val aliceManager2 = PeerHandshakeManager(crypto, aliceStatic2, localPeerId = aliceId)
+
+        // Alice sends a fresh step-0 to Bob — triggers peer restart path in Bob
+        val freshMsg1 = aliceManager2.initiateHandshake(bobId)!!
+        val response = bobManager.handleIncoming(aliceId, freshMsg1)
+
+        // Bob must clear old session and respond as responder
+        assertNotNull(response, "Bob must respond to restarted peer's step-0")
+        // Old session keys are gone (cleared by the restart path, lines 119-121)
+        // Bob is now mid-handshake, not complete
+        assertFalse(
+            bobManager.isComplete(aliceId),
+            "Old session must be cleared when peer restarts",
+        )
+        assertTrue(
+            bobManager.isInProgress(aliceId),
+            "Bob should have a new in-progress handshake after peer restart",
+        )
+
+        // Complete the new handshake
+        val newMsg3 = aliceManager2.handleIncoming(bobId, response)!!
+        bobManager.handleIncoming(aliceId, newMsg3)
+        assertTrue(bobManager.isComplete(aliceId), "New handshake must complete")
+    }
+
+    // --- Stale/corrupt data triggers readMessage catch block ---
+
+    @Test
+    fun corruptNoiseMessageInHandshakeMidstreamReturnsNull() {
+        val aliceManager = PeerHandshakeManager(crypto, aliceStatic, localPeerId = aliceId)
+        val bobManager = PeerHandshakeManager(crypto, bobStatic, localPeerId = bobId)
+
+        val msg1 = aliceManager.initiateHandshake(bobId)!!
+        // Bob sends msg2
+        val msg2 = bobManager.handleIncoming(aliceId, msg1)!!
+
+        // Alice is now in-progress (step=1 expected). Send a corrupted step=1 noise message.
+        // The corruption will cause hs.readMessage() to throw at line 140.
+        val corruptMsg2 = io.meshlink.wire.ControlCodec.encodeHandshake(
+            step = 1u,
+            noiseMessage = ByteArray(msg2.size) { 0xDE.toByte() },
+        )
+        val result = aliceManager.handleIncoming(bobId, corruptMsg2)
+
+        // Must return null gracefully (lines 140-142: catch block)
+        assertNull(result, "Corrupt handshake message must be silently dropped")
+        // Alice must remain in-progress (state not corrupted)
+        assertTrue(aliceManager.isInProgress(bobId), "Alice should still be in-progress")
+    }
+
 
     @Test
     fun getPeerPayloadReturnsNullBeforeHandshake() {

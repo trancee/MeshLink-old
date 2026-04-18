@@ -9,6 +9,7 @@ import io.meshlink.routing.RoutingEngine
 import io.meshlink.util.toKey
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -134,5 +135,58 @@ class IdentityManagerTest {
         val announcement = result.getOrThrow()
         // Rotation announcement starts with TYPE_ROTATION (0x02)
         assertEquals(0x02, announcement[0].toInt())
+    }
+
+    @Test
+    fun verifyTrustReturnsFirstSeenForNewPeer() {
+        val im = createManager()
+        val fakeKey = ByteArray(32) { it.toByte() }
+        val result = im.verifyTrust("aabbccddeeff00112233", fakeKey)
+        assertIs<io.meshlink.crypto.VerifyResult.FirstSeen>(result)
+    }
+
+    @Test
+    fun verifyTrustReturnsTrustedAfterRepinOnKnownPeer() {
+        // Set up two SecurityEngines so the peer key is registered
+        val seA = SecurityEngine(crypto = crypto, localPeerId = localPeerId)
+        val seB = SecurityEngine(crypto = crypto, localPeerId = remotePeerId)
+        seA.registerPeerKey(remotePeerId.toKey(), seB.localPublicKey)
+
+        val routingA = RoutingEngine(localPeerId = localPeerId.toKey())
+        val pqsA = PeerQueryService(routingEngine = routingA, securityEngine = seA)
+        val im = IdentityManager(
+            securityEngine = seA,
+            crypto = crypto,
+            trustMode = io.meshlink.crypto.TrustMode.SOFT_REPIN,
+            secureStorage = null,
+            peerPublicKey = { pqsA.peerPublicKey(it) },
+        )
+
+        val peerIdHex = remotePeerId.toKey().toString()
+
+        // Before repin: verify returns FirstSeen (TOFU)
+        val beforeRepin = im.verifyTrust(peerIdHex, seB.localPublicKey)
+        assertIs<io.meshlink.crypto.VerifyResult.FirstSeen>(beforeRepin)
+
+        // Repin the key
+        val repinResult = im.repinKey(peerIdHex)
+        assertTrue(repinResult.isSuccess)
+
+        // After repin: verify returns Trusted
+        val afterRepin = im.verifyTrust(peerIdHex, seB.localPublicKey)
+        assertIs<io.meshlink.crypto.VerifyResult.Trusted>(afterRepin)
+    }
+
+    @Test
+    fun verifyTrustReturnsFirstSeenWithNullTrustStore() {
+        val im = IdentityManager(
+            securityEngine = null,
+            crypto = null,
+            trustMode = io.meshlink.crypto.TrustMode.SOFT_REPIN,
+            secureStorage = null,
+            peerPublicKey = { null },
+        )
+        val result = im.verifyTrust("deadbeef", ByteArray(32))
+        assertIs<io.meshlink.crypto.VerifyResult.FirstSeen>(result)
     }
 }

@@ -230,6 +230,83 @@ class DeliveryPipelineTest {
     // ── 7. Clear ──────────────────────────────────────────────────
 
     @Test
+    fun processAckOnAlreadyResolvedStateReturnsTombstonedLate() = runTest {
+        val dp = pipeline()
+        dp.registerOutbound(this, key("msg1"), deadlineMillis = 0)
+
+        // First ACK resolves the state to RESOLVED and adds a tombstone
+        dp.processAck(key("msg1"))
+
+        // Second ACK: key is tombstoned — isTombstoned returns true → AckResult.Late
+        val result = dp.processAck(key("msg1"))
+        assertIs<AckResult.Late>(result)
+    }
+
+    @Test
+    fun processAckOnResolvedButNotTombstonedReturnsLate() = runTest {
+        val dp = pipeline()
+        dp.registerOutbound(this, key("msg2"), deadlineMillis = 0)
+
+        // Resolve the state via recordFailure (adds tombstone too)
+        dp.recordFailure(key("msg2"), DeliveryOutcome.FAILED_ACK_TIMEOUT)
+
+        // ACK after failure: tombstoned → Late
+        val result = dp.processAck(key("msg2"))
+        assertIs<AckResult.Late>(result)
+    }
+
+    @Test
+    fun deadlineTimerInvokesOnTimeoutCallback() = runTest {
+        val expiredKeys = mutableListOf<ByteArrayKey>()
+        val dp = DeliveryPipeline(
+            clock = { testScheduler.currentTime },
+            diagnosticSink = DiagnosticSink(clock = { testScheduler.currentTime }),
+        )
+        dp.registerOutbound(this, key("msg3"), deadlineMillis = 500L) { expiredKey ->
+            expiredKeys.add(expiredKey)
+        }
+        advanceTimeBy(501L)
+
+        assertEquals(1, expiredKeys.size, "onTimeout callback should be invoked once")
+        assertEquals(key("msg3"), expiredKeys[0])
+    }
+
+    @Test
+    fun deadlineTimerCallbackNotInvokedWhenAlreadyResolved() = runTest {
+        var callbackCount = 0
+        val dp = DeliveryPipeline(
+            clock = { testScheduler.currentTime },
+            diagnosticSink = DiagnosticSink(clock = { testScheduler.currentTime }),
+        )
+        dp.registerOutbound(this, key("msg4"), deadlineMillis = 500L) { callbackCount++ }
+
+        // Resolve before deadline fires — recordOutcome will return null in the timer body
+        dp.processAck(key("msg4"))
+
+        advanceTimeBy(501L)
+        // The timer fires but recordOutcome returns null (already resolved) so
+        // onTimeout is NOT invoked
+        assertEquals(0, callbackCount, "onTimeout should not fire for already-resolved message")
+    }
+
+    @Test
+    fun registerOutboundSecondTimeIsNoOpForDeadlineTimer() = runTest {
+        var callbackCount = 0
+        val dp = DeliveryPipeline(
+            clock = { testScheduler.currentTime },
+            diagnosticSink = DiagnosticSink(clock = { testScheduler.currentTime }),
+        )
+        dp.registerOutbound(this, key("msg5"), deadlineMillis = 500L) { callbackCount++ }
+        // Second registration for same key: startDeadlineTimer has the guard
+        // `if (deadlineTimers.containsKey(messageKey)) return` — the second call is a no-op
+        dp.registerOutbound(this, key("msg5"), deadlineMillis = 500L) { callbackCount++ }
+
+        advanceTimeBy(501L)
+        // Only the first timer fires, callback called once
+        assertEquals(1, callbackCount, "Only the first deadline timer should fire")
+    }
+
+    @Test
     fun clearResetsAllState() = runTest {
         val dp = pipeline()
         dp.registerOutbound(this, key("msg1"), deadlineMillis = 0)

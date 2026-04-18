@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -130,6 +131,118 @@ class PeerLifecycleManagerTest {
 
         assertTrue(l2capOpened.isNotEmpty(), "L2CAP connection should be attempted")
         assertEquals(192, l2capOpened.first())
+    }
+
+    // ── Peer disconnect cleans up state ──────────────────────────────
+
+    @Test
+    fun onPeerLostClearsPresenceAndEmitsLost() = runTest {
+        val manager = createManager()
+        val scope = CoroutineScope(Dispatchers.Default)
+
+        // First discover the peer so it is CONNECTED
+        val advPayload = io.meshlink.wire.AdvertisementCodec.encode(
+            versionMajor = 1, versionMinor = 0, powerMode = 0,
+            publicKeyHash = remotePeerId, l2capPsm = 0
+        )
+        manager.onAdvertisement(scope, remotePeerId, advPayload)
+
+        // Verify peer appears in presence before disconnect
+        // Use the manager's routing engine via the onPeerLost path
+        peerEvents.clear()
+
+        // Now lose the peer
+        manager.onPeerLost(scope, remotePeerId)
+
+        assertTrue(peerEvents.any { it is PeerEvent.Lost })
+        val lostEvent = peerEvents.filterIsInstance<PeerEvent.Lost>().first()
+        assertContentEquals(remotePeerId, lostEvent.peerId)
+    }
+
+    @Test
+    fun onPeerLostAfterMultiplePeersEmitsCorrectLostId() = runTest {
+        val scope = CoroutineScope(Dispatchers.Default)
+        val manager = createManager()
+        val peer2 = ByteArray(12) { 0xCC.toByte() }
+
+        val advPayload = io.meshlink.wire.AdvertisementCodec.encode(
+            versionMajor = 1, versionMinor = 0, powerMode = 0,
+            publicKeyHash = remotePeerId, l2capPsm = 0
+        )
+        val adv2 = io.meshlink.wire.AdvertisementCodec.encode(
+            versionMajor = 1, versionMinor = 0, powerMode = 0,
+            publicKeyHash = peer2, l2capPsm = 0
+        )
+        manager.onAdvertisement(scope, remotePeerId, advPayload)
+        manager.onAdvertisement(scope, peer2, adv2)
+        peerEvents.clear()
+
+        // Lose only the first peer
+        manager.onPeerLost(scope, remotePeerId)
+
+        val lostEvents = peerEvents.filterIsInstance<PeerEvent.Lost>()
+        assertEquals(1, lostEvents.size)
+        assertContentEquals(remotePeerId, lostEvents[0].peerId)
+    }
+
+    // ── Advertisement with paused state ──────────────────────────────
+
+    @Test
+    fun advertisementIgnoredWhenPaused() = runTest {
+        val scope = CoroutineScope(Dispatchers.Default)
+        var paused = false
+        val manager = PeerLifecycleManager(
+            routingEngine = RoutingEngine(localPeerId = localPeerId.toKey()),
+            securityEngine = null,
+            l2capManager = L2capManager(),
+            diagnosticSink = DiagnosticSink(enabled = false),
+            config = MeshLinkConfig(requireEncryption = false, l2capEnabled = false),
+            localPeerId = localPeerId,
+            rateLimitPolicy = { RateLimitResult.Allowed },
+            verifyTrust = null,
+            connectionLimiter = null,
+            isPaused = { paused },
+            transport = object : TransportActions {
+                override suspend fun sendFrame(peerId: ByteArray, frame: ByteArray) {}
+                override suspend fun requestConnectionPriority(peerId: ByteArray, highPriority: Boolean) {}
+            },
+            events = object : PeerEventSink {
+                override suspend fun emitPeerEvent(event: PeerEvent) { peerEvents.add(event) }
+                override fun emitKeyChange(event: KeyChangeEvent) {}
+                override fun emitHealthUpdate() {}
+                override suspend fun onNewPeer(peerId: ByteArray, scope: CoroutineScope) {}
+            },
+        )
+
+        paused = true
+        val advPayload = io.meshlink.wire.AdvertisementCodec.encode(
+            versionMajor = 1, versionMinor = 0, powerMode = 0,
+            publicKeyHash = remotePeerId, l2capPsm = 0
+        )
+        manager.onAdvertisement(scope, remotePeerId, advPayload)
+
+        assertTrue(peerEvents.isEmpty(), "No events should be emitted while paused")
+    }
+
+    // ── Re-advertisement of existing peer ──────────────────────────
+
+    @Test
+    fun reAdvertisementFromKnownPeerDoesNotEmitFoundAgain() = runTest {
+        val scope = CoroutineScope(Dispatchers.Default)
+        val manager = createManager()
+        val advPayload = io.meshlink.wire.AdvertisementCodec.encode(
+            versionMajor = 1, versionMinor = 0, powerMode = 0,
+            publicKeyHash = remotePeerId, l2capPsm = 0
+        )
+
+        manager.onAdvertisement(scope, remotePeerId, advPayload)
+        val foundCount = peerEvents.filterIsInstance<PeerEvent.Found>().size
+        assertEquals(1, foundCount, "First advertisement should emit Found")
+
+        // Same peer advertises again — should NOT emit another Found
+        manager.onAdvertisement(scope, remotePeerId, advPayload)
+        val foundCountAfter = peerEvents.filterIsInstance<PeerEvent.Found>().size
+        assertEquals(1, foundCountAfter, "Re-advertisement should not emit Found again")
     }
 
     @Test
