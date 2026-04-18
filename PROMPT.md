@@ -73,10 +73,14 @@
 
 > analyze the codebase and update the docs to align with each other
 
-> /skill:documentation-writer go through all the documentation and propose changes to be aligned with the Diátaxis framework
+> go through all the documentation and propose changes to be aligned with the Diátaxis framework
 
 `proceed` multiple times until satisfactory
 
 ### Notes
 
  Note: Kover (JetBrains' KMP-native coverage tool) is incompatible with the `com.android.kotlin.multiplatform.library` AGP plugin as of 2026-04. JaCoCo covers JVM test execution which runs all `commonMain` + `commonTest` code — the same test suite CI depends on.
+
+# Skill
+
+> create a new skill from reading the documentation at https://diataxis.fr
