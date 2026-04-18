@@ -3735,6 +3735,17 @@ class MeshLinkTest {
         b.stop()
         advanceUntilIdle()
         a.stop()
+        advanceUntilIdle()
+
+        // Remove BLE neighbor link before restart: b.stop() tears down its
+        // transport on Dispatchers.Default (not the test scheduler), so
+        // Bob's transport may still appear as "advertising" when Alice
+        // restarts and calls startAdvertisingAndScanning(). Unlinking
+        // prevents a spurious re-discovery that would mask the state-reset
+        // assertion.
+        transportA.unlinkFrom(transportB)
+        advanceUntilIdle()
+
         a.start()
         advanceUntilIdle()
 
