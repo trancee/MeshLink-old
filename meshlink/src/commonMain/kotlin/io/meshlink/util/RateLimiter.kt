@@ -13,7 +13,10 @@ class RateLimiter(
         while (timestamps.isNotEmpty() && now - timestamps.first() > windowMillis) {
             timestamps.removeFirst()
         }
-        if (timestamps.size >= maxEvents) return false
+        if (timestamps.size >= maxEvents) {
+            if (timestamps.isEmpty()) events.remove(key)
+            return false
+        }
         timestamps.addLast(now)
         return true
     }

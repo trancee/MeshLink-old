@@ -122,6 +122,9 @@ internal class TransferEngine(
                 inboundCountByPeer[fromPeerId] = (inboundCountByPeer[fromPeerId] ?: 0) + 1
             }
         }
+        // C2-FIX: Reject out-of-range sequence numbers to prevent unbounded map growth
+        // and unkillable sessions from malicious or buggy senders.
+        if (seqNum !in 0 until totalChunks) return ChunkAcceptResult.Rejected
         state.chunks[seqNum] = chunkPayload
         state.sackTracker.record(seqNum)
 

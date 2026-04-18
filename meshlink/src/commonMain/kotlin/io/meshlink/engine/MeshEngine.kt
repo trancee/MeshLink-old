@@ -801,6 +801,10 @@ internal class MeshEngine(
         if (handle == null) {
             // FIND-06: Return a queued result instead of an opaque exception.
             // Under POWER_SAVER the limit is 1, so bursts frequently hit this.
+            // C1-FIX: Cancel the delivery deadline registered above — otherwise
+            // the live timer emits a spurious TransferFailure for a message that
+            // was never actually sent (it was queued).
+            deliveryPipeline.cancelDeadline(key)
             return Result.success(
                 SendResult.Queued(MessageId.fromBytes(messageId), QueueReason.TRANSFER_LIMIT)
             )

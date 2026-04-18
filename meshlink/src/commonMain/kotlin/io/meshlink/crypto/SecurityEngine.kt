@@ -78,8 +78,11 @@ internal class SecurityEngine(
                 return UnsealResult.Decrypted(
                     sealer.unseal(localKeyPair.privateKey, senderKey, payload, sessionSecret)
                 )
+            } catch (_: IllegalArgumentException) {
+                // AEAD auth failure (PureKotlinCryptoProvider) — fall through to try without session
             } catch (_: Exception) {
-                // Session key mismatch — fall through to try without session
+                // Platform AEAD failures (e.g. JCA AEADBadTagException) are not
+                // IllegalArgumentException in KMP. Broad catch is intentional here.
             }
         }
 
@@ -89,7 +92,11 @@ internal class SecurityEngine(
                 UnsealResult.Decrypted(
                     sealer.unseal(localKeyPair.privateKey, senderKey, payload)
                 )
+            } catch (_: IllegalArgumentException) {
+                UnsealResult.Failed(payload)
             } catch (_: Exception) {
+                // Platform AEAD failures (e.g. JCA AEADBadTagException) are not
+                // IllegalArgumentException in KMP. Broad catch is intentional here.
                 UnsealResult.Failed(payload)
             }
         }

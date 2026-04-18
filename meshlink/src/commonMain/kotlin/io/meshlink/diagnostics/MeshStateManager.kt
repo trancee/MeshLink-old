@@ -78,8 +78,8 @@ internal class MeshStateManager(
         }
         val cap = config.bufferCapacity.toFloat().coerceAtLeast(1f)
         return MeshHealthSnapshot(
-            connectedPeers = re.peerCount,
-            reachablePeers = re.connectedPeerCount,
+            connectedPeers = re.connectedPeerCount,
+            reachablePeers = re.peerCount,
             bufferUtilizationPercent = utilPercent,
             activeTransfers = te.outboundCount,
             powerMode = engines.powerManager.currentMode,

@@ -87,7 +87,7 @@ data class MeshLinkConfig(
             violations.add("l2capRetryAttempts ($l2capRetryAttempts) must be >= 0 when l2capEnabled is true")
         }
         // Protocol / advanced field validations
-        if (diagnosticBufferCapacity < 0) violations.add("diagnosticBufferCapacity must be non-negative")
+        if (diagnosticBufferCapacity < 1) violations.add("diagnosticBufferCapacity must be >= 1")
         if (dedupCapacity <= 0) violations.add("dedupCapacity must be positive")
         if (rateLimitMaxSends > 0 && rateLimitWindowMillis <= 0) {
             violations.add("rateLimitWindowMillis must be positive when rate limiting is enabled")

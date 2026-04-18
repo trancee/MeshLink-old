@@ -82,8 +82,18 @@ internal class RoutingTable(
             return emptyList()
         }
         return destRoutes.values.sortedWith(
-            compareByDescending<Route> { it.sequenceNumber }
-                .thenBy { it.cost }
+            // H8-FIX: Use modular sequence number comparison for correct ordering
+            // at wraparound boundaries (65535 → 0), instead of raw UInt comparison
+            // which would prefer the stale 65535 over the fresh 0.
+            Comparator<Route> { a, b ->
+                val seqA = a.sequenceNumber.toUShort()
+                val seqB = b.sequenceNumber.toUShort()
+                when {
+                    seqA == seqB -> 0
+                    RoutingEngine.isSeqNoNewer(seqA, seqB) -> -1 // a is newer → sort first
+                    else -> 1
+                }
+            }.thenBy { it.cost }
         )
     }
 

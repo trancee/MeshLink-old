@@ -443,12 +443,12 @@ class MeshIntegrationTest {
         advanceUntilIdle()
 
         val healthBefore = alice.meshHealth()
-        assertEquals(1, healthBefore.connectedPeers)
+        assertEquals(1, healthBefore.reachablePeers)
 
         alice.stop()
 
         val healthAfter = alice.meshHealth()
-        assertEquals(0, healthAfter.connectedPeers)
+        assertEquals(0, healthAfter.reachablePeers)
         assertEquals(0, healthAfter.reachablePeers)
     }
 
@@ -627,7 +627,7 @@ class MeshIntegrationTest {
         // Every peer should see count-1 connected peers
         for (i in 0 until count) {
             val health = nodes[i].meshHealth()
-            assertEquals(count - 1, health.connectedPeers, "peer $i should see ${count - 1} peers")
+            assertEquals(count - 1, health.reachablePeers, "peer $i should see ${count - 1} peers")
         }
 
         nodes.forEach { it.stop() }
@@ -650,18 +650,18 @@ class MeshIntegrationTest {
         advanceUntilIdle()
         tAlice.simulateDiscovery(peerIdBob); tBob.simulateDiscovery(peerIdAlice)
         advanceUntilIdle()
-        assertEquals(1, alice.meshHealth().connectedPeers)
+        assertEquals(1, alice.meshHealth().reachablePeers)
         alice.stop(); bob.stop()
 
         // After stop, health should be cleared
-        assertEquals(0, alice.meshHealth().connectedPeers)
+        assertEquals(0, alice.meshHealth().reachablePeers)
 
         // Cycle 2 — mesh should work again
         alice.start(); bob.start()
         advanceUntilIdle()
         tAlice.simulateDiscovery(peerIdBob); tBob.simulateDiscovery(peerIdAlice)
         advanceUntilIdle()
-        assertEquals(1, alice.meshHealth().connectedPeers)
+        assertEquals(1, alice.meshHealth().reachablePeers)
 
         val receiveJob = launch { bob.messages.first() }
         alice.send(peerIdBob, "after restart".encodeToByteArray())
@@ -1037,15 +1037,15 @@ class MeshIntegrationTest {
 
         tAlice.simulateDiscovery(peerIdBob)
         advanceUntilIdle()
-        assertEquals(1, alice.meshHealth().connectedPeers)
+        assertEquals(1, alice.meshHealth().reachablePeers)
 
         // First sweep miss — still tracked
         alice.sweep(emptySet())
-        assertEquals(1, alice.meshHealth().connectedPeers, "first miss: still tracked")
+        assertEquals(1, alice.meshHealth().reachablePeers, "first miss: still tracked")
 
         // Second sweep miss — evicted
         val presenceEvicted = alice.sweep(emptySet())
-        assertEquals(0, alice.meshHealth().connectedPeers, "second miss: evicted")
+        assertEquals(0, alice.meshHealth().reachablePeers, "second miss: evicted")
         assertEquals(1, presenceEvicted.size, "should report 1 evicted peer")
 
         alice.stop()
@@ -1387,7 +1387,7 @@ class MeshIntegrationTest {
 
         // A should not see B as a connected peer
         val health = a.meshHealth()
-        assertEquals(0, health.connectedPeers, "A should have 0 peers (mesh hash mismatch)")
+        assertEquals(0, health.reachablePeers, "A should have 0 peers (mesh hash mismatch)")
 
         a.stop(); b.stop()
         testScheduler.advanceTimeBy(1L)
@@ -1426,7 +1426,7 @@ class MeshIntegrationTest {
 
         // Null appId peer should connect to any peer
         val health = a.meshHealth()
-        assertTrue(health.connectedPeers >= 1, "Null appId should match any peer")
+        assertTrue(health.reachablePeers >= 1, "Null appId should match any peer")
 
         a.stop(); b.stop()
         testScheduler.advanceTimeBy(1L)
@@ -1743,8 +1743,8 @@ class MeshIntegrationTest {
 
         val health = alice.meshHealth()
         assertTrue(
-            health.connectedPeers <= 2,
-            "PowerSaver should limit to 2 connections, got ${health.connectedPeers}",
+            health.reachablePeers <= 2,
+            "PowerSaver should limit to 2 connections, got ${health.reachablePeers}",
         )
 
         alice.stop()

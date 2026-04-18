@@ -34,10 +34,12 @@ internal object TlvCodec {
      */
     fun encode(entries: List<TlvEntry>): ByteArray {
         val bodySize = entries.sumOf { TLV_HEADER_SIZE + it.value.size }
+        require(bodySize <= UShort.MAX_VALUE.toInt()) { "TLV extension body too large: $bodySize" }
         val result = ByteArray(EXTENSION_LENGTH_SIZE + bodySize)
         putUShortLE(result, 0, bodySize.toUShort())
         var offset = EXTENSION_LENGTH_SIZE
         for (entry in entries) {
+            require(entry.value.size <= UShort.MAX_VALUE.toInt()) { "TLV entry value too large" }
             result[offset] = entry.tag.toByte()
             putUShortLE(result, offset + 1, entry.value.size.toUShort())
             entry.value.copyInto(result, offset + TLV_HEADER_SIZE)

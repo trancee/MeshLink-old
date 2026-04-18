@@ -25,7 +25,7 @@ internal class PayloadEnvelope(
 
     fun wrap(payload: ByteArray): ByteArray {
         // Step 1: compress if enabled
-        val inner = if (compressor == null) {
+        val inner = if (!compressionEnabled || compressor == null) {
             payload
         } else if (payload.size < compressionMinBytes) {
             uncompressedEnvelope(payload)

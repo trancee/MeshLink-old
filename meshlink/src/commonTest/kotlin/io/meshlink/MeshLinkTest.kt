@@ -586,7 +586,7 @@ class MeshLinkTest {
 
         // Initially: no peers, no transfers
         var health = alice.meshHealth()
-        assertEquals(0, health.connectedPeers)
+        assertEquals(0, health.reachablePeers)
         assertEquals(0, health.activeTransfers)
 
         // Discover Bob
@@ -594,7 +594,7 @@ class MeshLinkTest {
         advanceUntilIdle()
 
         health = alice.meshHealth()
-        assertEquals(1, health.connectedPeers)
+        assertEquals(1, health.reachablePeers)
 
         alice.stop()
     }
@@ -948,15 +948,15 @@ class MeshLinkTest {
         // Discover Bob
         transportAlice.simulateDiscovery(peerIdBob)
         advanceUntilIdle()
-        assertEquals(1, alice.meshHealth().connectedPeers)
+        assertEquals(1, alice.meshHealth().reachablePeers)
 
         // First sweep with empty seen set — Bob misses once (still tracked)
         alice.sweep(emptySet())
-        assertEquals(1, alice.meshHealth().connectedPeers, "First miss: still tracked")
+        assertEquals(1, alice.meshHealth().reachablePeers, "First miss: still tracked")
 
         // Second sweep — Bob misses again → evicted
         val presenceEvicted = alice.sweep(emptySet())
-        assertEquals(0, alice.meshHealth().connectedPeers, "Second miss: evicted")
+        assertEquals(0, alice.meshHealth().reachablePeers, "Second miss: evicted")
         assertEquals(1, presenceEvicted.size, "Should report 1 evicted peer")
 
         alice.stop()
@@ -1233,7 +1233,7 @@ class MeshLinkTest {
         // Should still function normally
         transportAlice.simulateDiscovery(peerIdBob)
         advanceUntilIdle()
-        assertEquals(1, alice.meshHealth().connectedPeers)
+        assertEquals(1, alice.meshHealth().reachablePeers)
 
         alice.stop()
     }
@@ -1248,7 +1248,7 @@ class MeshLinkTest {
         advanceUntilIdle()
 
         // No peers discovered — broadcast should still succeed
-        assertEquals(0, alice.meshHealth().connectedPeers)
+        assertEquals(0, alice.meshHealth().reachablePeers)
         val result = alice.broadcast("hello void".encodeToByteArray(), 3u)
         assertTrue(result.isSuccess, "Broadcast to zero peers should succeed")
 
@@ -1395,15 +1395,15 @@ class MeshLinkTest {
 
         transportAlice.simulateDiscovery(peerIdBob)
         advanceUntilIdle()
-        assertEquals(1, alice.meshHealth().connectedPeers)
+        assertEquals(1, alice.meshHealth().reachablePeers)
 
         alice.pause()
         // Peers should still be tracked while paused
-        assertEquals(1, alice.meshHealth().connectedPeers, "Peers preserved during pause")
+        assertEquals(1, alice.meshHealth().reachablePeers, "Peers preserved during pause")
 
         alice.resume()
         advanceUntilIdle()
-        assertEquals(1, alice.meshHealth().connectedPeers, "Peers preserved after resume")
+        assertEquals(1, alice.meshHealth().reachablePeers, "Peers preserved after resume")
 
         alice.stop()
     }
@@ -1449,20 +1449,20 @@ class MeshLinkTest {
         transportAlice.simulateDiscovery(peerIdBob)
         transportAlice.simulateDiscovery(peerIdCharlie)
         advanceUntilIdle()
-        assertEquals(2, alice.meshHealth().connectedPeers)
+        assertEquals(2, alice.meshHealth().reachablePeers)
 
         // Sweep with all peers seen — nobody evicted
         val allSeen = setOf(peerIdBob.toHex(), peerIdCharlie.toHex())
         val presenceEvicted1 = alice.sweep(allSeen)
         assertEquals(0, presenceEvicted1.size, "No eviction when all peers seen")
-        assertEquals(2, alice.meshHealth().connectedPeers, "Both peers preserved")
+        assertEquals(2, alice.meshHealth().reachablePeers, "Both peers preserved")
 
         // Multiple sweeps with all seen — still nobody evicted
         val presenceEvicted2 = alice.sweep(allSeen)
         val presenceEvicted3 = alice.sweep(allSeen)
         assertEquals(0, presenceEvicted2.size)
         assertEquals(0, presenceEvicted3.size)
-        assertEquals(2, alice.meshHealth().connectedPeers, "All peers still present after 3 sweeps")
+        assertEquals(2, alice.meshHealth().reachablePeers, "All peers still present after 3 sweeps")
 
         alice.stop()
     }
@@ -1742,18 +1742,18 @@ class MeshLinkTest {
         transportAlice.simulateDiscovery(peerIdBob)
         transportAlice.simulateDiscovery(peerIdCharlie)
         advanceUntilIdle()
-        assertEquals(2, alice.meshHealth().connectedPeers)
+        assertEquals(2, alice.meshHealth().reachablePeers)
 
         // First sweep with only Charlie seen → Bob gets first miss
         val presenceEvicted1 = alice.sweep(setOf(peerIdCharlie.toHex()))
         assertEquals(0, presenceEvicted1.size, "No eviction after 1 miss")
-        assertEquals(2, alice.meshHealth().connectedPeers, "Bob disconnected but not evicted")
+        assertEquals(2, alice.meshHealth().reachablePeers, "Bob disconnected but not evicted")
 
         // Second sweep with only Charlie seen → Bob gets second miss → evicted
         val presenceEvicted2 = alice.sweep(setOf(peerIdCharlie.toHex()))
         assertEquals(1, presenceEvicted2.size, "Bob should be evicted")
         assertTrue(presenceEvicted2.contains(peerIdBob.toHex()), "Evicted set should contain Bob's ID")
-        assertEquals(1, alice.meshHealth().connectedPeers, "Only Charlie remains")
+        assertEquals(1, alice.meshHealth().reachablePeers, "Only Charlie remains")
 
         alice.stop()
     }
@@ -2167,12 +2167,12 @@ class MeshLinkTest {
         transportAlice.simulateDiscovery(peerIdBob)
         transportBob.simulateDiscovery(peerIdAlice)
         advanceUntilIdle()
-        assertEquals(1, alice.meshHealth().connectedPeers)
+        assertEquals(1, alice.meshHealth().reachablePeers)
 
         // Evict Bob via sweep (two misses)
         alice.sweep(emptySet())
         alice.sweep(emptySet())
-        assertEquals(0, alice.meshHealth().connectedPeers, "Bob should be evicted")
+        assertEquals(0, alice.meshHealth().reachablePeers, "Bob should be evicted")
 
         // Send should queue + trigger RREQ — returns success (AODV queues)
         val queueResult = alice.send(peerIdBob, "during-loss".encodeToByteArray())
@@ -2181,7 +2181,7 @@ class MeshLinkTest {
         // Bob reappears
         transportAlice.simulateDiscovery(peerIdBob)
         advanceUntilIdle()
-        assertEquals(1, alice.meshHealth().connectedPeers, "Bob should be rediscovered")
+        assertEquals(1, alice.meshHealth().reachablePeers, "Bob should be rediscovered")
 
         // Send should now work
         val received = mutableListOf<Message>()
@@ -2293,7 +2293,7 @@ class MeshLinkTest {
 
         // Verify clean state
         assertEquals(0, alice.meshHealth().activeTransfers, "Transfers cleared after stop")
-        assertEquals(0, alice.meshHealth().connectedPeers, "Peers cleared after stop")
+        assertEquals(0, alice.meshHealth().reachablePeers, "Peers cleared after stop")
 
         // Restart should work fine
         alice.start()
@@ -2552,7 +2552,7 @@ class MeshLinkTest {
         // Discover Bob
         transportAlice.simulateDiscovery(peerIdBob)
         advanceUntilIdle()
-        assertEquals(1, alice.meshHealth().connectedPeers)
+        assertEquals(1, alice.meshHealth().reachablePeers)
 
         // Collect diagnostics via flow
         val events = mutableListOf<DiagnosticEvent>()
@@ -2562,7 +2562,7 @@ class MeshLinkTest {
         // Two sweeps without Bob → evicted
         alice.sweep(emptySet()) // miss 1
         alice.sweep(emptySet()) // miss 2 → evicted
-        assertEquals(0, alice.meshHealth().connectedPeers)
+        assertEquals(0, alice.meshHealth().reachablePeers)
         advanceUntilIdle()
 
         // Should have PEER_PRESENCE_EVICTED event
@@ -2756,13 +2756,13 @@ class MeshLinkTest {
 
         // Add route, send a message, verify state exists
         alice.addRoute(peerIdBob.toHex(), peerIdBob.toHex(), 1.0, 1u)
-        assertEquals(1, alice.meshHealth().connectedPeers)
+        assertEquals(1, alice.meshHealth().reachablePeers)
 
         // Stop
         alice.stop()
 
         // All state should be cleared
-        assertEquals(0, alice.meshHealth().connectedPeers, "Peers should be cleared after stop")
+        assertEquals(0, alice.meshHealth().reachablePeers, "Peers should be cleared after stop")
         assertEquals(0, alice.meshHealth().activeTransfers, "Transfers should be cleared")
         assertEquals(0, alice.meshHealth().bufferUtilizationPercent, "Buffer should be empty")
 
@@ -2772,7 +2772,7 @@ class MeshLinkTest {
         transportAlice.simulateDiscovery(peerIdBob)
         advanceUntilIdle()
 
-        assertEquals(1, alice.meshHealth().connectedPeers, "Should rediscover peers after restart")
+        assertEquals(1, alice.meshHealth().reachablePeers, "Should rediscover peers after restart")
 
         alice.stop()
     }
@@ -3415,7 +3415,7 @@ class MeshLinkTest {
         alice.start()
         advanceUntilIdle()
         val health = alice.meshHealth()
-        assertEquals(0, health.connectedPeers, "Fresh start should have no peers")
+        assertEquals(0, health.reachablePeers, "Fresh start should have no peers")
         alice.stop()
     }
 
@@ -3643,7 +3643,7 @@ class MeshLinkTest {
 
         // Peer still healthy
         val health = a.meshHealth()
-        assertEquals(1, health.connectedPeers)
+        assertEquals(1, health.reachablePeers)
 
         // Simulate single-byte unknown type — also safe
         transportA.receiveData(peerIdBob, byteArrayOf(0x7F))
@@ -3767,7 +3767,7 @@ class MeshLinkTest {
 
         // No peers, no messages, no transfers
         val health = a.meshHealth()
-        assertEquals(0, health.connectedPeers)
+        assertEquals(0, health.reachablePeers)
         assertEquals(0, health.bufferUtilizationPercent)
         assertEquals(PowerMode.PERFORMANCE, health.powerMode)
 
@@ -6899,23 +6899,26 @@ class MeshLinkTest {
         advanceUntilIdle()
 
         val health1 = alice.meshHealth()
-        assertEquals(1, health1.connectedPeers, "Bob should be a connected peer")
+        assertEquals(1, health1.reachablePeers, "Bob should be a known peer")
+        assertEquals(1, health1.connectedPeers, "Bob should be BLE-connected")
 
         // First sweep with Bob absent → DISCONNECTED (still known, but not connected)
         alice.sweep(emptySet())
         advanceUntilIdle()
         val health2 = alice.meshHealth()
-        // Bob is DISCONNECTED but still in allPeerIds (connectedPeers = still counted)
-        // reachablePeers uses connectedPeerIds() which filters CONNECTED only
-        assertEquals(0, health2.reachablePeers,
-            "Bob should not be reachable after 1 sweep miss (DISCONNECTED)")
-        assertTrue(health2.connectedPeers >= 0,
-            "connectedPeers should not crash")
+        // Bob is DISCONNECTED but still in allPeerIds (reachablePeers)
+        // connectedPeers uses connectedPeerIds() which filters CONNECTED only
+        assertEquals(1, health2.reachablePeers,
+            "Bob should still be reachable after 1 sweep miss (DISCONNECTED but tracked)")
+        assertEquals(0, health2.connectedPeers,
+            "Bob should not be BLE-connected after 1 sweep miss")
 
         // Second sweep with Bob absent → EVICTED (removed entirely)
         alice.sweep(emptySet())
         advanceUntilIdle()
         val health3 = alice.meshHealth()
+        assertEquals(0, health3.reachablePeers,
+            "Bob should be evicted after 2 sweep misses")
         assertEquals(0, health3.connectedPeers,
             "Bob should be evicted after 2 sweep misses")
         assertEquals(0, health3.reachablePeers,
@@ -7623,7 +7626,7 @@ class MeshLinkTest {
 
         // Bob should now be known — verify via meshHealth showing connected peers
         val health = alice.meshHealth()
-        assertTrue(health.connectedPeers > 0, "Peer should be tracked after receiving keepalive")
+        assertTrue(health.reachablePeers > 0, "Peer should be tracked after receiving keepalive")
 
         alice.stop()
         testScheduler.advanceTimeBy(1L)
@@ -7715,20 +7718,20 @@ class MeshLinkTest {
         advanceUntilIdle()
         transport.simulateDiscovery(peerIdBob)
         advanceUntilIdle()
-        assertEquals(1, alice.meshHealth().connectedPeers, "Bob should be connected")
+        assertEquals(1, alice.meshHealth().reachablePeers, "Bob should be connected")
 
         alice.stop()
         advanceUntilIdle()
 
         // After stop, presence state must be cleared
-        assertEquals(0, alice.meshHealth().connectedPeers, "No peers after stop")
+        assertEquals(0, alice.meshHealth().reachablePeers, "No peers after stop")
 
         // Second cycle: Bob should be re-discoverable
         alice.start()
         advanceUntilIdle()
         transport.simulateDiscovery(peerIdBob)
         advanceUntilIdle()
-        assertEquals(1, alice.meshHealth().connectedPeers, "Bob should be connected again after restart")
+        assertEquals(1, alice.meshHealth().reachablePeers, "Bob should be connected again after restart")
 
         alice.stop()
         advanceUntilIdle()
