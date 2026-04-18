@@ -325,4 +325,52 @@ class DeliveryPipelineTest {
         // Should be Confirmed (not ConfirmedAndRelay) since reverse path was cleared
         assertIs<AckResult.Confirmed>(result)
     }
+
+    // --- Coverage: checkReplay counter=0 early return, tombstone expiry, processAck after tombstone ---
+
+    @Test
+    fun checkReplayWithCounterZeroAlwaysPasses() {
+        val dp = pipeline()
+        val origin = key("origin1")
+        // counter=0 should always return true (early return branch)
+        assertTrue(dp.checkReplay(origin, 0uL))
+        assertTrue(dp.checkReplay(origin, 0uL))
+        // Non-zero counter should also pass on first use
+        assertTrue(dp.checkReplay(origin, 1uL))
+    }
+
+    @Test
+    fun checkReplayEvictsOldestAtCapacity() {
+        val dp = DeliveryPipeline(
+            clock = { 0L },
+            diagnosticSink = DiagnosticSink(),
+            replayGuardMaxEntries = 3,
+        )
+        // Fill to capacity with 3 origins
+        assertTrue(dp.checkReplay(key("a"), 1uL))
+        assertTrue(dp.checkReplay(key("b"), 1uL))
+        assertTrue(dp.checkReplay(key("c"), 1uL))
+        // Adding a 4th should evict the oldest ("a")
+        assertTrue(dp.checkReplay(key("d"), 1uL))
+        // "a" was evicted so counter 1 is accepted again as fresh
+        assertTrue(dp.checkReplay(key("a"), 1uL))
+    }
+
+    @Test
+    fun processAckWithinTombstoneWindowIsLate() = runTest {
+        var now = 0L
+        val dp = pipeline(clock = { now }, tombstoneWindowMillis = 100L)
+        dp.registerOutbound(this, key("msg1"), deadlineMillis = 0)
+        dp.recordFailure(key("msg1"), DeliveryOutcome.FAILED_ACK_TIMEOUT)
+
+        // Within tombstone window: ACK should be Late (tombstone hit)
+        val lateResult = dp.processAck(key("msg1"))
+        assertIs<AckResult.Late>(lateResult)
+
+        // After tombstone window expires, the tombstone entry is cleaned up
+        // but the delivery state is still RESOLVED -> Late again (already-resolved path)
+        now = 200L
+        val result = dp.processAck(key("msg1"))
+        assertIs<AckResult.Late>(result)
+    }
 }

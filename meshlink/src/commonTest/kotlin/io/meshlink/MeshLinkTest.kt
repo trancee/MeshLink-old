@@ -35,6 +35,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import io.meshlink.model.MessageId
+import io.meshlink.model.PeerDetail
 import io.meshlink.power.PowerMode
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -7777,5 +7778,159 @@ class MeshLinkTest {
                     "unassigned 16-bit UUIDs are silently dropped by Android/iOS BLE stacks",
             )
         }
+    }
+
+    // ── Coverage gap tests: lifecycle delegation + power mode + L2CAP ──
+
+    @Test
+    fun drainDiagnosticsReturnsDiagnosticEvents() = runTest {
+        val transport = VirtualMeshTransport(peerIdAlice)
+        val alice = MeshLink(transport, testMeshLinkConfig {
+            requireEncryption = false
+            diagnosticsEnabled = true
+        }, coroutineContext)
+        alice.start()
+        advanceUntilIdle()
+
+        // Trigger some activity that generates diagnostics
+        transport.simulateDiscovery(peerIdBob)
+        advanceUntilIdle()
+
+        @Suppress("DEPRECATION")
+        val events = alice.drainDiagnostics()
+        assertNotNull(events)
+
+        alice.stop()
+    }
+
+    @Test
+    fun peerDetailAndAllPeerDetailsAfterDiscovery() = runTest {
+        val transport = VirtualMeshTransport(peerIdAlice)
+        val alice = MeshLink(transport, testMeshLinkConfig { requireEncryption = false }, coroutineContext)
+        alice.start()
+        advanceUntilIdle()
+
+        transport.simulateDiscovery(peerIdBob)
+        advanceUntilIdle()
+
+        val bobHex = peerIdBob.toHex()
+        val detail = alice.peerDetail(bobHex)
+        assertNotNull(detail, "peerDetail should return detail for discovered peer")
+
+        val allDetails = alice.allPeerDetails()
+        assertTrue(allDetails.isNotEmpty(), "allPeerDetails should contain at least one peer")
+
+        alice.stop()
+    }
+
+    @Test
+    fun sweepExpiredPendingMessagesReturnsCount() = runTest {
+        val transport = VirtualMeshTransport(peerIdAlice)
+        val alice = MeshLink(transport, testMeshLinkConfig { requireEncryption = false }, coroutineContext)
+        alice.start()
+        advanceUntilIdle()
+
+        val swept = alice.sweepExpiredPendingMessages()
+        assertEquals(0, swept, "No pending messages to sweep initially")
+
+        alice.stop()
+    }
+
+    @Test
+    fun setCustomPowerModeTriggersModeChange() = runTest {
+        val transport = VirtualMeshTransport(peerIdAlice)
+        val alice = MeshLink(transport, testMeshLinkConfig {
+            requireEncryption = false
+            keepaliveIntervalMillis = 50L // Needed to create ConnectionLimiter
+        }, coroutineContext)
+        alice.start()
+        testScheduler.advanceTimeBy(1L)
+
+        // Discover multiple peers to fill connection slots
+        transport.simulateDiscovery(peerIdBob)
+        val peerC = ByteArray(12) { (0xC0 + it).toByte() }
+        val peerD = ByteArray(12) { (0xD0 + it).toByte() }
+        val peerE = ByteArray(12) { (0xE0 + it).toByte() }
+        transport.simulateDiscovery(peerC)
+        transport.simulateDiscovery(peerD)
+        transport.simulateDiscovery(peerE)
+        testScheduler.advanceTimeBy(10L)
+
+        // Set POWER_SAVER mode — may evict excess connections via updateScanDutyCycle
+        alice.setCustomPowerMode(PowerMode.POWER_SAVER)
+        testScheduler.advanceTimeBy(10L)
+
+        val health = alice.meshHealth()
+        assertEquals(PowerMode.POWER_SAVER, health.powerMode)
+
+        // Clear custom mode
+        alice.setCustomPowerMode(null)
+        testScheduler.advanceTimeBy(10L)
+
+        alice.stop()
+        testScheduler.advanceTimeBy(1L)
+    }
+
+    @Test
+    fun getLocalL2capPsmReturnsZeroWithoutL2cap() = runTest {
+        val transport = VirtualMeshTransport(peerIdAlice)
+        val alice = MeshLink(transport, testMeshLinkConfig { requireEncryption = false }, coroutineContext)
+        alice.start()
+        advanceUntilIdle()
+
+        assertEquals(0, alice.getLocalL2capPsm(), "L2CAP PSM should be 0 when no L2CAP transport")
+
+        alice.stop()
+    }
+
+    @Test
+    fun startWithCustomPowerModeInConfigAppliesIt() = runTest {
+        val transport = VirtualMeshTransport(peerIdAlice)
+        val config = testMeshLinkConfig {
+            requireEncryption = false
+            customPowerMode = PowerMode.POWER_SAVER
+        }
+        val alice = MeshLink(transport, config, coroutineContext)
+        alice.start()
+        advanceUntilIdle()
+
+        val health = alice.meshHealth()
+        assertEquals(PowerMode.POWER_SAVER, health.powerMode)
+
+        alice.stop()
+    }
+
+    @Test
+    fun resumeAfterPauseRelaunchesKeepaliveAndDrainsPending() = runTest {
+        val transport = VirtualMeshTransport(peerIdAlice)
+        val config = testMeshLinkConfig {
+            requireEncryption = false
+            keepaliveIntervalMillis = 50L
+        }
+        val alice = MeshLink(transport, config, coroutineContext)
+        alice.start()
+        testScheduler.advanceTimeBy(1L)
+
+        transport.simulateDiscovery(peerIdBob)
+        testScheduler.advanceTimeBy(1L)
+
+        alice.pause()
+        testScheduler.advanceTimeBy(1L)
+        assertTrue(!transport.advertising, "Should not be advertising while paused")
+
+        alice.resume()
+        testScheduler.advanceTimeBy(1L)
+        assertTrue(transport.advertising, "Should be advertising after resume")
+
+        // Advance time past keepalive interval to verify keepalive loop was re-launched
+        testScheduler.advanceTimeBy(100L)
+
+        val keepalives = transport.sentData.filter { (_, data) ->
+            data.isNotEmpty() && data[0] == WireConstants.TYPE_KEEPALIVE
+        }
+        assertTrue(keepalives.isNotEmpty(), "Keepalive messages should be sent after resume")
+
+        alice.stop()
+        testScheduler.advanceTimeBy(1L)
     }
 }

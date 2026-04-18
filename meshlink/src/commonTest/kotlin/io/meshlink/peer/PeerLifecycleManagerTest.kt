@@ -6,6 +6,7 @@ import io.meshlink.engine.PeerEventSink
 import io.meshlink.engine.TransportActions
 import io.meshlink.model.KeyChangeEvent
 import io.meshlink.model.PeerEvent
+import io.meshlink.power.ConnectionLimiter
 import io.meshlink.power.PowerMode
 import io.meshlink.routing.RoutingEngine
 import io.meshlink.transport.L2capManager
@@ -287,5 +288,59 @@ class PeerLifecycleManagerTest {
         // tryL2capUpgrade needs securityEngine to be non-null and have a
         // handshake payload. Without securityEngine, it returns early.
         assertTrue(l2capAttempted.isEmpty(), "No L2CAP attempt without SecurityEngine")
+    }
+
+    // --- Coverage: onAdvertisement when connection limit is reached ---
+
+    @Test
+    fun advertisementRejectedWhenConnectionLimitReached() = runTest {
+        val limiter = ConnectionLimiter(
+            limits = mapOf(
+                PowerMode.PERFORMANCE to 1,
+                PowerMode.BALANCED to 1,
+                PowerMode.POWER_SAVER to 1,
+            ),
+        )
+        val manager = PeerLifecycleManager(
+            routingEngine = RoutingEngine(localPeerId = localPeerId.toKey()),
+            securityEngine = null,
+            l2capManager = L2capManager(),
+            diagnosticSink = DiagnosticSink(enabled = false),
+            config = MeshLinkConfig(requireEncryption = false, l2capEnabled = false),
+            localPeerId = localPeerId,
+            rateLimitPolicy = { RateLimitResult.Allowed },
+            verifyTrust = null,
+            connectionLimiter = limiter,
+            transport = object : TransportActions {
+                override suspend fun sendFrame(peerId: ByteArray, frame: ByteArray) {}
+                override suspend fun requestConnectionPriority(peerId: ByteArray, highPriority: Boolean) {}
+            },
+            events = object : PeerEventSink {
+                override suspend fun emitPeerEvent(event: PeerEvent) { peerEvents.add(event) }
+                override fun emitKeyChange(event: KeyChangeEvent) {}
+                override fun emitHealthUpdate() {}
+                override suspend fun onNewPeer(peerId: ByteArray, scope: CoroutineScope) {}
+            },
+        )
+
+        val advPayload = io.meshlink.wire.AdvertisementCodec.encode(
+            versionMajor = 1, versionMinor = 0, powerMode = 0,
+            publicKeyHash = remotePeerId, l2capPsm = 0,
+        )
+
+        // First peer fills the single slot
+        manager.onAdvertisement(this, remotePeerId, advPayload)
+        val foundEvents = peerEvents.filterIsInstance<PeerEvent.Found>()
+        assertEquals(1, foundEvents.size, "First peer should be accepted")
+
+        // Second peer should be rejected (connection limit reached)
+        val peer2 = ByteArray(12) { 0xCC.toByte() }
+        val adv2 = io.meshlink.wire.AdvertisementCodec.encode(
+            versionMajor = 1, versionMinor = 0, powerMode = 0,
+            publicKeyHash = peer2, l2capPsm = 0,
+        )
+        manager.onAdvertisement(this, peer2, adv2)
+        val foundEventsAfter = peerEvents.filterIsInstance<PeerEvent.Found>()
+        assertEquals(1, foundEventsAfter.size, "Second peer should be rejected at connection limit")
     }
 }

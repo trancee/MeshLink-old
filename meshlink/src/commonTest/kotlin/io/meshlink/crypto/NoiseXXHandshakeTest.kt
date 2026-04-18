@@ -229,4 +229,52 @@ class NoiseXXHandshakeTest {
             "Different handshakes should produce different session secrets (ephemeral keys differ)",
         )
     }
+
+    // ── Coverage: writeMessage/readMessage error branches ──
+
+    @Test
+    fun writeMessageAfterCompleteThrows() {
+        val aliceStatic = crypto.generateX25519KeyPair()
+        val bobStatic = crypto.generateX25519KeyPair()
+        val alice = NoiseXXHandshake.initiator(crypto, aliceStatic)
+        val bob = NoiseXXHandshake.responder(crypto, bobStatic)
+
+        bob.readMessage(alice.writeMessage())
+        alice.readMessage(bob.writeMessage())
+        bob.readMessage(alice.writeMessage())
+
+        assertTrue(alice.isComplete)
+        assertFailsWith<IllegalStateException> { alice.writeMessage() }
+    }
+
+    @Test
+    fun readMessageAfterCompleteThrows() {
+        val aliceStatic = crypto.generateX25519KeyPair()
+        val bobStatic = crypto.generateX25519KeyPair()
+        val alice = NoiseXXHandshake.initiator(crypto, aliceStatic)
+        val bob = NoiseXXHandshake.responder(crypto, bobStatic)
+
+        bob.readMessage(alice.writeMessage())
+        alice.readMessage(bob.writeMessage())
+        bob.readMessage(alice.writeMessage())
+
+        assertTrue(bob.isComplete)
+        assertFailsWith<IllegalStateException> { bob.readMessage(byteArrayOf(0)) }
+    }
+
+    @Test
+    fun writeMessageAtWrongIndexThrows() {
+        val bobStatic = crypto.generateX25519KeyPair()
+        // Responder at index 0 should not write (only read)
+        val bob = NoiseXXHandshake.responder(crypto, bobStatic)
+        assertFailsWith<IllegalStateException> { bob.writeMessage() }
+    }
+
+    @Test
+    fun readMessageAtWrongIndexThrows() {
+        val aliceStatic = crypto.generateX25519KeyPair()
+        // Initiator at index 0 should not read (only write)
+        val alice = NoiseXXHandshake.initiator(crypto, aliceStatic)
+        assertFailsWith<IllegalStateException> { alice.readMessage(byteArrayOf(0)) }
+    }
 }

@@ -270,4 +270,36 @@ class Ed25519Test {
                        "2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
         assertEquals(expected, hash.toHex())
     }
+
+    // --- Coverage: verify rejects non-canonical scalar (s >= L) ---
+
+    @Test
+    fun verifyRejectsNonCanonicalScalar() {
+        // Create a valid signature first
+        val privateKey = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60".toBytes()
+        val publicKey = Ed25519.publicKeyFromPrivate(privateKey)
+        val message = "test".encodeToByteArray()
+        val signature = Ed25519.sign(privateKey, message)
+
+        // Tamper: set s[31] high bits to make scalar non-canonical (>= L)
+        val tampered = signature.copyOf()
+        tampered[63] = 0x7F.toByte() // Set high bits in the s component
+        assertFalse(Ed25519.verify(publicKey, message, tampered))
+    }
+
+    @Test
+    fun verifyRejectsBadPublicKeySize() {
+        val shortKey = ByteArray(16)
+        val message = "test".encodeToByteArray()
+        val sig = ByteArray(64)
+        assertFalse(Ed25519.verify(shortKey, message, sig))
+    }
+
+    @Test
+    fun verifyRejectsBadSignatureSize() {
+        val key = ByteArray(32)
+        val message = "test".encodeToByteArray()
+        val shortSig = ByteArray(32)
+        assertFalse(Ed25519.verify(key, message, shortSig))
+    }
 }

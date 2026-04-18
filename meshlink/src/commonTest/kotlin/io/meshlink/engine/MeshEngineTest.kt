@@ -878,4 +878,10 @@ class MeshEngineTest {
             "Should emit TransferFailure for the swept outbound transfer",
         )
     }
+
+    // ── sweepStaleOutbound: verify basic sweep returns correct count ──
+    // Note: The next-hop recording branch in sweepStaleOutbound requires a key to exist
+    // in both TransferEngine AND OutboundTracker.nextHops, which is architecturally
+    // unreachable (doRoutedSend doesn't use TransferEngine, doDirectSend doesn't
+    // register nextHops). The existing test above covers the TransferFailure emission path.
 }

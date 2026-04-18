@@ -3,6 +3,7 @@ package io.meshlink.util
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 class HexUtilTest {
 
@@ -33,5 +34,28 @@ class HexUtilTest {
         // Round-trip: all-FF
         val ffs = ByteArray(12) { 0xFF.toByte() }
         assertContentEquals(ffs, ffs.toHex().toBytes())
+    }
+
+    // --- Coverage: uppercase hex chars + invalid char branches ---
+
+    @Test
+    fun toBytesHandlesUppercaseHexChars() {
+        val upper = "AABBCCDD"
+        val expected = byteArrayOf(0xAA.toByte(), 0xBB.toByte(), 0xCC.toByte(), 0xDD.toByte())
+        assertContentEquals(expected, upper.toBytes())
+
+        // Mixed case
+        val mixed = "aAbBcCdD"
+        assertContentEquals(expected, mixed.toBytes())
+    }
+
+    @Test
+    fun toBytesThrowsOnInvalidHexChar() {
+        assertFailsWith<IllegalArgumentException> {
+            "ZZZZ".toBytes()
+        }
+        assertFailsWith<IllegalArgumentException> {
+            "0g".toBytes()
+        }
     }
 }

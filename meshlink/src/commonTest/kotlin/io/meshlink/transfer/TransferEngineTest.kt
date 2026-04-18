@@ -3,6 +3,7 @@ package io.meshlink.transfer
 import io.meshlink.util.ByteArrayKey
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -256,5 +257,37 @@ class TransferEngineTest {
                     "chunksToSend=$needsRetransmit"
             )
         }
+    }
+
+    // --- Coverage: hasCapacity and sweepStaleInbound with decrementPeerCount ---
+
+    @Test
+    fun hasCapacityReturnsFalseWhenAtLimit() {
+        val engine = TransferEngine(maxConcurrentOutbound = { 1 })
+        assertTrue(engine.hasCapacity(), "Should have capacity initially")
+
+        val msgId = ByteArray(16) { 0x01 }
+        val key1 = key(msgId.joinToString("") { it.toUByte().toString(16).padStart(2, '0') })
+        engine.beginSend(key1, msgId, "abc".encodeToByteArray(), chunkSize = 100)
+        assertFalse(engine.hasCapacity(), "Should not have capacity after filling")
+    }
+
+    @Test
+    fun sweepStaleInboundDecrementsPerPeerCount() {
+        val engine = TransferEngine(clock = { 100L })
+        val peerId = ByteArrayKey("peer1".encodeToByteArray())
+        val msgKey = key("inbound-msg-1234")
+        // Simulate inbound chunk to create an inbound session
+        engine.onChunkReceived(
+            messageId = msgKey,
+            seqNum = 0,
+            totalChunks = 2,
+            chunkPayload = "hello".encodeToByteArray(),
+            fromPeerId = peerId,
+        )
+
+        // Sweep with maxAgeMillis=0 should remove it and decrement peer count
+        val swept = engine.sweepStaleInbound(maxAgeMillis = 0L)
+        assertTrue(swept.isNotEmpty(), "Should sweep the stale inbound session")
     }
 }

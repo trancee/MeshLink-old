@@ -339,4 +339,46 @@ class MeshLinkConfigTest {
         val config = meshLinkConfig { trustMode = TrustMode.SOFT_REPIN }
         assertEquals(TrustMode.SOFT_REPIN, config.trustMode)
     }
+
+    // --- Coverage: validation branches for eviction, backpressure, sessions, broadcastTtl ---
+
+    @Test
+    fun evictionGracePeriodOutOfRangeIsInvalid() {
+        val tooLow = MeshLinkConfig(evictionGracePeriodMillis = 1_000L).validate()
+        assertTrue(tooLow.any { "evictionGracePeriodMillis" in it },
+            "Should reject evictionGracePeriodMillis < 5000: $tooLow")
+
+        val tooHigh = MeshLinkConfig(evictionGracePeriodMillis = 100_000L).validate()
+        assertTrue(tooHigh.any { "evictionGracePeriodMillis" in it },
+            "Should reject evictionGracePeriodMillis > 60000: $tooHigh")
+    }
+
+    @Test
+    fun l2capBackpressureWindowOutOfRangeIsInvalid() {
+        val tooLow = MeshLinkConfig(l2capBackpressureWindowMillis = 1_000L).validate()
+        assertTrue(tooLow.any { "l2capBackpressureWindowMillis" in it },
+            "Should reject l2capBackpressureWindowMillis < 3000: $tooLow")
+
+        val tooHigh = MeshLinkConfig(l2capBackpressureWindowMillis = 20_000L).validate()
+        assertTrue(tooHigh.any { "l2capBackpressureWindowMillis" in it },
+            "Should reject l2capBackpressureWindowMillis > 15000: $tooHigh")
+    }
+
+    @Test
+    fun maxConcurrentInboundSessionsMustBePositive() {
+        val violations = MeshLinkConfig(maxConcurrentInboundSessions = 0).validate()
+        assertTrue(violations.any { "maxConcurrentInboundSessions" in it },
+            "Should reject maxConcurrentInboundSessions <= 0: $violations")
+    }
+
+    @Test
+    fun broadcastTtlOutsideMaxHopsRangeIsInvalid() {
+        val violations = MeshLinkConfig(broadcastTtl = 0u, maxHops = 3u).validate()
+        assertTrue(violations.any { "broadcastTtl" in it },
+            "Should reject broadcastTtl < 1: $violations")
+
+        val overMax = MeshLinkConfig(broadcastTtl = 5u, maxHops = 3u).validate()
+        assertTrue(overMax.any { "broadcastTtl" in it },
+            "Should reject broadcastTtl > maxHops: $overMax")
+    }
 }

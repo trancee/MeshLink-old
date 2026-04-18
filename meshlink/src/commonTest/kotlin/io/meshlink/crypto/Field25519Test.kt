@@ -192,4 +192,23 @@ class Field25519Test {
         assertFalse(Field25519.feIsZero(Field25519.feOne()))
         assertFalse(Field25519.feIsZero(sampleA()))
     }
+
+    // --- Coverage: in-place feCopy and allocating fePow22523 ---
+
+    @Test
+    fun feCopyInPlaceOverloadCopiesElements() {
+        val src = sampleA()
+        val dst = LongArray(10)
+        Field25519.feCopy(dst, src)
+        assertContentEquals(src, dst)
+    }
+
+    @Test
+    fun fePow22523AllocatingOverloadMatchesInPlace() {
+        val z = sampleA()
+        val resultAllocating = Field25519.fePow22523(z)
+        val resultInPlace = LongArray(10)
+        Field25519.fePow22523(resultInPlace, z)
+        assertContentEquals(resultInPlace, resultAllocating)
+    }
 }
