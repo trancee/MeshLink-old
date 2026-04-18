@@ -38,13 +38,15 @@ class NoiseKSealer(private val crypto: CryptoProvider) {
         var ss: ByteArray? = null
         var ikm: ByteArray? = null
         var key: ByteArray? = null
+        var derived: ByteArray? = null
         try {
             es = crypto.x25519SharedSecret(ephemeral.privateKey, recipientStaticPub)
             ss = crypto.x25519SharedSecret(senderStaticPriv, recipientStaticPub)
             zeroize(ephemeral.privateKey)
             ikm = es + ss + (sessionSecret ?: byteArrayOf())
-            key = crypto.hkdfSha256(ikm, byteArrayOf(), "NoiseK-seal".encodeToByteArray(), 32)
-            val nonce = ByteArray(12)
+            derived = crypto.hkdfSha256(ikm, byteArrayOf(), "NoiseK-seal".encodeToByteArray(), 44)
+            key = derived.copyOfRange(0, 32)
+            val nonce = derived.copyOfRange(32, 44)
             val ciphertext = crypto.aeadEncrypt(key, nonce, plaintext, ephemeral.publicKey)
             return ephemeral.publicKey + ciphertext
         } finally {
@@ -52,6 +54,7 @@ class NoiseKSealer(private val crypto: CryptoProvider) {
             es?.let { zeroize(it) }
             ss?.let { zeroize(it) }
             ikm?.let { zeroize(it) }
+            derived?.let { zeroize(it) }
             key?.let { zeroize(it) }
         }
     }
@@ -81,17 +84,20 @@ class NoiseKSealer(private val crypto: CryptoProvider) {
         var ss: ByteArray? = null
         var ikm: ByteArray? = null
         var key: ByteArray? = null
+        var derived: ByteArray? = null
         try {
             es = crypto.x25519SharedSecret(recipientStaticPriv, ephemeralPub)
             ss = crypto.x25519SharedSecret(recipientStaticPriv, senderStaticPub)
             ikm = es + ss + (sessionSecret ?: byteArrayOf())
-            key = crypto.hkdfSha256(ikm, byteArrayOf(), "NoiseK-seal".encodeToByteArray(), 32)
-            val nonce = ByteArray(12)
+            derived = crypto.hkdfSha256(ikm, byteArrayOf(), "NoiseK-seal".encodeToByteArray(), 44)
+            key = derived.copyOfRange(0, 32)
+            val nonce = derived.copyOfRange(32, 44)
             return crypto.aeadDecrypt(key, nonce, ciphertext, ephemeralPub)
         } finally {
             es?.let { zeroize(it) }
             ss?.let { zeroize(it) }
             ikm?.let { zeroize(it) }
+            derived?.let { zeroize(it) }
             key?.let { zeroize(it) }
         }
     }

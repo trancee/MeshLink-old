@@ -283,7 +283,6 @@ internal class SecurityEngine(
             result = 31 * result + newX25519PublicKey.contentHashCode()
             result = 31 * result + oldEd25519PublicKey.contentHashCode()
             result = 31 * result + newEd25519PublicKey.contentHashCode()
-            result = 31 * result + oldEd25519PrivateKey.contentHashCode()
             return result
         }
     }

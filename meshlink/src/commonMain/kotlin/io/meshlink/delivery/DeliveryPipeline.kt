@@ -245,6 +245,14 @@ internal class DeliveryPipeline(
 
     // ── Cleanup ───────────────────────────────────────────────────
 
+    /**
+     * Clears all delivery state including replay guards.
+     *
+     * WARNING: Calling this resets per-peer replay protection. An attacker
+     * who can trigger a reconnect may be able to replay previously accepted
+     * messages. Callers should ensure transport-layer replay guards
+     * (TransportCipher nonce counters) remain intact across reconnects.
+     */
     fun clear() {
         routedMsgSources.clear()
         inboundReplayGuards.clear()

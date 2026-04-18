@@ -160,6 +160,7 @@ class WireFormatFuzzTest {
             } catch (_: IllegalArgumentException) { }
         }
     }
+    @Test
     fun fuzz_advertisementDecode_never_crashes() {
         repeat(iterations) {
             try {

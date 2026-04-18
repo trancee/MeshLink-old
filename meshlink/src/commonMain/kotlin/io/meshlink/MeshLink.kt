@@ -39,7 +39,6 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
@@ -259,8 +258,14 @@ class MeshLink(
         lifecycleState = LifecycleState.STOPPED
         c.scanDutyCycleController.stop()
         scope?.cancel()
-        runBlocking(Dispatchers.Default) {
+        // Use a dedicated short-lived scope for transport shutdown: the main scope is already
+        // cancelled above, so runBlocking is not an option — it blocks the calling thread and
+        // causes ANR when stop() is called from the Android main thread. Transport teardown is
+        // best-effort; the scope self-cancels once the coroutine completes.
+        val shutdownScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        shutdownScope.launch {
             withTimeoutOrNull(STOP_TIMEOUT_MILLIS) { transport.stopAll() }
+            shutdownScope.cancel()
         }
         c.deliveryPipeline.cancelAllDeadlines()
         c.meshEngine.failAllOutbound()

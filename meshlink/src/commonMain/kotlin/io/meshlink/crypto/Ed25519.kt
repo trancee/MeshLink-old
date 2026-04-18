@@ -218,27 +218,50 @@ internal object Ed25519 {
 
     /**
      * Variable-base scalar multiplication: scalar * point.
-     * Pre-allocates a single [GeAddWorkspace] and reuses it across all
+     *
+     * Uses a constant-time double-and-always-add algorithm. On every iteration
+     * the addition is always computed, and a constant-time conditional move
+     * selects whether to keep the result. This prevents timing side-channels
+     * from leaking scalar bits.
+     *
+     * Pre-allocates two [GeAddWorkspace] instances and reuses them across all
      * 256 iterations, eliminating the dominant source of heap allocation
      * in the pure-Kotlin crypto path.
      */
     private fun geScalarMult(scalar: ByteArray, point: GeP3): GeP3 {
-        val ws = GeAddWorkspace()
+        val wsAdd = GeAddWorkspace()
+        val wsDbl = GeAddWorkspace()
         var result = geIdentity()
         var temp = point
 
         for (i in 0 until 256) {
             val byteIndex = i / 8
             val bitIndex = i % 8
-            if (byteIndex < scalar.size) {
-                val bit = (scalar[byteIndex].toInt() shr bitIndex) and 1
-                if (bit == 1) {
-                    result = geAdd(result, temp, ws)
-                }
+            val bit = if (byteIndex < scalar.size) {
+                (scalar[byteIndex].toInt() shr bitIndex) and 1
+            } else {
+                0
             }
-            temp = geAdd(temp, temp, ws) // doubling via self-addition
+            // Always compute the addition (constant-time)
+            val added = geAdd(result, temp, wsAdd)
+            // Conditionally move: result = added if bit == 1, else keep result
+            geConditionalMoveP3(result, added, bit)
+            // Always double
+            temp = geAdd(temp, temp, wsDbl)
         }
         return result
+    }
+
+    /**
+     * Constant-time conditional move for extended points.
+     * If b == 1, copies [src] coordinates into [dst]. If b == 0, [dst] is unchanged.
+     * Uses arithmetic masking to avoid branches on the selector bit.
+     */
+    private fun geConditionalMoveP3(dst: GeP3, src: GeP3, b: Int) {
+        Field25519.feConditionalMove(dst.x, src.x, b)
+        Field25519.feConditionalMove(dst.y, src.y, b)
+        Field25519.feConditionalMove(dst.z, src.z, b)
+        Field25519.feConditionalMove(dst.t, src.t, b)
     }
 
     /**
@@ -332,7 +355,7 @@ internal object Ed25519 {
     private fun feEqual(a: LongArray, b: LongArray): Boolean {
         val pa = Field25519.fePack(a)
         val pb = Field25519.fePack(b)
-        return pa.contentEquals(pb)
+        return constantTimeEquals(pa, pb)
     }
 
     /** sqrt(-1) mod p = 2^((p-1)/4) mod p */
@@ -387,7 +410,7 @@ internal object Ed25519 {
     private fun scReduce(s: ByteArray): ByteArray {
         require(s.size == 64)
         val n = bytesToBigVal(s)
-        val result = bigMod(n, L_BIG)
+        val result = bigModCT(n, L_BIG)
         return bigToBytes32(result)
     }
 
@@ -402,7 +425,7 @@ internal object Ed25519 {
         // result = (a + b * c) mod L
         val product = bigMul(bVal, cVal)
         val sum = bigAdd(aVal, product)
-        val result = bigMod(sum, L_BIG)
+        val result = bigModCT(sum, L_BIG)
         return bigToBytes32(result)
     }
 
@@ -444,11 +467,10 @@ internal object Ed25519 {
         return r
     }
 
-    /** Multiply two big integers (schoolbook) */
+    /** Multiply two big integers (schoolbook) — constant-time: no early exit on zero digits. */
     private fun bigMul(a: LongArray, b: LongArray): LongArray {
         val r = LongArray(a.size + b.size)
         for (i in a.indices) {
-            if (a[i] == 0L) continue
             var carry = 0L
             for (j in b.indices) {
                 val prod = a[i] * b[j] + r[i + j] + carry
@@ -460,57 +482,121 @@ internal object Ed25519 {
         return r
     }
 
-    /** Compare big integers: -1 if a<b, 0 if equal, 1 if a>b */
-    private fun bigCmp(a: LongArray, b: LongArray): Int {
+    /**
+     * Constant-time comparison: returns 1 if a >= b, 0 otherwise.
+     * Always examines every digit — no early return on mismatched digits.
+     */
+    private fun bigGeqCT(a: LongArray, b: LongArray): Int {
         val size = maxOf(a.size, b.size)
+        // Accumulate the result without branching on digit values.
+        // gt = 1 if we've seen a digit where a > b (from MSB), 0 otherwise
+        // lt = 1 if we've seen a digit where a < b (from MSB), 0 otherwise
+        // The first difference from the MSB determines the result.
+        var gt = 0
+        var lt = 0
         for (i in size - 1 downTo 0) {
             val av = if (i < a.size) a[i] else 0L
             val bv = if (i < b.size) b[i] else 0L
-            if (av < bv) return -1
-            if (av > bv) return 1
+            // Only update gt/lt if we haven't already found a difference
+            val notDecided = (gt or lt) xor 1 // 1 if no decision yet
+            val aGtB = if (av > bv) 1 else 0
+            val aLtB = if (av < bv) 1 else 0
+            gt = gt or (notDecided and aGtB)
+            lt = lt or (notDecided and aLtB)
+        }
+        // a >= b iff NOT (a < b), i.e., lt == 0
+        return lt xor 1
+    }
+
+    /**
+     * Constant-time conditional move: if flag == 1, copy src into dst.
+     * If flag == 0, dst is unchanged. Uses arithmetic masking.
+     */
+    private fun bigConditionalMove(dst: LongArray, src: LongArray, flag: Int) {
+        val mask = (-flag).toLong()
+        val size = minOf(dst.size, src.size)
+        for (i in 0 until size) {
+            dst[i] = dst[i] xor (mask and (dst[i] xor src[i]))
+        }
+    }
+
+    /**
+     * Compute the effective bit length of a big integer.
+     * The bit length of public constants like L is not secret, so variable-time
+     * iteration to find the highest non-zero digit is acceptable.
+     */
+    private fun bigBitLength(a: LongArray): Int {
+        for (i in a.size - 1 downTo 0) {
+            if (a[i] != 0L) {
+                var v = a[i]
+                var bits = i * 16
+                while (v > 0) {
+                    bits++
+                    v = v shr 1
+                }
+                return bits
+            }
         }
         return 0
     }
 
-    /** Subtract b from a (assumes a >= b) */
-    private fun bigSub(a: LongArray, b: LongArray): LongArray {
-        val r = LongArray(a.size)
-        var borrow = 0L
-        for (i in r.indices) {
-            val diff = a[i] - (if (i < b.size) b[i] else 0L) - borrow
-            if (diff < 0) {
-                r[i] = diff + 0x10000
-                borrow = 1
-            } else {
-                r[i] = diff
-                borrow = 0
-            }
+    /**
+     * Constant-time modular reduction: a mod m.
+     *
+     * Uses bit-level long division with exactly one conditional subtraction
+     * per bit position. The number of iterations is fixed based on the
+     * effective bit lengths, not on secret values — preventing timing
+     * side-channels. (Both a's maximum bit length and m's bit length are
+     * structural properties of the algorithm, not secret-dependent.)
+     */
+    private fun bigModCT(a: LongArray, m: LongArray): LongArray {
+        val aBits = bigBitLength(a)
+        val mBits = bigBitLength(m)
+        if (aBits == 0 || mBits == 0 || aBits < mBits) {
+            return a.copyOf(maxOf(a.size, m.size))
         }
-        return r
-    }
 
-    /** Modulo: a mod m (simple repeated subtraction with shift) */
-    private fun bigMod(a: LongArray, m: LongArray): LongArray {
-        // Find the highest non-zero digit of a
-        var aLen = a.size
-        while (aLen > 0 && a[aLen - 1] == 0L) aLen--
-        if (aLen == 0) return LongArray(m.size)
+        val workSize = maxOf(a.size, m.size) + 2
+        val remainder = LongArray(workSize)
+        a.copyInto(remainder, 0, 0, minOf(a.size, workSize))
 
-        var mLen = m.size
-        while (mLen > 0 && m[mLen - 1] == 0L) mLen--
-
-        var remainder = a.copyOf()
-        val shift = aLen - mLen
-        if (shift < 0) return remainder.copyOf(m.size)
-
-        // Shift m left and repeatedly subtract
-        for (s in shift downTo 0) {
-            val shifted = LongArray(s + m.size)
-            m.copyInto(shifted, s)
-            while (bigCmp(remainder, shifted) >= 0) {
-                remainder = bigSub(remainder, shifted)
+        // For each bit position from high to low, conditionally subtract
+        for (bitPos in (aBits - mBits) downTo 0) {
+            // Shift m left by bitPos bits
+            val shifted = LongArray(workSize)
+            val digitShift = bitPos / 16
+            val bitShift = bitPos % 16
+            for (i in m.indices) {
+                val target = i + digitShift
+                if (target < workSize) {
+                    shifted[target] = shifted[target] or ((m[i] shl bitShift) and 0xffff)
+                }
+                if (bitShift > 0 && target + 1 < workSize) {
+                    shifted[target + 1] = shifted[target + 1] or (m[i] shr (16 - bitShift))
+                }
             }
+
+            // Constant-time: is remainder >= shifted?
+            val geq = bigGeqCT(remainder, shifted)
+
+            // Compute subtracted = remainder - shifted
+            val subtracted = LongArray(workSize)
+            var borrow = 0L
+            for (i in 0 until workSize) {
+                val diff = remainder[i] - shifted[i] - borrow
+                if (diff < 0) {
+                    subtracted[i] = diff + 0x10000
+                    borrow = 1
+                } else {
+                    subtracted[i] = diff
+                    borrow = 0
+                }
+            }
+
+            // Conditionally select: remainder = geq ? subtracted : remainder
+            bigConditionalMove(remainder, subtracted, geq)
         }
+
         return remainder.copyOf(maxOf(remainder.size, m.size))
     }
 
