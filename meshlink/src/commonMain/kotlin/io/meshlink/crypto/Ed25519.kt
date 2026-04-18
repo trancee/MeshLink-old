@@ -499,8 +499,11 @@ internal object Ed25519 {
             val bv = if (i < b.size) b[i] else 0L
             // Only update gt/lt if we haven't already found a difference
             val notDecided = (gt or lt) xor 1 // 1 if no decision yet
-            val aGtB = if (av > bv) 1 else 0
-            val aLtB = if (av < bv) 1 else 0
+            // Branchless comparison using arithmetic sign extraction.
+            // (bv - av) is negative (sign bit set) when av > bv;
+            // (av - bv) is negative (sign bit set) when av < bv.
+            val aGtB = ((bv - av) ushr 63).toInt()
+            val aLtB = ((av - bv) ushr 63).toInt()
             gt = gt or (notDecided and aGtB)
             lt = lt or (notDecided and aLtB)
         }
