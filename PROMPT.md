@@ -2,6 +2,8 @@
 
 > for long-running subagents check every 30 seconds to see their status and always wait for all of them to complete before proceeding
 
+> /agent-memory setup (should have been done with `agent-pi`)
+
 # Plan
 
 > /double-check-plan

@@ -62,6 +62,22 @@ private suspend fun TestScope.withStarted(
     }
 }
 
+private fun testDiagnosticEvent(
+    code: DiagnosticCode = DiagnosticCode.MALFORMED_DATA,
+    severity: Severity = Severity.WARN,
+    monotonicMillis: Long = 1L,
+    wallClockMillis: Long = monotonicMillis,
+    droppedCount: Int = 0,
+    payload: Map<String, Any> = emptyMap(),
+): DiagnosticEvent = DiagnosticEvent(
+    code = code,
+    severity = severity,
+    monotonicMillis = monotonicMillis,
+    wallClockMillis = wallClockMillis,
+    droppedCount = droppedCount,
+    payload = payload,
+)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class MeshControllerTest {
 
@@ -264,12 +280,7 @@ class MeshControllerTest {
         withStarted(ctrl) {
             advanceUntilIdle()
             ctrl.bufferDiagnosticEvent(
-                DiagnosticEvent(
-                    code = DiagnosticCode.MALFORMED_DATA,
-                    severity = Severity.WARN,
-                    monotonicMillis = 1L,
-                    wallClockMillis = 1L,
-                    droppedCount = 0,
+                testDiagnosticEvent(
                     payload = mapOf("message" to "pre-handshake message rejected")
                 )
             )
@@ -294,12 +305,8 @@ class MeshControllerTest {
             advanceUntilIdle()
             repeat(260) { index ->
                 ctrl.bufferDiagnosticEvent(
-                    DiagnosticEvent(
-                        code = DiagnosticCode.MALFORMED_DATA,
-                        severity = Severity.WARN,
+                    testDiagnosticEvent(
                         monotonicMillis = index.toLong(),
-                        wallClockMillis = index.toLong(),
-                        droppedCount = 0,
                         payload = mapOf("peer" to index.toString().padStart(3, '0'))
                     )
                 )

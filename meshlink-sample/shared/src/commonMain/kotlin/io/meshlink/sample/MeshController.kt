@@ -3,6 +3,7 @@ package io.meshlink.sample
 import io.meshlink.MeshLink
 import io.meshlink.config.MeshLinkConfig
 import io.meshlink.crypto.CryptoProvider
+import io.meshlink.diagnostics.DiagnosticCode
 import io.meshlink.diagnostics.DiagnosticEvent
 import io.meshlink.diagnostics.Severity
 import io.meshlink.model.PeerEvent
@@ -318,7 +319,7 @@ class MeshController(
         val events = drainDiagnosticBuffer()
         if (events.isEmpty()) return CommandResult.Data("Diagnostics", listOf("No buffered diagnostic events."))
         val lines = events.map { evt ->
-            val code = evt.code.name.lowercase().replace('_', ' ')
+            val code = evt.code.displayName()
             val extra = if (evt.payload.isNotEmpty()) {
                 evt.payload.entries.joinToString { "${it.key}=${it.value}" }
             } else {
@@ -588,7 +589,7 @@ class MeshController(
                 bufferDiagnosticEvent(evt)
 
                 if (evt.severity == Severity.ERROR || evt.severity == Severity.FATAL) {
-                    val code = evt.code.name.lowercase().replace('_', ' ')
+                    val code = evt.code.displayName()
                     val detail = evt.payload["message"]?.toString() ?: ""
                     addLog("DIAG", code)
                     _events.tryEmit(MeshEvent.DiagnosticAlert(evt.severity.name, code, detail))
@@ -599,6 +600,12 @@ class MeshController(
 
     // ── Helpers ──────────────────────────────────────────────────
 
+    /**
+     * Append [event] to the diagnostic ring buffer, evicting the oldest entry when
+     * [MAX_DIAGNOSTIC_BUFFER] is reached. Thread-safe via [diagnosticBufferLock].
+     *
+     * Visible as `internal` to allow direct testing without the coroutine collector.
+     */
     internal fun bufferDiagnosticEvent(event: DiagnosticEvent) {
         diagnosticBufferLock.withLock {
             if (_diagnosticBuffer.size >= MAX_DIAGNOSTIC_BUFFER) {
@@ -665,6 +672,9 @@ class MeshController(
         const val MAX_DIAGNOSTIC_BUFFER = 256
     }
 }
+
+/** Human-readable label: `RATE_LIMIT_HIT` → `"rate limit hit"`. */
+private fun DiagnosticCode.displayName(): String = name.lowercase().replace('_', ' ')
 
 internal fun configSnapshot(config: MeshLinkConfig): ConfigSnapshot = ConfigSnapshot(
     maxMessageSize = config.maxMessageSize,
