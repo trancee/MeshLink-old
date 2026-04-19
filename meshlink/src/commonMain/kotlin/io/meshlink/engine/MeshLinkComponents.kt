@@ -59,24 +59,42 @@ internal class MeshLinkComponents(
 )
 
 /**
+ * External dependencies required to create the [MeshLinkComponents] graph.
+ *
+ * Groups the parameters of [createComponents] into a single data class,
+ * eliminating long parameter lists at the composition root boundary.
+ */
+internal data class MeshLinkDependencies(
+    val transport: BleTransport,
+    val config: MeshLinkConfig,
+    val clock: () -> Long,
+    val crypto: CryptoProvider?,
+    val trustStore: TrustStore?,
+    val secureStorage: SecureStorage?,
+    val l2capChannelFactory: (suspend (peerId: ByteArray, psm: Int) -> L2capChannel?)?,
+    val cryptoDispatcher: CoroutineContext,
+    val safeEmitPeerEvent: suspend (PeerEvent) -> Unit,
+)
+
+/**
  * Composition root — creates and wires all MeshLink engine instances.
  *
  * Encapsulates the circular [MeshStateManager] ↔ [MeshEngine]
  * initialization and all inter-engine dependency wiring. MeshLink
  * calls this once and delegates to the returned [MeshLinkComponents].
  */
-@Suppress("LongParameterList", "LongMethod")
+@Suppress("LongMethod")
 internal fun createComponents(
-    transport: BleTransport,
-    config: MeshLinkConfig,
-    clock: () -> Long,
-    crypto: CryptoProvider?,
-    trustStore: TrustStore?,
-    secureStorage: SecureStorage?,
-    l2capChannelFactory: (suspend (peerId: ByteArray, psm: Int) -> L2capChannel?)?,
-    cryptoDispatcher: CoroutineContext,
-    safeEmitPeerEvent: suspend (PeerEvent) -> Unit,
+    deps: MeshLinkDependencies,
 ): MeshLinkComponents {
+    val config = deps.config
+    val clock = deps.clock
+    val transport = deps.transport
+    val crypto = deps.crypto
+    val secureStorage = deps.secureStorage
+    val safeEmitPeerEvent = deps.safeEmitPeerEvent
+    val cryptoDispatcher = deps.cryptoDispatcher
+
     val rateLimitPolicy = RateLimitPolicy(config, clock)
 
     val powerManager = PowerManager(
@@ -127,7 +145,7 @@ internal fun createComponents(
     )
 
     val l2capManager = L2capManager(
-        channelFactory = l2capChannelFactory ?: { _, _ -> null },
+        channelFactory = deps.l2capChannelFactory ?: { _, _ -> null },
         maxRetries = config.l2capRetryAttempts,
     )
 
@@ -161,7 +179,7 @@ internal fun createComponents(
         crypto = crypto,
         trustMode = config.trustMode,
         secureStorage = secureStorage,
-        externalTrustStore = trustStore,
+        externalTrustStore = deps.trustStore,
         peerPublicKey = { peerQueryService.peerPublicKey(it) },
     )
 

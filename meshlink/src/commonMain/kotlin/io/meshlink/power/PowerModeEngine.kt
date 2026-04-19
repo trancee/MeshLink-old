@@ -2,17 +2,6 @@ package io.meshlink.power
 
 import io.meshlink.util.monotonicMillis
 
-/**
- * Device power mode controlling BLE scan duty cycle, connection limits,
- * and keepalive intervals.
- *
- * Transitions are managed automatically based on battery level, or
- * overridden manually via [MeshLinkApi.setCustomPowerMode].
- */
-@OptIn(kotlin.experimental.ExperimentalObjCName::class)
-@kotlin.native.ObjCName("MeshLinkPowerMode")
-enum class PowerMode { PERFORMANCE, BALANCED, POWER_SAVER }
-
 internal class PowerModeEngine(
     private val hysteresisMillis: Long = 30_000,
     private val deadZonePercent: Int = 2,

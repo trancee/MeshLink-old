@@ -7794,7 +7794,7 @@ class MeshLinkTest {
         transport.simulateDiscovery(peerIdBob)
         advanceUntilIdle()
 
-        @Suppress("DEPRECATION")
+        @Suppress("DEPRECATION_ERROR")
         val events = alice.drainDiagnostics()
         assertNotNull(events)
 

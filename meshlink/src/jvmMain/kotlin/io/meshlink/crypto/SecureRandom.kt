@@ -1,4 +1,4 @@
-@file:JvmName("SecureRandomJvm")
+@file:JvmName("MeshLinkSecureRandom")
 
 package io.meshlink.crypto
 

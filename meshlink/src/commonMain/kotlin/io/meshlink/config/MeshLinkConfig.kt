@@ -243,19 +243,35 @@ data class MeshLinkConfig(
                 routeCacheTtlMillis = 120_000L,
             ).apply(overrides).build()
 
-        @Deprecated("Use smallPayloadLowLatency()", ReplaceWith("smallPayloadLowLatency(overrides)"))
+        @Deprecated(
+            "Use smallPayloadLowLatency()",
+            ReplaceWith("smallPayloadLowLatency(overrides)"),
+            level = DeprecationLevel.ERROR,
+        )
         fun chatOptimized(overrides: MeshLinkConfigBuilder.() -> Unit = {}): MeshLinkConfig =
             smallPayloadLowLatency(overrides)
 
-        @Deprecated("Use largePayloadHighThroughput()", ReplaceWith("largePayloadHighThroughput(overrides)"))
+        @Deprecated(
+            "Use largePayloadHighThroughput()",
+            ReplaceWith("largePayloadHighThroughput(overrides)"),
+            level = DeprecationLevel.ERROR,
+        )
         fun fileTransferOptimized(overrides: MeshLinkConfigBuilder.() -> Unit = {}): MeshLinkConfig =
             largePayloadHighThroughput(overrides)
 
-        @Deprecated("Use minimalResourceUsage()", ReplaceWith("minimalResourceUsage(overrides)"))
+        @Deprecated(
+            "Use minimalResourceUsage()",
+            ReplaceWith("minimalResourceUsage(overrides)"),
+            level = DeprecationLevel.ERROR,
+        )
         fun powerOptimized(overrides: MeshLinkConfigBuilder.() -> Unit = {}): MeshLinkConfig =
             minimalResourceUsage(overrides)
 
-        @Deprecated("Use minimalOverhead()", ReplaceWith("minimalOverhead(overrides)"))
+        @Deprecated(
+            "Use minimalOverhead()",
+            ReplaceWith("minimalOverhead(overrides)"),
+            level = DeprecationLevel.ERROR,
+        )
         fun sensorOptimized(overrides: MeshLinkConfigBuilder.() -> Unit = {}): MeshLinkConfig =
             minimalOverhead(overrides)
     }

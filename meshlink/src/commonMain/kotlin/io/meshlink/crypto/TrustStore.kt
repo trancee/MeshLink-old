@@ -2,15 +2,6 @@ package io.meshlink.crypto
 
 import io.meshlink.util.constantTimeEquals
 
-/**
- * Trust model for peer identity verification.
- *
- * - [STRICT] — reject messages from peers whose key has changed
- *   until the new key is explicitly re-pinned via [MeshLinkApi.repinKey].
- * - [SOFT_REPIN] — automatically accept key changes (Trust-On-First-Discover).
- */
-enum class TrustMode { STRICT, SOFT_REPIN }
-
 /** Outcome of verifying a peer's public key against the trust store. */
 sealed interface VerifyResult {
     /** The peer was not previously known; its key has been pinned. */

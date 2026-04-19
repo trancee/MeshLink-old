@@ -1,4 +1,4 @@
-@file:JvmName("BatteryMonitorAndroid")
+@file:JvmName("MeshLinkBatteryMonitor")
 
 package io.meshlink.power
 

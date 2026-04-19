@@ -1,4 +1,4 @@
-@file:JvmName("PlatformLockAndroid")
+@file:JvmName("MeshLinkPlatformLock")
 
 package io.meshlink.util
 

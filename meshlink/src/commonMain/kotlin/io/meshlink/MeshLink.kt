@@ -8,6 +8,7 @@ import io.meshlink.diagnostics.DiagnosticEvent
 import io.meshlink.diagnostics.MeshHealthSnapshot
 import io.meshlink.diagnostics.Severity
 import io.meshlink.engine.MeshLinkComponents
+import io.meshlink.engine.MeshLinkDependencies
 import io.meshlink.engine.createComponents
 import io.meshlink.model.KeyChangeEvent
 import io.meshlink.model.Message
@@ -99,15 +100,17 @@ class MeshLink(
     }
 
     private val components: MeshLinkComponents = createComponents(
-        transport = transport,
-        config = config,
-        clock = clock,
-        crypto = crypto,
-        trustStore = trustStore,
-        secureStorage = secureStorage,
-        l2capChannelFactory = l2capChannelFactory,
-        cryptoDispatcher = cryptoDispatcher ?: coroutineContext,
-        safeEmitPeerEvent = { event -> safeEmit(_peers, event, "peers") },
+        MeshLinkDependencies(
+            transport = transport,
+            config = config,
+            clock = clock,
+            crypto = crypto,
+            trustStore = trustStore,
+            secureStorage = secureStorage,
+            l2capChannelFactory = l2capChannelFactory,
+            cryptoDispatcher = cryptoDispatcher ?: coroutineContext,
+            safeEmitPeerEvent = { event -> safeEmit(_peers, event, "peers") },
+        )
     )
 
     override val peers: Flow<PeerEvent> = _peers.asSharedFlow()
@@ -381,10 +384,14 @@ class MeshLink(
 
     override fun meshHealth(): MeshHealthSnapshot = components.stateManager.snapshot()
 
-    @Deprecated("Use diagnosticEvents flow instead", replaceWith = ReplaceWith("diagnosticEvents"))
+    @Deprecated(
+        "Use diagnosticEvents flow instead",
+        replaceWith = ReplaceWith("diagnosticEvents"),
+        level = DeprecationLevel.ERROR,
+    )
     override fun drainDiagnostics(): List<DiagnosticEvent> {
         val events = mutableListOf<DiagnosticEvent>()
-        @Suppress("DEPRECATION")
+        @Suppress("DEPRECATION_ERROR")
         components.diagnosticSink.drainTo(events)
         return events
     }

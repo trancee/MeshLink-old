@@ -97,7 +97,11 @@ interface MeshLinkApi {
     fun meshHealth(): MeshHealthSnapshot
 
     /** Use [diagnosticEvents] flow instead. */
-    @Deprecated("Use diagnosticEvents flow instead", replaceWith = ReplaceWith("diagnosticEvents"))
+    @Deprecated(
+        "Use diagnosticEvents flow instead",
+        replaceWith = ReplaceWith("diagnosticEvents"),
+        level = DeprecationLevel.ERROR,
+    )
     fun drainDiagnostics(): List<DiagnosticEvent>
 
     // ── Memory & State Management ───────────────────────────────

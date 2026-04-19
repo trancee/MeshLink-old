@@ -1,4 +1,4 @@
-@file:JvmName("AndroidCryptoProvider")
+@file:JvmName("MeshLinkCryptoProvider")
 
 package io.meshlink.crypto
 

@@ -343,7 +343,7 @@ class SecurityEngineTest {
 
         // Collect diagnostic events emitted
         val events = mutableListOf<io.meshlink.diagnostics.DiagnosticEvent>()
-        @Suppress("DEPRECATION")
+        @Suppress("DEPRECATION_ERROR")
         sink.drainTo(events)
 
         val duplicateEvents = events.filter {
@@ -549,7 +549,7 @@ class SecurityEngineTest {
         engineB.handleHandshakeMessage(peerA, msg3)
 
         val events = mutableListOf<DiagnosticEvent>()
-        @Suppress("DEPRECATION")
+        @Suppress("DEPRECATION_ERROR")
         sink.drainTo(events)
         val duplicates = events.filter { it.code == DiagnosticCode.DUPLICATE_IDENTITY }
         assertTrue(

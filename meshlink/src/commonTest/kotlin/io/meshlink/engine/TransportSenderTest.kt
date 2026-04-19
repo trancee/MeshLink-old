@@ -110,7 +110,7 @@ class TransportSenderTest {
 
         // Verify diagnostic was emitted
         val events = mutableListOf<io.meshlink.diagnostics.DiagnosticEvent>()
-        @Suppress("DEPRECATION")
+        @Suppress("DEPRECATION_ERROR")
         diagnosticSink.drainTo(events)
         assertTrue(events.any { it.code == io.meshlink.diagnostics.DiagnosticCode.SEND_FAILED })
     }

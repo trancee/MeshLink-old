@@ -9,6 +9,8 @@ package io.meshlink.util
  */
 interface Compressor {
     fun compress(data: ByteArray): ByteArray
+
+    @Throws(Exception::class)
     fun decompress(data: ByteArray, originalSize: Int): ByteArray
 }
 

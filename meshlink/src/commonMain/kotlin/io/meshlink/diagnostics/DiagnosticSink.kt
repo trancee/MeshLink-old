@@ -101,7 +101,11 @@ internal class DiagnosticSink(
         _legacyBuffer.addLast(event)
     }
 
-    @Deprecated("Use events SharedFlow instead", replaceWith = ReplaceWith("events"))
+    @Deprecated(
+        "Use events SharedFlow instead",
+        replaceWith = ReplaceWith("events"),
+        level = DeprecationLevel.ERROR,
+    )
     fun drainTo(out: MutableList<DiagnosticEvent>) {
         out.addAll(_legacyBuffer)
         _legacyBuffer.clear()

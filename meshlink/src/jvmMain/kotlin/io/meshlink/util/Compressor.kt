@@ -1,4 +1,4 @@
-@file:JvmName("CompressorJvm")
+@file:JvmName("MeshLinkCompressor")
 
 package io.meshlink.util
 

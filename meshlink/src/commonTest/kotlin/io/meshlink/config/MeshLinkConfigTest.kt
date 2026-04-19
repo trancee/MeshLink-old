@@ -254,7 +254,7 @@ class MeshLinkConfigTest {
         assertEquals(120_000L, config.deliveryTimeoutMillis)
     }
 
-    @Suppress("DEPRECATION")
+    @Suppress("DEPRECATION_ERROR")
     @Test
     fun deprecatedPresetAliasesStillWork() {
         val chat = MeshLinkConfig.chatOptimized()

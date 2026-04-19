@@ -211,7 +211,7 @@ class MeshStateManagerTest {
         )
 
         manager.checkBufferPressure()
-        @Suppress("DEPRECATION")
+        @Suppress("DEPRECATION_ERROR")
         diagnosticSink.drainTo(emittedEvents)
         assertTrue(emittedEvents.none { it.code == DiagnosticCode.BUFFER_PRESSURE },
             "No pressure warning when buffer is empty")
