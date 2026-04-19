@@ -93,6 +93,10 @@
 
  Note: Kover (JetBrains' KMP-native coverage tool) is incompatible with the `com.android.kotlin.multiplatform.library` AGP plugin as of 2026-04. JaCoCo covers JVM test execution which runs all `commonMain` + `commonTest` code — the same test suite CI depends on.
 
+# Debug
+
+> /skill:gh-cli analyze the GitHub Actions run <URL> and fix the issues
+
 # Skill
 
 > create a new skill from reading the documentation at https://diataxis.fr

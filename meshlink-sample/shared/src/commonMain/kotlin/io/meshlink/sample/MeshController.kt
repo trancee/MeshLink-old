@@ -3,6 +3,7 @@ package io.meshlink.sample
 import io.meshlink.MeshLink
 import io.meshlink.config.MeshLinkConfig
 import io.meshlink.crypto.CryptoProvider
+import io.meshlink.diagnostics.DiagnosticEvent
 import io.meshlink.diagnostics.Severity
 import io.meshlink.model.PeerEvent
 import io.meshlink.model.SendResult
@@ -46,6 +47,9 @@ class MeshController(
     private val _events = MutableSharedFlow<MeshEvent>(extraBufferCapacity = 64)
     /** Async events from the mesh for UI rendering. */
     val events: SharedFlow<MeshEvent> = _events.asSharedFlow()
+
+    /** Buffered diagnostic events collected from the diagnosticEvents flow. */
+    private val _diagnosticBuffer = ArrayDeque<DiagnosticEvent>()
 
     private var transport: BleTransport = transportFactory()
     private var mesh: MeshLink = MeshLink(
@@ -301,7 +305,8 @@ class MeshController(
 
     private fun cmdDiagnostics(): CommandResult {
         if (!requireRunning()) return CommandResult.Error("Mesh is not running")
-        val events = mesh.drainDiagnostics()
+        val events = _diagnosticBuffer.toList()
+        _diagnosticBuffer.clear()
         if (events.isEmpty()) return CommandResult.Data("Diagnostics", listOf("No buffered diagnostic events."))
         val lines = events.takeLast(20).map { evt ->
             val code = evt.code.name.lowercase().replace('_', ' ')
@@ -571,6 +576,12 @@ class MeshController(
         }
         scope.launch {
             mesh.diagnosticEvents.collect { evt ->
+                // Buffer all events for on-demand drain via cmdDiagnostics()
+                if (_diagnosticBuffer.size >= MAX_DIAGNOSTIC_BUFFER) {
+                    _diagnosticBuffer.removeFirst()
+                }
+                _diagnosticBuffer.addLast(evt)
+
                 if (evt.severity == Severity.ERROR || evt.severity == Severity.FATAL) {
                     val code = evt.code.name.lowercase().replace('_', ' ')
                     val detail = evt.payload["message"]?.toString() ?: ""
@@ -627,6 +638,11 @@ class MeshController(
     /** Initialize the config summary in state. Call after construction. */
     init {
         _state.update { it.copy(configSummary = configSnapshot(currentConfig)) }
+    }
+
+    private companion object {
+        /** Max diagnostic events buffered for on-demand drain. */
+        const val MAX_DIAGNOSTIC_BUFFER = 256
     }
 }
 
