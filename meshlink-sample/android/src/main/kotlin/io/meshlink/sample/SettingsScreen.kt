@@ -44,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.meshlink.config.MeshLinkConfig
 import io.meshlink.diagnostics.MeshHealthSnapshot
 import io.meshlink.power.PowerMode
+import io.meshlink.util.monotonicMillis
 import kotlin.math.roundToInt
 
 // ── Route (ViewModel boundary) ──────────────────────────────────
@@ -329,7 +330,7 @@ private fun StatusRow(label: String, value: String) {
 
 private fun formatUptime(startTimeMillis: Long): String {
     if (startTimeMillis == 0L) return "—"
-    val elapsed = System.monotonicMillis() - startTimeMillis
+    val elapsed = monotonicMillis() - startTimeMillis
     val s = (elapsed / 1_000) % 60
     val m = (elapsed / 60_000) % 60
     val h = elapsed / 3_600_000

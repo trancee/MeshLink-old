@@ -9,6 +9,7 @@ import io.meshlink.config.MeshLinkConfig
 import io.meshlink.crypto.CryptoProvider
 import io.meshlink.transport.AndroidBleTransport
 import io.meshlink.transport.AndroidL2capChannel
+import io.meshlink.util.monotonicMillis
 import io.meshlink.diagnostics.DiagnosticEvent
 import io.meshlink.diagnostics.MeshHealthSnapshot
 import io.meshlink.diagnostics.Severity
@@ -35,7 +36,7 @@ data class ReceivedFile(
     val senderHex: String,
     val fileName: String,
     val data: ByteArray,
-    val receivedAt: Long = System.monotonicMillis()
+    val receivedAt: Long = monotonicMillis()
 )
 
 class MeshLinkViewModel(application: Application) : AndroidViewModel(application) {
@@ -168,7 +169,7 @@ class MeshLinkViewModel(application: Application) : AndroidViewModel(application
                         log("🔵 Peer found: ${event.peerIdHex}")
                         _discoveredPeers.update { peers ->
                             val rssi = (-90..-40).random()
-                            val now = System.monotonicMillis()
+                            val now = monotonicMillis()
                             val existing = peers.find { it.id == event.peerIdHex }
                             peers.filterNot { it.id == event.peerIdHex } + PeerInfo(
                                 event.peerIdHex, rssi, lastSeen = now,
@@ -218,7 +219,7 @@ class MeshLinkViewModel(application: Application) : AndroidViewModel(application
     fun startMesh() {
         val result = controller.execute(MeshCommand.Start)
         if (result is CommandResult.Success) {
-            _startTime.value = System.monotonicMillis()
+            _startTime.value = monotonicMillis()
             val psmInfo = if (l2capPsm > 0) ", L2CAP PSM=$l2capPsm" else ""
             log("🟢 Mesh started — peer ID: ${controller.state.value.localPeerIdHex}$psmInfo")
         } else if (result is CommandResult.Error) {

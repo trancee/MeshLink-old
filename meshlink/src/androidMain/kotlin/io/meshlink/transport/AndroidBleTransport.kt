@@ -24,6 +24,7 @@ import android.content.Context
 import android.os.ParcelUuid
 import android.util.Log
 import io.meshlink.util.ByteArrayKey
+import io.meshlink.util.monotonicMillis
 import io.meshlink.util.toBytes
 import io.meshlink.util.toHex
 import io.meshlink.util.toKey
@@ -511,12 +512,12 @@ class AndroidBleTransport(
 
         val existing = knownPeers[peerKey]
         if (existing != null) {
-            existing.lastSeenMillis = System.monotonicMillis()
+            existing.lastSeenMillis = monotonicMillis()
         } else {
             knownPeers[peerKey] = TrackedPeer(
                 device = device,
                 address = address,
-                lastSeenMillis = System.monotonicMillis(),
+                lastSeenMillis = monotonicMillis(),
             )
             val serviceUuids = scanRecord?.serviceUuids?.joinToString { it.uuid.toString() } ?: "none"
             val deviceName = scanRecord?.deviceName ?: "unknown"
@@ -552,7 +553,7 @@ class AndroidBleTransport(
         scope.launch {
             while (isActive) {
                 delay(BleConstants.PEER_TIMEOUT_CHECK_INTERVAL_MS)
-                val now = System.monotonicMillis()
+                val now = monotonicMillis()
                 val timedOut = knownPeers.entries.filter { (_, peer) ->
                     now - peer.lastSeenMillis > BleConstants.PEER_LOST_TIMEOUT_MS
                 }
@@ -730,7 +731,7 @@ class AndroidBleTransport(
                     val entry = knownPeers[peerKey]
                     if (entry != null) {
                         entry.gattAddress = address
-                        entry.lastSeenMillis = System.monotonicMillis()
+                        entry.lastSeenMillis = monotonicMillis()
                     } else {
                         // Peer not yet discovered via scan. Buffer the write
                         // and replay it once handleScanResult registers the peer.
