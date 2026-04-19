@@ -79,7 +79,6 @@ scope before calling `start()`.
 | Signature | Description |
 |-----------|-------------|
 | `fun meshHealth(): MeshHealthSnapshot` | Returns a point-in-time snapshot of mesh state. |
-| `fun drainDiagnostics(): List<DiagnosticEvent>` | *Deprecated.* Drains buffered diagnostic events. Use `diagnosticEvents` flow instead. |
 
 ### Memory & State Management
 
@@ -132,7 +131,7 @@ class MeshLink(
     transport: BleTransport,
     config: MeshLinkConfig = MeshLinkConfig(),
     coroutineContext: CoroutineContext = EmptyCoroutineContext,
-    clock: () -> Long = { currentTimeMillis() },
+    clock: () -> Long = { monotonicMillis() },
     crypto: CryptoProvider? = null,
     trustStore: TrustStore? = null,
     cryptoDispatcher: CoroutineContext? = null,
@@ -147,7 +146,7 @@ class MeshLink(
 | `transport`        | `BleTransport`      | —                      | Platform-specific BLE transport. Required. |
 | `config`           | `MeshLinkConfig`    | `MeshLinkConfig()`     | Mesh configuration. |
 | `coroutineContext` | `CoroutineContext`  | `EmptyCoroutineContext`| Custom dispatcher for mesh coroutines and callback dispatch. Pass `Dispatchers.Main` for UI-driven apps. |
-| `clock`            | `() -> Long`        | `currentTimeMillis()`  | Monotonic clock source; override for deterministic testing. |
+| `clock`            | `() -> Long`        | `monotonicMillis()`  | Monotonic clock source; override for deterministic testing. |
 | `crypto`           | `CryptoProvider?`   | `null`                 | Encryption provider. **Required by default** — `start()` fails if null unless `requireEncryption = false`. Use `CryptoProvider()`. |
 | `trustStore`       | `TrustStore?`       | `null`                 | Enables key pinning when non-null. When `null` and `crypto` is provided, a `TrustStore` is created using `config.trustMode`. |
 | `cryptoDispatcher` | `CoroutineContext?` | `null` (= `coroutineContext`) | Dispatcher for CPU-intensive crypto operations (Noise K seal/unseal). Defaults to the `coroutineContext` parameter. In production, pass `Dispatchers.Default` to offload crypto to a background thread pool and prevent blocking the main mesh scope. |
@@ -624,20 +623,20 @@ All diagnostic types are in the `io.meshlink.diagnostics` package.
 ```kotlin
 class DiagnosticSink(
     bufferCapacity: Int = 256,
-    clock: () -> Long = { currentTimeMillis() },
-    epochClock: () -> Long = { currentTimeMillis() },
+    clock: () -> Long = { monotonicMillis() },
+    epochClock: () -> Long = { monotonicMillis() },
     enabled: Boolean = true,
 )
 ```
 
-Manages diagnostic event emission and buffering.
+Manages diagnostic event emission via a replay-buffered `SharedFlow`.
 
 | Member | Description |
 |--------|-------------|
 | `val enabled: Boolean` | Whether diagnostic events are emitted. Controlled by `MeshLinkConfig.diagnosticsEnabled`. |
-| `fun emit(code: DiagnosticCode, severity: Severity, payload: String? = null)` | Emits a diagnostic event to both the `SharedFlow` and the legacy buffer. No-op when `enabled = false`. The `payload` string is wrapped as `mapOf("message" to payload)` in the event. |
-| `val events: SharedFlow<DiagnosticEvent>` | Flow of diagnostic events. Uses `DROP_OLDEST` overflow policy. |
-| `fun drainTo(out: MutableList<DiagnosticEvent>)` | **Deprecated.** Drains buffered events into `out` and clears the buffer. Use `events` flow instead. |
+| `fun emit(code: DiagnosticCode, severity: Severity, payload: String? = null)` | Emits a diagnostic event to the `SharedFlow`. No-op when `enabled = false`. The `payload` string is wrapped as `mapOf("message" to payload)` in the event. |
+| `fun emit(code: DiagnosticCode, severity: Severity, payloadProvider: () -> String)` | Lazy-payload overload: `payloadProvider` is only called when diagnostics are enabled, avoiding string allocation on hot paths. |
+| `val events: SharedFlow<DiagnosticEvent>` | Replay-buffered flow of diagnostic events. Uses `replay = bufferCapacity` with `DROP_OLDEST` overflow policy. Late subscribers receive up to `bufferCapacity` recent events from the replay cache. |
 
 ### DiagnosticEvent
 
@@ -676,7 +675,7 @@ enum class Severity { INFO, WARN, ERROR, FATAL }
 
 ### DiagnosticCode
 
-All 22 diagnostic codes with recommended alert classification for production
+All 23 diagnostic codes with recommended alert classification for production
 deployments. See [How to Monitor & Alert](how-to-monitor.md) for threshold
 configuration recipes and incident response playbooks.
 
@@ -704,6 +703,7 @@ configuration recipes and incident response playbooks.
 | `APP_ID_REJECTED` | INFO | ℹ️ Log only | A received message's app ID does not match the local filter. Silently dropped. |
 | `UNKNOWN_MESSAGE_TYPE` | WARN | ℹ️ Log only | A wire message with an unrecognized type byte was received. |
 | `MALFORMED_DATA` | WARN | ℹ️ Log only | Wire format parsing failed. The received data is malformed. |
+| `PEER_DISCOVERED` | INFO | ℹ️ Log only | A new peer was discovered via BLE advertisement. |
 
 ### MeshHealthSnapshot
 
@@ -988,3 +988,24 @@ ResumeRequest, DeliveryAck) accept an
 and expose an `extensions: List<TlvEntry>` field on their decoded data classes.
 See [wire-format-spec.md § TLV Extension Area](wire-format-spec.md#tlv-extension-area)
 for the binary layout.
+
+### PeerIdentityBundle
+
+`io.meshlink.crypto.PeerIdentityBundle`
+
+```kotlin
+internal data class PeerIdentityBundle(
+    val x25519Key: ByteArray,
+    val ed25519Key: ByteArray?,
+)
+```
+
+Pins both the X25519 transport key and the Ed25519 broadcast/ACK signing key for a remote peer. Created during Noise XX handshake completion when the expanded 37-byte handshake payload carries the peer's Ed25519 key.
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `x25519Key` | `ByteArray` | The peer's X25519 static public key (from Noise XX). |
+| `ed25519Key` | `ByteArray?` | The peer's Ed25519 signing key (from expanded handshake payload), or `null` for legacy 5-byte handshake peers. |
+| `hasBroadcastKeyTrust` | `Boolean` | `true` when `ed25519Key` is non-null — the peer's broadcast signatures can be validated against the pinned key. |
+
+Uses constant-time equality comparison (`constantTimeEquals`) to prevent timing side-channel attacks.

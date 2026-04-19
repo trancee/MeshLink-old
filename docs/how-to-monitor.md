@@ -7,7 +7,7 @@ memory management, and incident response for production MeshLink deployments.
 
 ## Real-Time Diagnostic Events
 
-MeshLink emits 22 diagnostic event codes via a Kotlin `Flow`. Start collecting
+MeshLink emits 23 diagnostic event codes via a Kotlin `Flow`. Start collecting
 before calling `start()`:
 
 ```kotlin
@@ -121,7 +121,7 @@ When diagnostic alerts fire in production, use the following triage guide:
 
 ## Further Reading
 
-- [API Reference § Diagnostics](api-reference.md#diagnostics) — all 22
+- [API Reference § Diagnostics](api-reference.md#diagnostics) — all 23
   diagnostic codes with alert classifications
 - [API Reference § MeshHealthSnapshot](api-reference.md#meshhealthsnapshot) —
   health snapshot fields
@@ -146,6 +146,9 @@ periodically (e.g., every 30–60 seconds) or when memory pressure is detected:
 | `DeliveryPipeline` | `sweepResolvedDeliveryStates()` | Resolved delivery tracking entries |
 | `CutThroughBuffer` | `sweepExpiredSessions(ttlMillis)` | Stale relay sessions past TTL |
 | `RateLimiter` | `sweepDormant()` | Empty rate-limiter key entries |
+| `RateLimitPolicy` | `sweepDormant()` | Delegates to all 6 rate limiters to evict dormant entries |
+| `SecurityEngine` | `sweepStaleRotationTimestamps(activePeers)` | Rotation timestamps for peers no longer in the active set |
+| `RoutingEngine` | `sweepPresence(seenPeers)` | Stale peer presence + associated route/dedup/cost caches |
 
 ### Shutdown Timeout Diagnostic
 

@@ -12,7 +12,7 @@ MeshLink uses a compact binary wire protocol designed for Bluetooth Low Energy
 (BLE) mesh networking. Every framed message begins with a single **type byte**
 (offset 0) that acts as the message discriminator. Separate from the framed
 messages, the protocol defines a **16-byte BLE advertisement payload** and a
-**5-byte Noise XX handshake payload**.
+**5-byte** (legacy) or **37-byte** (extended) **Noise XX handshake payload**.
 
 ## Conventions
 
@@ -126,7 +126,7 @@ is embedded in the `noiseMessage` field of a Handshake message (type `0x00`).
 
 **Source:** `HandshakePayload.kt` · `LEGACY_SIZE = 5` · `EXTENDED_SIZE = 37`
 
-### Legacy Format (5 bytes)
+### Legacy Handshake Payload (5 bytes)
 
 ```mermaid
 ---
@@ -144,7 +144,7 @@ packet
 | 2 | 1 | `capabilityFlags` | UByte | — | Bitfield. Bit 0 (`0x01`) = L2CAP support (`CAP_L2CAP`). |
 | 3–4 | 2 | `l2capPsm` | UShort | **BE** | L2CAP PSM value; `0` if L2CAP is not supported. |
 
-### Extended Format (37 bytes)
+### Extended Handshake Payload (37 bytes)
 
 New peers (Phase 1+) include their Ed25519 broadcast signing key for identity binding:
 
@@ -338,7 +338,7 @@ packet
 **Noise XX Handshake Payload (embedded in `noiseMessage`):**
 
 See [Noise XX Handshake Payload](#noise-xx-handshake-payload-5-bytes) above for
-the 5-byte payload carried inside the Noise framework messages.
+the 5-byte (legacy) or 37-byte (extended) payload carried inside the Noise framework messages.
 
 ---
 
