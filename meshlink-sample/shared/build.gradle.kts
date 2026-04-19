@@ -10,11 +10,11 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             implementation(project(":meshlink"))
-            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
+            implementation(libs.coroutines.core)
         }
         commonTest.dependencies {
             implementation(kotlin("test"))
-            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
+            implementation(libs.coroutines.test)
         }
     }
 }

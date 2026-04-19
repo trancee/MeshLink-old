@@ -67,9 +67,11 @@ data class MeshLinkConfig(
     val maxConcurrentInboundSessions: Int = 100,
 ) {
 
-    fun validate(): List<String> {
+    fun validate(): List<String> =
+        validateCommonFields() + validateProtocolFields() + validateTimingFields()
+
+    private fun validateCommonFields(): List<String> {
         val violations = mutableListOf<String>()
-        // Commonly tuned field validations
         if (mtu <= 21) violations.add("mtu must be > 21 (chunk header size)")
         if (maxMessageSize > bufferCapacity) {
             violations.add("maxMessageSize ($maxMessageSize) exceeds bufferCapacity ($bufferCapacity)")
@@ -86,7 +88,11 @@ data class MeshLinkConfig(
         if (l2capEnabled && l2capRetryAttempts < 0) {
             violations.add("l2capRetryAttempts ($l2capRetryAttempts) must be >= 0 when l2capEnabled is true")
         }
-        // Protocol / advanced field validations
+        return violations
+    }
+
+    private fun validateProtocolFields(): List<String> {
+        val violations = mutableListOf<String>()
         if (diagnosticBufferCapacity < 1) violations.add("diagnosticBufferCapacity must be >= 1")
         if (dedupCapacity <= 0) violations.add("dedupCapacity must be positive")
         if (rateLimitMaxSends > 0 && rateLimitWindowMillis <= 0) {
@@ -106,6 +112,11 @@ data class MeshLinkConfig(
         if (ackWindowMax < ackWindowMin) {
             violations.add("ackWindowMax ($ackWindowMax) must be >= ackWindowMin ($ackWindowMin)")
         }
+        return violations
+    }
+
+    private fun validateTimingFields(): List<String> {
+        val violations = mutableListOf<String>()
         if (maxConcurrentInboundSessions <= 0) violations.add("maxConcurrentInboundSessions must be positive")
         if (deliveryTimeoutMillis < 0) violations.add("deliveryTimeoutMillis must be non-negative")
         if (deliveryTimeoutMillis > 0 && bufferTtlMillis > 0 && deliveryTimeoutMillis > bufferTtlMillis) {
@@ -169,6 +180,17 @@ data class MeshLinkConfig(
 fun meshLinkConfig(block: MeshLinkConfigBuilder.() -> Unit = {}): MeshLinkConfig =
     MeshLinkConfigBuilder().apply(block).build()
 
+/**
+ * Builder for [MeshLinkConfig] with sensible defaults.
+ *
+ * Use the DSL function [meshLinkConfig] for idiomatic construction:
+ * ```kotlin
+ * val config = meshLinkConfig {
+ *     maxMessageSize = 50_000
+ *     requireEncryption = true
+ * }
+ * ```
+ */
 class MeshLinkConfigBuilder(
     var maxMessageSize: Int = 10_000,
     var bufferCapacity: Int = 1_048_576,

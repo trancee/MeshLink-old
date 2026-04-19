@@ -4,7 +4,7 @@ import kotlinx.coroutines.flow.Flow
 
 /**
  * System boundary abstraction for BLE hardware.
- * Production: AndroidBleTransport (androidMain) / IosBleTransport (iosMain).
+ * Production: AndroidBleTransport (androidMain) / AppleBleTransport (appleMain).
  * Tests: VirtualMeshTransport.
  */
 interface BleTransport {
@@ -51,16 +51,53 @@ interface BleTransport {
     val incomingData: Flow<IncomingData>
 }
 
+/** A BLE advertisement received from a discovered peer. */
 data class AdvertisementEvent(
     val peerId: ByteArray,
     val advertisementPayload: ByteArray,
-)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is AdvertisementEvent) return false
+        return peerId.contentEquals(other.peerId) &&
+            advertisementPayload.contentEquals(other.advertisementPayload)
+    }
 
+    override fun hashCode(): Int {
+        var result = peerId.contentHashCode()
+        result = 31 * result + advertisementPayload.contentHashCode()
+        return result
+    }
+}
+
+/** Raw data received from a connected BLE peer. */
 data class IncomingData(
     val peerId: ByteArray,
     val data: ByteArray,
-)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is IncomingData) return false
+        return peerId.contentEquals(other.peerId) &&
+            data.contentEquals(other.data)
+    }
 
+    override fun hashCode(): Int {
+        var result = peerId.contentHashCode()
+        result = 31 * result + data.contentHashCode()
+        return result
+    }
+}
+
+/** Notification that a previously discovered BLE peer is no longer advertising. */
 data class PeerLostEvent(
     val peerId: ByteArray,
-)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is PeerLostEvent) return false
+        return peerId.contentEquals(other.peerId)
+    }
+
+    override fun hashCode(): Int = peerId.contentHashCode()
+}

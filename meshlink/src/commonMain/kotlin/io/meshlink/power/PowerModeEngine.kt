@@ -2,6 +2,13 @@ package io.meshlink.power
 
 import io.meshlink.util.currentTimeMillis
 
+/**
+ * Device power mode controlling BLE scan duty cycle, connection limits,
+ * and keepalive intervals.
+ *
+ * Transitions are managed automatically based on battery level, or
+ * overridden manually via [MeshLinkApi.setCustomPowerMode].
+ */
 enum class PowerMode { PERFORMANCE, BALANCED, POWER_SAVER }
 
 internal class PowerModeEngine(

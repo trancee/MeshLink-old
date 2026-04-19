@@ -2,7 +2,7 @@ package io.meshlink
 
 import io.meshlink.config.MeshLinkConfig
 import io.meshlink.crypto.CryptoProvider
-import io.meshlink.transport.IosBleTransport
+import io.meshlink.transport.AppleBleTransport
 import io.meshlink.transport.L2capChannel
 import io.meshlink.util.currentTimeMillis
 import kotlinx.coroutines.CoroutineScope
@@ -19,7 +19,7 @@ import kotlin.coroutines.EmptyCoroutineContext
 object MeshLinkFactory {
 
     /**
-     * Create a [MeshLink] instance wired with [IosBleTransport].
+     * Create a [MeshLink] instance wired with [AppleBleTransport].
      *
      * Suspends briefly (up to 5s) to obtain the L2CAP PSM from CoreBluetooth.
      *
@@ -29,9 +29,10 @@ object MeshLinkFactory {
      * let meshLink = try await MeshLinkFactory.shared.createAsync(config: config)
      * ```
      */
+    @Throws(Exception::class)
     suspend fun createAsync(config: MeshLinkConfig = MeshLinkConfig.smallPayloadLowLatency()): MeshLink {
         val scope = CoroutineScope(Dispatchers.Main)
-        val transport = IosBleTransport(scope)
+        val transport = AppleBleTransport(scope)
         transport.awaitL2capPsm()
         return MeshLink(
             transport = transport,
@@ -45,7 +46,7 @@ object MeshLinkFactory {
     }
 
     /**
-     * Create a [MeshLink] instance wired with [IosBleTransport].
+     * Create a [MeshLink] instance wired with [AppleBleTransport].
      *
      * Non-suspend version. The L2CAP PSM is read lazily from the transport
      * when the advertisement payload is encoded (on [MeshLink.start]).
@@ -54,7 +55,7 @@ object MeshLinkFactory {
      */
     fun create(config: MeshLinkConfig = MeshLinkConfig.smallPayloadLowLatency()): MeshLink {
         val scope = CoroutineScope(Dispatchers.Main)
-        val transport = IosBleTransport(scope)
+        val transport = AppleBleTransport(scope)
         return MeshLink(
             transport = transport,
             config = config,
@@ -67,9 +68,12 @@ object MeshLinkFactory {
     }
 
     /**
-     * Create a [MeshLink] instance with a custom [IosBleTransport].
+     * Create a [MeshLink] instance with a custom [AppleBleTransport].
      */
-    fun create(transport: IosBleTransport, config: MeshLinkConfig = MeshLinkConfig.smallPayloadLowLatency()): MeshLink {
+    fun create(
+        transport: AppleBleTransport,
+        config: MeshLinkConfig = MeshLinkConfig.smallPayloadLowLatency()
+    ): MeshLink {
         return MeshLink(
             transport = transport,
             config = config,
@@ -82,7 +86,7 @@ object MeshLinkFactory {
     }
 
     private fun createL2capFactory(
-        transport: IosBleTransport
+        transport: AppleBleTransport
     ): suspend (ByteArray, Int) -> L2capChannel? = { peerId, psm ->
         transport.openL2capChannel(peerId, psm)
     }

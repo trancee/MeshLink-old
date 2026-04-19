@@ -2,6 +2,7 @@ package io.meshlink.routing
 
 import io.meshlink.util.ByteArrayKey
 
+/** Peer reachability state tracked by the routing subsystem. */
 enum class PresenceState { CONNECTED, DISCONNECTED, GONE }
 
 internal class PresenceTracker(

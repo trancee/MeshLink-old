@@ -2,7 +2,6 @@ package io.meshlink.engine
 
 import io.meshlink.config.MeshLinkConfig
 import io.meshlink.crypto.RotationResult
-import io.meshlink.crypto.SealResult
 import io.meshlink.crypto.SecurityEngine
 import io.meshlink.delivery.AckResult
 import io.meshlink.delivery.DeliveryPipeline
@@ -53,9 +52,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
 
-private const val NEXTHOP_UNRELIABLE_THRESHOLD = 0.5
-private const val NEXTHOP_MIN_SAMPLES = 3
-
 /** Wire sentinel: no contiguous chunks received from seq 0. */
 private val NO_CONTIGUOUS_ACK: UShort = UShort.MAX_VALUE
 
@@ -70,6 +66,9 @@ private val NO_CONTIGUOUS_ACK: UShort = UShort.MAX_VALUE
  *
  * Transport I/O is the single external dependency, abstracted via
  * [TransportActions].
+ *
+ * Outbound lifecycle management is delegated to [OutboundLifecycleManager].
+ * Outbound send logic is delegated to [OutboundSender].
  */
 internal class MeshEngine(
     private val securityEngine: SecurityEngine?,
@@ -98,6 +97,7 @@ internal class MeshEngine(
         compressionEnabled = config.compressionEnabled,
         paddingBlockSize = config.paddingBlockSize,
     )
+
     // ── Event flows (owned, not injected) ───────────────────────
 
     private val _messages = MutableSharedFlow<Message>(extraBufferCapacity = 64)
@@ -154,6 +154,34 @@ internal class MeshEngine(
         markAsSeen = { routingEngine.isDuplicate(it) },
     )
 
+    // ── Outbound lifecycle and send delegation ──────────────────
+
+    private val outboundLifecycleManager = OutboundLifecycleManager(
+        outboundTracker = outboundTracker,
+        transferEngine = transferEngine,
+        routingEngine = routingEngine,
+        deliveryPipeline = deliveryPipeline,
+        diagnosticSink = diagnosticSink,
+        transferFailures = _transferFailures,
+    )
+
+    private val outboundSender = OutboundSender(
+        outboundTracker = outboundTracker,
+        transferEngine = transferEngine,
+        routingEngine = routingEngine,
+        deliveryPipeline = deliveryPipeline,
+        securityEngine = securityEngine,
+        payloadEnvelope = payloadEnvelope,
+        config = config,
+        localPeerId = localPeerId,
+        transport = transport,
+        transferFailures = _transferFailures,
+        emitHealthUpdate = { emitHealthUpdate() },
+        dispatchChunks = { scope, recipient, chunks, messageId ->
+            dispatchChunks(scope, recipient, chunks, messageId)
+        },
+    )
+
     // Pending messages for unreachable destinations are stored in
     // deliveryPipeline.bufferPending() to share TTL sweep, capacity
     // limits, and correlated failure reporting.
@@ -191,30 +219,39 @@ internal class MeshEngine(
 
         val frame = decryptTransportFrame(fromPeerId, data) ?: return
         if (frame.isEmpty()) return
+        if (!validateInbound(fromPeerId, frame)) return
+        dispatchByType(fromPeerId, frame)
+    }
+
+    /**
+     * Returns false if the frame should be dropped before dispatch.
+     * Enforces pre-handshake allow-list and pre-auth relay rate limiting.
+     */
+    private fun validateInbound(fromPeerId: ByteArray, frame: ByteArray): Boolean {
+        val se = securityEngine ?: return true
 
         val preAuthAllowed = frame[0] == WireConstants.TYPE_HANDSHAKE ||
             frame[0] == WireConstants.TYPE_KEEPALIVE ||
             frame[0] == WireConstants.TYPE_ROUTED_MESSAGE ||
             frame[0] == WireConstants.TYPE_BROADCAST ||
             frame[0] == WireConstants.TYPE_ROTATION
-        if (securityEngine != null && !preAuthAllowed) {
-            if (!securityEngine.isHandshakeComplete(fromPeerId)) {
-                diagnosticSink.emit(
-                    DiagnosticCode.MALFORMED_DATA,
-                    Severity.WARN,
-                ) {
-                    "pre-handshake message rejected:" +
-                        " type=0x${frame[0].toUByte().toString(16)}," +
-                        " peer=${fromPeerId.toKey()}"
-                }
-                return
+
+        if (!preAuthAllowed && !se.isHandshakeComplete(fromPeerId)) {
+            diagnosticSink.emit(
+                DiagnosticCode.MALFORMED_DATA,
+                Severity.WARN,
+            ) {
+                "pre-handshake message rejected:" +
+                    " type=0x${frame[0].toUByte().toString(16)}," +
+                    " peer=${fromPeerId.toKey()}"
             }
+            return false
         }
 
         // Rate-limit relay-capable messages from unauthenticated peers to
         // bound bandwidth amplification. Authenticated peers are rate-limited
         // downstream by checkRelayRate in handleRoutedMessage/handleBroadcast.
-        if (securityEngine != null && !securityEngine.isHandshakeComplete(fromPeerId)) {
+        if (!se.isHandshakeComplete(fromPeerId)) {
             val isRelayCapable = frame[0] == WireConstants.TYPE_ROUTED_MESSAGE ||
                 frame[0] == WireConstants.TYPE_BROADCAST
             if (isRelayCapable) {
@@ -224,11 +261,16 @@ internal class MeshEngine(
                         DiagnosticCode.RATE_LIMIT_HIT,
                         Severity.WARN,
                     ) { "pre-auth relay rate limit exceeded, peer=$peerKey" }
-                    return
+                    return false
                 }
             }
         }
 
+        return true
+    }
+
+    /** Routes a validated, decrypted frame to the appropriate handler. */
+    private suspend fun dispatchByType(fromPeerId: ByteArray, frame: ByteArray) {
         try {
             when (frame[0]) {
                 WireConstants.TYPE_HANDSHAKE -> handleHandshake(fromPeerId, frame)
@@ -314,7 +356,7 @@ internal class MeshEngine(
             is SendDecision.CircuitBreakerOpen ->
                 Result.failure(IllegalStateException("Circuit breaker open — transport circuit tripped"))
             is SendDecision.Routed ->
-                doRoutedSend(scope, recipient, payload, decision.nextHopId, priority)
+                outboundSender.doRoutedSend(scope, recipient, payload, decision.nextHopId, priority)
             is SendDecision.Unreachable -> {
                 val destKey = recipient.toKey()
                 val messageId = MessageId.random()
@@ -331,7 +373,7 @@ internal class MeshEngine(
             is SendDecision.MissingPublicKey ->
                 Result.failure(IllegalStateException("Recipient public key unknown"))
             is SendDecision.Direct ->
-                doDirectSend(scope, recipient, payload, priority)
+                outboundSender.doDirectSend(scope, recipient, payload, priority)
         }
     }
 
@@ -344,69 +386,30 @@ internal class MeshEngine(
         }
     }
 
-    // ── Outbound tracking (read-only view for external consumers) ──
+    // ── Outbound tracking (delegated to OutboundLifecycleManager) ──
 
     /** Returns the set of all tracked outbound message keys. */
-    fun outboundRecipientKeys(): Set<ByteArrayKey> = outboundTracker.allRecipientKeys()
+    fun outboundRecipientKeys(): Set<ByteArrayKey> = outboundLifecycleManager.outboundRecipientKeys()
 
     /** Returns the recipient peer ID for a tracked outbound message, or null. */
-    fun outboundRecipient(key: ByteArrayKey): ByteArray? = outboundTracker.recipient(key)
+    fun outboundRecipient(key: ByteArrayKey): ByteArray? = outboundLifecycleManager.outboundRecipient(key)
 
     /**
      * Fail all tracked outbound sends with delivery timeout.
      * Called during stop to clean up in-flight transfers.
      * Returns the number of failures recorded.
      */
-    fun failAllOutbound(): Int {
-        val keys = outboundTracker.allRecipientKeys()
-        var count = 0
-        for (key in keys) {
-            if (deliveryPipeline.recordFailure(key, DeliveryOutcome.FAILED_DELIVERY_TIMEOUT)) {
-                _transferFailures.tryEmit(
-                    TransferFailure(MessageId.fromBytes(key.bytes), DeliveryOutcome.FAILED_DELIVERY_TIMEOUT)
-                )
-                count++
-            }
-        }
-        return count
-    }
+    fun failAllOutbound(): Int = outboundLifecycleManager.failAllOutbound()
 
     /**
      * Sweep stale outbound transfers older than [maxAgeMillis].
      * Cleans up outbound tracker, records next-hop failures, and emits
      * diagnostics for unreliable relays. Returns the number swept.
      */
-    fun sweepStaleOutbound(maxAgeMillis: Long): Int {
-        val staleKeys = transferEngine.sweepStaleOutbound(maxAgeMillis)
-        for (key in staleKeys) {
-            outboundTracker.removeRecipient(key)
-            outboundTracker.removeNextHop(key)?.let { nextHop ->
-                routingEngine.recordNextHopFailure(nextHop)
-                if (routingEngine.nextHopFailureRate(nextHop) > NEXTHOP_UNRELIABLE_THRESHOLD &&
-                    routingEngine.nextHopFailureCount(nextHop) >= NEXTHOP_MIN_SAMPLES
-                ) {
-                    diagnosticSink.emit(
-                        DiagnosticCode.NEXTHOP_UNRELIABLE,
-                        Severity.WARN,
-                    ) {
-                        "nextHop=$nextHop, failureRate=" +
-                            "${((routingEngine.nextHopFailureRate(nextHop) * 100).toInt())}%"
-                    }
-                }
-            }
-            if (deliveryPipeline.recordFailure(key, DeliveryOutcome.FAILED_ACK_TIMEOUT)) {
-                _transferFailures.tryEmit(
-                    TransferFailure(MessageId.fromBytes(key.bytes), DeliveryOutcome.FAILED_ACK_TIMEOUT)
-                )
-            }
-        }
-        return staleKeys.size
-    }
+    fun sweepStaleOutbound(maxAgeMillis: Long): Int = outboundLifecycleManager.sweepStaleOutbound(maxAgeMillis)
 
     /** Clear all outbound tracking state. Called during lifecycle cleanup. */
-    fun clearOutbound() {
-        outboundTracker.clear()
-    }
+    fun clearOutbound() = outboundLifecycleManager.clearOutbound()
 
     // Keep internal visibility for CompressionIntegrationTest
     internal fun wrapPayloadEnvelope(payload: ByteArray): ByteArray = payloadEnvelope.wrap(payload)
@@ -778,83 +781,5 @@ internal class MeshEngine(
             Severity.WARN,
         ) { "transport decryption failed, peer=${fromPeerId.toKey()}" }
         return null
-    }
-
-    // ── Internal: outbound send methods ─────────────────────────
-
-    @Suppress("UnusedParameter")
-    private fun doDirectSend(
-        scope: CoroutineScope,
-        recipient: ByteArray,
-        payload: ByteArray,
-        priority: Byte = 0,
-    ): Result<SendResult> {
-        val messageId = MessageId.random().bytes
-        val key = messageId.toKey()
-        deliveryPipeline.registerOutbound(scope, key, config.deliveryTimeoutMillis) { expiredKey ->
-            emitTransferFailure(
-                TransferFailure(MessageId.fromBytes(expiredKey.bytes), DeliveryOutcome.FAILED_DELIVERY_TIMEOUT)
-            )
-            transferEngine.removeOutbound(expiredKey)
-            outboundTracker.removeRecipient(expiredKey)
-            outboundTracker.removeNextHop(expiredKey)?.let { nextHop ->
-                routingEngine.recordNextHopFailure(nextHop)
-            }
-        }
-
-        val wirePayload = wrapAndSeal(recipient.toKey(), payload)
-        val chunkSize = config.mtu - WireConstants.CHUNK_HEADER_SIZE_FIRST
-        val handle = transferEngine.beginSend(key, messageId, wirePayload, chunkSize)
-        if (handle == null) {
-            // FIND-06: Return a queued result instead of an opaque exception.
-            // Under POWER_SAVER the limit is 1, so bursts frequently hit this.
-            // C1-FIX: Cancel the delivery deadline registered above — otherwise
-            // the live timer emits a spurious TransferFailure for a message that
-            // was never actually sent (it was queued).
-            deliveryPipeline.cancelDeadline(key)
-            return Result.success(
-                SendResult.Queued(MessageId.fromBytes(messageId), QueueReason.TRANSFER_LIMIT)
-            )
-        }
-        outboundTracker.registerRecipient(key, recipient)
-
-        emitHealthUpdate()
-        dispatchChunks(scope, recipient, handle.chunks, messageId)
-
-        return Result.success(SendResult.Sent(MessageId.fromBytes(messageId)))
-    }
-
-    private fun doRoutedSend(
-        scope: CoroutineScope,
-        destination: ByteArray,
-        payload: ByteArray,
-        nextHopId: ByteArrayKey,
-        priority: Byte = 0,
-    ): Result<SendResult> {
-        val messageId = MessageId.random()
-        val key = messageId.bytes.toKey()
-        outboundTracker.registerNextHop(key, nextHopId)
-
-        val wirePayload = wrapAndSeal(destination.toKey(), payload)
-        val encoded = MessagingCodec.encodeRoutedMessage(
-            messageId = messageId.bytes,
-            origin = localPeerId,
-            destination = destination,
-            hopLimit = config.maxHops,
-            visitedList = if (config.visitedListEnabled) listOf(localPeerId) else emptyList(),
-            payload = wirePayload,
-            replayCounter = outboundTracker.advanceReplayCounter(),
-            priority = priority,
-        )
-        scope.launch { transport.sendFrame(nextHopId.bytes, encoded) }
-        return Result.success(SendResult.Sent(messageId))
-    }
-
-    private fun wrapAndSeal(recipientId: ByteArrayKey, payload: ByteArray): ByteArray {
-        val envelopedPayload = payloadEnvelope.wrap(payload)
-        return when (val sr = securityEngine?.seal(recipientId, envelopedPayload)) {
-            is SealResult.Sealed -> sr.ciphertext
-            else -> envelopedPayload
-        }
     }
 }

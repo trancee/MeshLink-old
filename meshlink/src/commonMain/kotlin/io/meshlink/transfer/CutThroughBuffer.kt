@@ -14,7 +14,22 @@ internal class CutThroughBuffer(
         val sequenceNumber: Int,
         val data: ByteArray,
         val forwardedAtMillis: Long = 0L,
-    )
+    ) {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is BufferedChunk) return false
+            return sequenceNumber == other.sequenceNumber &&
+                forwardedAtMillis == other.forwardedAtMillis &&
+                data.contentEquals(other.data)
+        }
+
+        override fun hashCode(): Int {
+            var result = sequenceNumber
+            result = 31 * result + data.contentHashCode()
+            result = 31 * result + forwardedAtMillis.hashCode()
+            return result
+        }
+    }
 
     data class RelaySession(
         val messageId: ByteArrayKey,
@@ -25,6 +40,25 @@ internal class CutThroughBuffer(
     ) {
         val isComplete: Boolean get() = forwardedCount >= totalChunks
         val bufferBytes: Int get() = chunks.values.sumOf { it.data.size }
+
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is RelaySession) return false
+            return messageId == other.messageId &&
+                totalChunks == other.totalChunks &&
+                forwardedCount == other.forwardedCount &&
+                nextHop.contentEquals(other.nextHop) &&
+                chunks == other.chunks
+        }
+
+        override fun hashCode(): Int {
+            var result = messageId.hashCode()
+            result = 31 * result + totalChunks
+            result = 31 * result + nextHop.contentHashCode()
+            result = 31 * result + chunks.hashCode()
+            result = 31 * result + forwardedCount
+            return result
+        }
     }
 
     private val sessions = mutableMapOf<ByteArrayKey, RelaySession>()

@@ -1,23 +1,10 @@
 plugins {
-    kotlin("multiplatform") version "2.3.20" apply false
-    kotlin("jvm") version "2.3.20" apply false
-    kotlin("plugin.power-assert") version "2.3.20" apply false
-    id("com.android.application") version "9.1.1" apply false
-    id("com.android.kotlin.multiplatform.library") version "9.1.1" apply false
-    id("io.gitlab.arturbosch.detekt") version "1.23.8"
-}
-
-// Force patched versions for transitive build-tool dependencies (AGP bundletool, gRPC, etc.)
-buildscript {
-    configurations.all {
-        resolutionStrategy.eachDependency {
-            if (requested.group == "io.netty") useVersion("4.1.132.Final")
-            if (requested.group == "org.bitbucket.b_c" && requested.name == "jose4j") useVersion("0.9.6")
-            if (requested.group == "org.jdom" && requested.name == "jdom2") useVersion("2.0.6.1")
-            if (requested.group == "org.apache.commons" && requested.name == "commons-lang3") useVersion("3.18.0")
-            if (requested.group == "org.apache.httpcomponents" && requested.name == "httpclient") useVersion("4.5.14")
-        }
-    }
+    alias(libs.plugins.kotlin.multiplatform) apply false
+    alias(libs.plugins.kotlin.jvm) apply false
+    alias(libs.plugins.kotlin.power.assert) apply false
+    alias(libs.plugins.android.application) apply false
+    alias(libs.plugins.android.kmp.library) apply false
+    alias(libs.plugins.detekt)
 }
 
 allprojects {
@@ -69,5 +56,5 @@ detekt {
 }
 
 dependencies {
-    detektPlugins("io.gitlab.arturbosch.detekt:detekt-formatting:1.23.8")
+    detektPlugins(libs.detekt.formatting)
 }

@@ -126,7 +126,7 @@ kotlin {
             // Add cinterop + linker configuration
             target.compilations.getByName("main") {
                 cinterops {
-                    val apple_crypto by creating {
+                    val appleCrypto by creating {
                         defFile("src/nativeInterop/cinterop/apple_crypto.def")
                         // Ensure Swift library is compiled before cinterop runs
                         tasks.named(interopProcessingTaskName) {
@@ -239,15 +239,15 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
+            implementation(libs.coroutines.core)
         }
         commonTest.dependencies {
             implementation(kotlin("test"))
-            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
+            implementation(libs.coroutines.test)
         }
         getByName("androidDeviceTest").dependencies {
-            implementation("androidx.test:runner:1.7.0")
-            implementation("androidx.test.ext:junit:1.3.0")
+            implementation(libs.androidx.test.runner)
+            implementation(libs.androidx.test.junit)
         }
     }
 }

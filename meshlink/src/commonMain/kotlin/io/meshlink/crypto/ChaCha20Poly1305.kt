@@ -154,8 +154,8 @@ internal object ChaCha20Poly1305 {
     // ---- Poly1305 MAC (RFC 8439 §2.5) ----
     // 130-bit arithmetic using 5 × 26-bit limbs stored in Long.
 
-    internal fun poly1305Mac(key: ByteArray, message: ByteArray): ByteArray {
-        // Clamp r (key[0..15])
+    /** Applies the RFC 8439 §2.5 clamp operation to the r portion of a Poly1305 key. */
+    private fun clampR(key: ByteArray): ByteArray {
         val cr = key.copyOfRange(0, 16)
         cr[3] = (cr[3].toInt() and 15).toByte()
         cr[7] = (cr[7].toInt() and 15).toByte()
@@ -164,29 +164,132 @@ internal object ChaCha20Poly1305 {
         cr[4] = (cr[4].toInt() and 252).toByte()
         cr[8] = (cr[8].toInt() and 252).toByte()
         cr[12] = (cr[12].toInt() and 252).toByte()
+        return cr
+    }
 
-        // Extract r as 5 × 26-bit limbs (donna layout)
+    /**
+     * Splits a clamped 16-byte r value into 5 × 26-bit limbs (donna layout).
+     * Returns [r0, r1, r2, r3, r4].
+     */
+    private fun extractRLimbs(cr: ByteArray): LongArray {
         val rt0 = u8to32le(cr, 0)
         val rt1 = u8to32le(cr, 4)
         val rt2 = u8to32le(cr, 8)
         val rt3 = u8to32le(cr, 12)
-        val r0 = rt0 and 0x3FFFFFF
-        val r1 = ((rt0 ushr 26) or (rt1 shl 6)) and 0x3FFFFFF
-        val r2 = ((rt1 ushr 20) or (rt2 shl 12)) and 0x3FFFFFF
-        val r3 = ((rt2 ushr 14) or (rt3 shl 18)) and 0x3FFFFFF
-        val r4 = rt3 ushr 8
+        return longArrayOf(
+            rt0 and 0x3FFFFFF,
+            ((rt0 ushr 26) or (rt1 shl 6)) and 0x3FFFFFF,
+            ((rt1 ushr 20) or (rt2 shl 12)) and 0x3FFFFFF,
+            ((rt2 ushr 14) or (rt3 shl 18)) and 0x3FFFFFF,
+            rt3 ushr 8
+        )
+    }
+
+    /**
+     * Poly1305 finalization: full carry, conditional reduction mod p,
+     * packing into 32-bit words, and adding s to produce the 16-byte tag.
+     */
+    private fun poly1305Finalize(
+        h0: Long,
+        h1: Long,
+        h2: Long,
+        h3: Long,
+        h4: Long,
+        key: ByteArray,
+    ): ByteArray {
+        var fh0 = h0
+        var fh1 = h1
+        var fh2 = h2
+        var fh3 = h3
+        var fh4 = h4
+
+        // Full carry
+        var c: Long
+        c = fh1 ushr 26
+        fh1 = fh1 and 0x3FFFFFF
+        fh2 += c
+        c = fh2 ushr 26
+        fh2 = fh2 and 0x3FFFFFF
+        fh3 += c
+        c = fh3 ushr 26
+        fh3 = fh3 and 0x3FFFFFF
+        fh4 += c
+        c = fh4 ushr 26
+        fh4 = fh4 and 0x3FFFFFF
+        fh0 += c * 5
+        c = fh0 ushr 26
+        fh0 = fh0 and 0x3FFFFFF
+        fh1 += c
+
+        // Compute g = h + 5 and conditionally select h or g = h − p
+        var g0 = fh0 + 5
+        c = g0 ushr 26
+        g0 = g0 and 0x3FFFFFF
+        var g1 = fh1 + c
+        c = g1 ushr 26
+        g1 = g1 and 0x3FFFFFF
+        var g2 = fh2 + c
+        c = g2 ushr 26
+        g2 = g2 and 0x3FFFFFF
+        var g3 = fh3 + c
+        c = g3 ushr 26
+        g3 = g3 and 0x3FFFFFF
+        var g4 = fh4 + c - (1L shl 26)
+
+        // If h < p then g4 is negative; mask selects h. Otherwise g.
+        val mask = g4 shr 63 // -1L when h < p, 0L when h >= p
+        fh0 = (fh0 and mask) or (g0 and mask.inv())
+        fh1 = (fh1 and mask) or (g1 and mask.inv())
+        fh2 = (fh2 and mask) or (g2 and mask.inv())
+        fh3 = (fh3 and mask) or (g3 and mask.inv())
+        fh4 = (fh4 and mask) or (g4 and mask.inv())
+
+        // s = key[16..31]
+        val s0 = u8to32le(key, 16)
+        val s1 = u8to32le(key, 20)
+        val s2 = u8to32le(key, 24)
+        val s3 = u8to32le(key, 28)
+
+        // Pack h into 4 × 32-bit words and add s mod 2^128
+        var f0 = (fh0 or (fh1 shl 26)) and 0xFFFFFFFFL
+        var f1 = ((fh1 ushr 6) or (fh2 shl 20)) and 0xFFFFFFFFL
+        var f2 = ((fh2 ushr 12) or (fh3 shl 14)) and 0xFFFFFFFFL
+        var f3 = ((fh3 ushr 18) or (fh4 shl 8)) and 0xFFFFFFFFL
+
+        f0 += s0
+        c = f0 ushr 32
+        f0 = f0 and 0xFFFFFFFFL
+        f1 += s1 + c
+        c = f1 ushr 32
+        f1 = f1 and 0xFFFFFFFFL
+        f2 += s2 + c
+        c = f2 ushr 32
+        f2 = f2 and 0xFFFFFFFFL
+        f3 += s3 + c
+        f3 = f3 and 0xFFFFFFFFL
+
+        val tag = ByteArray(TAG_SIZE)
+        u32toLE(f0, tag, 0)
+        u32toLE(f1, tag, 4)
+        u32toLE(f2, tag, 8)
+        u32toLE(f3, tag, 12)
+        return tag
+    }
+
+    internal fun poly1305Mac(key: ByteArray, message: ByteArray): ByteArray {
+        val cr = clampR(key)
+        val rLimbs = extractRLimbs(cr)
+        val r0 = rLimbs[0]
+        val r1 = rLimbs[1]
+        val r2 = rLimbs[2]
+        val r3 = rLimbs[3]
+        val r4 = rLimbs[4]
 
         // Precompute 5·r_i for modular reduction (2^130 ≡ 5 mod p)
         val r1x5 = r1 * 5
         val r2x5 = r2 * 5
         val r3x5 = r3 * 5
         val r4x5 = r4 * 5
-
-        // s = key[16..31] kept as 4 × 32-bit words for final addition
-        val s0 = u8to32le(key, 16)
-        val s1 = u8to32le(key, 20)
-        val s2 = u8to32le(key, 24)
-        val s3 = u8to32le(key, 28)
 
         // Accumulator
         var h0 = 0L
@@ -248,73 +351,7 @@ internal object ChaCha20Poly1305 {
             offset += 16
         }
 
-        // ---- Finalization ----
-
-        // Full carry
-        var c: Long
-        c = h1 ushr 26
-        h1 = h1 and 0x3FFFFFF
-        h2 += c
-        c = h2 ushr 26
-        h2 = h2 and 0x3FFFFFF
-        h3 += c
-        c = h3 ushr 26
-        h3 = h3 and 0x3FFFFFF
-        h4 += c
-        c = h4 ushr 26
-        h4 = h4 and 0x3FFFFFF
-        h0 += c * 5
-        c = h0 ushr 26
-        h0 = h0 and 0x3FFFFFF
-        h1 += c
-
-        // Compute g = h + 5 and conditionally select h or g = h − p
-        var g0 = h0 + 5
-        c = g0 ushr 26
-        g0 = g0 and 0x3FFFFFF
-        var g1 = h1 + c
-        c = g1 ushr 26
-        g1 = g1 and 0x3FFFFFF
-        var g2 = h2 + c
-        c = g2 ushr 26
-        g2 = g2 and 0x3FFFFFF
-        var g3 = h3 + c
-        c = g3 ushr 26
-        g3 = g3 and 0x3FFFFFF
-        var g4 = h4 + c - (1L shl 26)
-
-        // If h < p then g4 is negative; mask selects h. Otherwise g.
-        val mask = g4 shr 63 // -1L when h < p, 0L when h >= p
-        h0 = (h0 and mask) or (g0 and mask.inv())
-        h1 = (h1 and mask) or (g1 and mask.inv())
-        h2 = (h2 and mask) or (g2 and mask.inv())
-        h3 = (h3 and mask) or (g3 and mask.inv())
-        h4 = (h4 and mask) or (g4 and mask.inv())
-
-        // Pack h into 4 × 32-bit words and add s mod 2^128
-        var f0 = (h0 or (h1 shl 26)) and 0xFFFFFFFFL
-        var f1 = ((h1 ushr 6) or (h2 shl 20)) and 0xFFFFFFFFL
-        var f2 = ((h2 ushr 12) or (h3 shl 14)) and 0xFFFFFFFFL
-        var f3 = ((h3 ushr 18) or (h4 shl 8)) and 0xFFFFFFFFL
-
-        f0 += s0
-        c = f0 ushr 32
-        f0 = f0 and 0xFFFFFFFFL
-        f1 += s1 + c
-        c = f1 ushr 32
-        f1 = f1 and 0xFFFFFFFFL
-        f2 += s2 + c
-        c = f2 ushr 32
-        f2 = f2 and 0xFFFFFFFFL
-        f3 += s3 + c
-        f3 = f3 and 0xFFFFFFFFL
-
-        val tag = ByteArray(TAG_SIZE)
-        u32toLE(f0, tag, 0)
-        u32toLE(f1, tag, 4)
-        u32toLE(f2, tag, 8)
-        u32toLE(f3, tag, 12)
-        return tag
+        return poly1305Finalize(h0, h1, h2, h3, h4, key)
     }
 
     // ---- AEAD Construction (RFC 8439 §2.8) ----

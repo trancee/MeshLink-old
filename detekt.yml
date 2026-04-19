@@ -3,9 +3,9 @@ build:
 
 complexity:
   LargeClass:
-    threshold: 850
+    threshold: 600
   LongMethod:
-    threshold: 170
+    threshold: 100
   LongParameterList:
     functionThreshold: 12
     constructorThreshold: 52
@@ -15,7 +15,7 @@ complexity:
     thresholdInObjects: 30
     thresholdInInterfaces: 25
   CyclomaticComplexMethod:
-    threshold: 32
+    threshold: 20
   NestedBlockDepth:
     threshold: 5
 

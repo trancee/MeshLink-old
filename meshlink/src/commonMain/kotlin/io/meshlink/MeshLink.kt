@@ -43,6 +43,28 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 
+/**
+ * Core entry point for MeshLink — a secure BLE mesh networking library.
+ *
+ * Create an instance by supplying a [BleTransport] and optional [MeshLinkConfig],
+ * then call [start] to begin advertising, scanning, and background processing.
+ * Collect event flows ([peers], [messages], [deliveryConfirmations]) before starting.
+ *
+ * Lifecycle: `UNINITIALIZED` → [start] → `RUNNING` ⇄ [pause]/[resume] → [stop] → `STOPPED`.
+ *
+ * On Apple platforms, use [MeshLinkFactory] for Swift-friendly construction.
+ *
+ * @param transport Platform-specific BLE transport implementation
+ * @param config Mesh behavior configuration (timeouts, limits, encryption)
+ * @param coroutineContext Optional context for coroutine dispatching
+ * @param clock Monotonic clock source for timestamping (defaults to platform time)
+ * @param crypto Optional cryptographic provider for end-to-end encryption
+ * @param trustStore Optional key pinning store for identity verification
+ * @param cryptoDispatcher Optional dispatcher for CPU-intensive crypto operations
+ * @param secureStorage Optional persistent secure storage for keys and state
+ * @param l2capChannelFactory Optional factory for L2CAP channel connections
+ * @param localL2capPsm Provider for the local L2CAP PSM advertised to peers
+ */
 class MeshLink(
     private val transport: BleTransport,
     private val config: MeshLinkConfig = MeshLinkConfig(),

@@ -6,8 +6,10 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 
+/** Severity level for diagnostic events emitted by the mesh engine. */
 enum class Severity { INFO, WARN, ERROR, FATAL }
 
+/** Categorized diagnostic event codes for monitoring and troubleshooting. */
 enum class DiagnosticCode {
     L2CAP_FALLBACK,
     RATE_LIMIT_HIT,
@@ -33,6 +35,7 @@ enum class DiagnosticCode {
     DUPLICATE_IDENTITY,
 }
 
+/** A diagnostic event emitted by the mesh engine, accessible via [MeshLinkApi.diagnosticEvents]. */
 data class DiagnosticEvent(
     val code: DiagnosticCode,
     val severity: Severity,

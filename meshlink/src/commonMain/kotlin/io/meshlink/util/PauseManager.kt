@@ -20,7 +20,22 @@ internal data class PausedSend(
     val recipient: ByteArray,
     val payload: ByteArray,
     val messageId: ByteArray,
-)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is PausedSend) return false
+        return recipient.contentEquals(other.recipient) &&
+            payload.contentEquals(other.payload) &&
+            messageId.contentEquals(other.messageId)
+    }
+
+    override fun hashCode(): Int {
+        var result = recipient.contentHashCode()
+        result = 31 * result + payload.contentHashCode()
+        result = 31 * result + messageId.contentHashCode()
+        return result
+    }
+}
 
 /**
  * Manages pause/resume state and the two queues that accumulate
@@ -40,7 +55,22 @@ internal class PauseManager(
         val nextHop: ByteArray,
         val frame: ByteArray,
         val priority: Byte = 0,
-    )
+    ) {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is RelayEntry) return false
+            return priority == other.priority &&
+                nextHop.contentEquals(other.nextHop) &&
+                frame.contentEquals(other.frame)
+        }
+
+        override fun hashCode(): Int {
+            var result = nextHop.contentHashCode()
+            result = 31 * result + frame.contentHashCode()
+            result = 31 * result + priority
+            return result
+        }
+    }
 
     private val relayQueue = mutableListOf<RelayEntry>()
 
