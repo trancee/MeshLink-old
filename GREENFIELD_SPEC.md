@@ -133,7 +133,7 @@ canonical — avoid the listed aliases to prevent ambiguity.
 | Term | Definition |
 |------|-----------|
 | **Identity** | A pair of static keypairs — one Ed25519 (signing) and one X25519 (key agreement) — generated on first launch. The X25519 public key is the root of the Peer's identity. |
-| **Key Hash** | First 12 bytes of SHA-256 of the Peer's X25519 public key. Used as the wire-level peer identifier everywhere. 96-bit collision resistance. |
+| **Key Hash** | First 8 bytes of SHA-256 of the Peer's X25519 public key. Used as the wire-level peer identifier everywhere. 64-bit collision resistance (~5×10⁻¹² at 10K peers). |
 | **Public Key** | The Ed25519 public key uniquely identifying a Peer. Used for broadcast signing and delivery ACK authentication. |
 | **TOFU** | Trust-On-First-Use — the Public Key is pinned on first successful Noise XX handshake. Analogous to SSH `known_hosts`. See [RFC 7435] for the concept. |
 | **Key Pinning** | Associating a Public Key with a Peer on first contact. Two modes: **Strict** (reject changes) and **Soft Re-pin** (accept changes silently). Both emit a key-change event. |
@@ -168,8 +168,8 @@ canonical — avoid the listed aliases to prevent ambiguity.
 | **Direct Message** | 1:1 end-to-end encrypted message sealed with Noise K (two-DH: `DH(e,rs)` + `DH(s,rs)`), with optional Delivery ACK. |
 | **Broadcast** | Signed (Ed25519) but unencrypted message delivered to all reachable Peers within `broadcastTtl` hops. |
 | **Sealed Message** | Output of E2E encryption — ephemeral public key + ciphertext only the recipient can decrypt. |
-| **Routed Message** | Multi-hop envelope containing a Sealed Message + routing metadata (origin, destination, hop count, Visited List). |
-| **Message ID** | 128-bit random identifier (16 bytes, CSPRNG) for deduplication. Collision probability ~2⁻⁶⁴. |
+| **Routed Message** | Multi-hop envelope containing a Sealed Message + routing metadata (origin, destination, hop count, Visited Filter). |
+| **Message ID** | 128-bit random identifier (16 bytes, CSPRNG) for deduplication. Collision probability ~2⁻⁶⁴. Also serves as relay-level dedup key (replacing cleartext replay counter). |
 | **Payload** | Raw bytes the Consuming App provides to `send()`. |
 | **Delivery ACK** | Signed (Ed25519) confirmation that the recipient received and decrypted a Direct Message. |
 | **NACK** | Negative acknowledgment with a reason code (`bufferFull`, `unknownDestination`, `decryptFailed`, `rateLimited`). |
@@ -202,7 +202,7 @@ canonical — avoid the listed aliases to prevent ambiguity.
 | **Backup Route** | Second-lowest-cost path via a *different* Next-Hop than the Primary. |
 | **Route Cost** | Cumulative per-link quality score: `RSSI_base × loss_multiplier × freshness_penalty + stability_penalty`. Lower is better. |
 | **Route Retraction** | An Update with `metric = 0xFFFF` (infinity) signaling unreachability. |
-| **Visited List** | List of 12-byte peer IDs of every Peer that forwarded a Routed Message, for loop prevention. |
+| **Visited Filter** | Fixed 16-byte (128-bit) Bloom filter of peer IDs that have forwarded a Routed Message, for loop prevention. Replaces a variable-length visited list. |
 | **Dedup Set** | Time-and-count-bounded in-memory set of recently-seen Message IDs (default 100K entries, 300s TTL). |
 | **Cut-Through Forwarding** | Relay model where Chunks are forwarded as they arrive without waiting for full reassembly. |
 
@@ -407,7 +407,7 @@ between shared mesh logic and platform BLE hardware.
 
 | Member | Description |
 |--------|-------------|
-| `localPeerId: ByteArray` | 12-byte Key Hash identifying this device. |
+| `localPeerId: ByteArray` | 8-byte Key Hash identifying this device. |
 | `advertisementServiceData: ByteArray` | 16-byte payload set before `startAdvertisingAndScanning()`. |
 | `startAdvertisingAndScanning()` | Begin BLE advertising and scanning. |
 | `stopAll()` | Stop all BLE activity and release resources. |
@@ -496,22 +496,36 @@ simultaneously, the peer with the higher ephemeral public key stays as
 initiator. The losing peer drops its initiator state and creates a fresh
 responder handshake.
 
-### 4.5 GATT Peer ID Framing
+### 4.5 GATT Peer Identity Resolution
 
-Every GATT write is prefixed with the sender's **12-byte Key Hash** before
-the type byte:
+Android and iOS rotate their Resolvable Private Addresses (RPAs)
+independently for advertising vs. GATT connections, so the BLE address seen
+by the scanner differs from the address in the GATT server callback.
 
-```
-[12-byte sender key hash][1-byte type][message payload...]
-```
+Peer identity is resolved **once per GATT connection** during the initial
+handshake exchange, then cached as a
+`(connection handle / peripheral reference) → peer ID` mapping:
 
-This is necessary because Android and iOS rotate their Resolvable Private
-Addresses (RPAs) independently for advertising vs GATT connections. The
-BLE address seen by the scanner differs from the address in the GATT server
-callback. The Key Hash provides a stable, cryptographically-derived identifier.
+- **Android:** `BluetoothGattServerCallback.onCharacteristicWriteRequest`
+  provides a stable `BluetoothDevice` per connection. Map
+  `BluetoothDevice → peerId` during handshake.
+- **iOS:** `CBATTRequest.central` provides a stable `CBCentral` identifier
+  per connection. Map `CBCentral → peerId` during handshake.
+- **Linux:** L2CAP socket address is stable per connection.
 
-L2CAP channels do **not** use this framing — the peer identity is already
-known from the Noise XX handshake that preceded L2CAP establishment.
+Subsequent GATT writes carry **only the type byte + payload** — no per-write
+peer ID prefix. This recovers ~5% of payload capacity per GATT write
+(12 bytes saved at a 244-byte MTU) and eliminates ~5KB of overhead per
+100KB transfer.
+
+> **Design note:** An earlier design prepended a 12-byte Key Hash to every
+> GATT write for sender identification. This was wasteful because the
+> `BluetoothDevice` / `CBCentral` identity is stable within a single GATT
+> connection. The per-write prefix is unnecessary once the mapping is
+> established during the handshake.
+
+L2CAP channels also do **not** use per-write framing — the peer identity is
+already known from the Noise XX handshake that preceded L2CAP establishment.
 
 ### 4.6 L2CAP CoC — Preferred Data Plane
 
@@ -542,8 +556,12 @@ length-prefixed:
 | Offset | Size | Field |
 |--------|------|-------|
 | 0 | 1 byte | Frame type: `0x00` DATA, `0x01` ACK, `0x02` CLOSE |
-| 1 | 3 bytes | Payload length (little-endian, max ~16MB) |
-| 4 | N bytes | Payload (includes MeshLink type prefix byte) |
+| 1 | 2 bytes | Payload length (little-endian, max 65,535 bytes) |
+| 3 | N bytes | Payload (includes MeshLink type prefix byte) |
+
+A 2-byte length field (max 65KB) is sufficient — the maximum chunk size is
+8,192 bytes (Performance mode) and the maximum message size is 100KB with
+chunking. Total header: 3 bytes per frame.
 
 **L2CAP chunk sizing** (negotiated per connection, determined by lower Power
 Mode of the pair):
@@ -554,7 +572,12 @@ Mode of the pair):
 | Balanced | 4096 bytes |
 | Power Saver | 1024 bytes |
 
-Set once at connection establishment; does not change mid-connection.
+Set once at connection establishment. **Renegotiation:** When either peer's
+power mode changes (detected via advertisement update), either side may
+propose a new chunk size via a TLV extension on the next Keepalive message.
+The new size takes effect on the next chunk boundary. This allows a pair
+that upgrades from Balanced → Performance to double throughput (4096 → 8192)
+without requiring a reconnection.
 
 **SACK on L2CAP:** Not needed — L2CAP credit-based flow control provides
 automatic backpressure. Chunk sequence numbers and message IDs are still
@@ -593,7 +616,8 @@ No scan response is used.
 | 1 | 1 byte | `versionMinor` | Protocol minor version (0–255) |
 | 2 | 1 byte | `meshHash` | 8-bit FNV-1a of `appId` (XOR-folded from 32-bit). `0x00` = no filtering. |
 | 3 | 1 byte | `l2capPsm` | L2CAP PSM (128–255). `0x00` = not supported. |
-| 4–15 | 12 bytes | `keyHash` | First 12 bytes of SHA-256(X25519 public key) |
+| 4–11 | 8 bytes | `keyHash` | First 8 bytes of SHA-256(X25519 public key) |
+| 12–15 | 4 bytes | `reserved` | Reserved for future use (zero-filled). |
 
 **Mesh network isolation:** Scanning peers skip connections to devices with
 non-matching `meshHash`, isolating apps at the BLE scan level. As a second
@@ -658,12 +682,17 @@ schema language. This maximizes payload efficiency on bandwidth-constrained
 BLE links.
 
 **Conventions:**
-- **Mixed endianness:** Most multi-byte integers are unsigned little-endian
-  (matching ARM-native byte order). Exceptions: Noise XX handshake payload
-  fields (`protocolVersion`, `l2capPsm`) and Rotation Announcement
-  `timestampMillis` use big-endian.
+- **Uniform little-endian:** All multi-byte integer fields are unsigned
+  little-endian (matching ARM-native byte order). No exceptions — this
+  eliminates the per-field endianness lookup table that mixed-endian
+  protocols require and removes an entire category of encoding bugs.
 - **1-byte type discriminator** at offset 0 of every framed message.
-- **12-byte peer IDs** — truncated SHA-256, 96-bit collision resistance.
+- **8-byte peer IDs** — truncated SHA-256 of the X25519 public key, 64-bit
+  collision resistance. At 10,000 peers the birthday-bound collision
+  probability is ~5.4×10⁻¹² — negligible. The hop counter + dedup set
+  provide additional safety. Compared to 12-byte IDs, this saves 4 bytes
+  everywhere peer IDs appear (origin, destination, visited list entries,
+  Hellos, Updates) — one of the most frequent fields in the protocol.
 - **16-byte message IDs** — 128-bit CSPRNG random.
 - **64-byte Ed25519 signatures**, **32-byte Ed25519/X25519 public keys**.
 
@@ -726,17 +755,17 @@ accept both legacy frames (exact fixed size, no TLV) and extended frames.
 #### Hello — Babel (0x03)
 
 ```
-[0x03][sender: 12B][seqNo: 2B LE]
+[0x03][sender: 8B][seqNo: 2B LE]
 ```
-Fixed 15 bytes. Periodic neighbor liveness. When received from a new
+Fixed 11 bytes. Periodic neighbor liveness. When received from a new
 neighbor, triggers a full routing table dump as Update messages.
 
 #### Update — Babel (0x04)
 
 ```
-[0x04][destination: 12B][metric: 2B LE][seqNo: 2B LE][publicKey: 32B]
+[0x04][destination: 8B][metric: 2B LE][seqNo: 2B LE][publicKey: 32B]
 ```
-Fixed 49 bytes. Route advertisement. `metric = 0xFFFF` is a **Route
+Fixed 45 bytes. Route advertisement. `metric = 0xFFFF` is a **Route
 Retraction** (unreachable). The 32-byte Ed25519 public key enables key
 propagation through the mesh.
 
@@ -769,41 +798,56 @@ Reason codes: `0` unknown, `1` buffer full, `2` unknown destination,
 #### Broadcast (0x09)
 
 ```
-[0x09][messageId: 16B][origin: 12B][remainingHops: 1B][appIdHash: 8B]
+[0x09][messageId: 16B][origin: 8B][remainingHops: 1B][appIdHash: 2B]
 [flags: 1B][priority: 1B][signature: 64B if signed][signerKey: 32B if signed]
 [payload...]
 ```
 `flags` bit 0 = `HAS_SIGNATURE`. The remaining hop count is **not** signed
 (mutable for relay decrement). Priority: `-1` low, `0` normal, `1` high.
+The `appIdHash` is a 2-byte truncated SHA-256 of the `appId` (~1/65K false
+positive rate) — reduced from 8 bytes because the 1-byte advertisement
+mesh hash already provides pre-connection filtering and the hash is a
+filter, not an authentication mechanism.
 
 #### Routed Message (0x0A)
 
 ```
-[0x0A][messageId: 16B][origin: 12B][destination: 12B][hopLimit: 1B]
-[replayCounter: 8B LE][visitedCount: 1B][visitedList: V×12B]
-[priority: 1B][payload...]
+[0x0A][messageId: 16B][origin: 8B][destination: 8B][hopLimit: 1B]
+[visitedFilter: 16B (Bloom)][priority: 1B][payload...]
 ```
-The Visited List grows with each relay hop (12 bytes per entry). The
-`hopLimit` is decremented by each relay. Priority: `-1` low, `0` normal,
-`1` high.
+The **Visited Filter** is a fixed 16-byte (128-bit) Bloom filter with 3
+hash functions replacing the variable-length Visited List. Each relay sets
+its bits instead of appending its peer ID. At 10 hops, this saves 64 bytes
+compared to a 10×8-byte ID list, and the saving grows with hop count.
+False-positive rate is ~3% at 10 entries — acceptable because the dedup
+set + hop counter provide backup loop prevention. The `hopLimit` is
+decremented by each relay. Priority: `-1` low, `0` normal, `1` high.
+
+> **Design note:** The replay counter has been moved **inside** the E2E
+> encrypted payload (see §6.8), removing 8 bytes from the cleartext
+> envelope and eliminating the relay replay-counter manipulation attack.
+> The `messageId` (already present) provides relay-level dedup.
 
 #### Delivery ACK (0x0B)
 
 ```
-[0x0B][messageId: 16B][recipientId: 12B][flags: 1B]
-[signature: 64B if signed][signerKey: 32B if signed][TLV extensions...]
+[0x0B][messageId: 16B][recipientId: 8B][flags: 1B]
+[signature: 64B if signed][TLV extensions...]
 ```
-Optionally signed for non-repudiation. Prevents relay nodes from forging
-ACKs.
+Optionally signed for non-repudiation. The `signerPublicKey` is **not**
+included in the wire format — the sender verifies the signature against the
+recipient's Ed25519 public key already pinned in the local peer table via
+Noise XX handshake. This saves 32 bytes per signed Delivery ACK.
 
 #### Rotation Announcement (0x02)
 
 ```
 [0x02][oldX25519Key: 32B][newX25519Key: 32B][oldEd25519Key: 32B]
-[newEd25519Key: 32B][timestampMillis: 8B BE][signature: 64B]
+[newEd25519Key: 32B][timestampMillis: 8B LE][signature: 64B]
 ```
 Fixed 201 bytes. The signable payload is bytes 1–136 (4 keys + timestamp),
-signed with the **old** Ed25519 key.
+signed with the **old** Ed25519 key. Note: `timestampMillis` is LE
+(consistent with all other fields in the protocol).
 
 #### Keepalive (0x01)
 
@@ -826,17 +870,17 @@ Two formats for backward compatibility:
 
 | Offset | Size | Field | Endianness |
 |--------|------|-------|------------|
-| 0–1 | 2 | `protocolVersion` | BE |
+| 0–1 | 2 | `protocolVersion` | LE |
 | 2 | 1 | `capabilityFlags` | — |
-| 3–4 | 2 | `l2capPsm` | BE |
+| 3–4 | 2 | `l2capPsm` | LE |
 
 **Extended (37 bytes):**
 
 | Offset | Size | Field | Endianness |
 |--------|------|-------|------------|
-| 0–1 | 2 | `protocolVersion` | BE |
+| 0–1 | 2 | `protocolVersion` | LE |
 | 2 | 1 | `capabilityFlags` | — |
-| 3–4 | 2 | `l2capPsm` | BE |
+| 3–4 | 2 | `l2capPsm` | LE |
 | 5–36 | 32 | `ed25519PublicKey` | — |
 
 `capabilityFlags` bit 0 = L2CAP supported. Bits 1–7 reserved.
@@ -862,18 +906,22 @@ See §15 for the compression algorithm analysis referencing [RFC 1950],
 
 ### 5.7 Endianness Summary
 
+**All multi-byte integer fields use little-endian (LE) encoding.** There are
+no big-endian exceptions. This matches ARM-native byte order, GATT
+conventions, and eliminates the per-field endianness lookup table that
+mixed-endian protocols require.
+
 | Message | Field | Width | Endianness |
 |---------|-------|-------|------------|
 | Advertisement | `versionMajor` / `powerMode` | 4+4 bits | N/A (bit fields) |
-| Handshake Payload | `protocolVersion`, `l2capPsm` | 2 each | **BE** |
+| Handshake Payload | `protocolVersion`, `l2capPsm` | 2 each | **LE** |
 | Chunk | `sequenceNumber`, `totalChunks` | 2 each | **LE** |
 | Chunk ACK | `ackSequence` | 2 | **LE** |
 | Chunk ACK | `sackBitmask` | 8 | **LE** |
-| Routed Message | `replayCounter` | 8 | **LE** |
 | Hello / Update | `seqNo`, `metric` | 2 each | **LE** |
 | Resume Request | `bytesReceived` | 4 | **LE** |
 | Keepalive | `timestampMillis` | 8 | **LE** |
-| Rotation Announcement | `timestampMillis` | 8 | **BE** |
+| Rotation Announcement | `timestampMillis` | 8 | **LE** |
 | TLV Extension Area | `extensionLength`, entry `length` | 2 each | **LE** |
 
 ### 5.8 Relay Forward Compatibility
@@ -913,7 +961,8 @@ All cryptographic operations go through a platform-agnostic interface:
 | Operation | Algorithm | RFC |
 |-----------|-----------|-----|
 | `generateEd25519KeyPair()` / `sign()` / `verify()` | Ed25519 | [RFC 8032] |
-| `generateX25519KeyPair()` / `x25519SharedSecret()` | X25519 Diffie-Hellman | [RFC 7748] |
+| `ed25519ToCurve25519(key)` | Birational map (Ed25519 → X25519) | [RFC 8032 §5.1.5], [RFC 7748] |
+| `x25519SharedSecret()` | X25519 Diffie-Hellman | [RFC 7748] |
 | `aeadEncrypt()` / `aeadDecrypt()` | ChaCha20-Poly1305 | [RFC 8439], [RFC 7539] |
 | `sha256()` | SHA-256 | [RFC 6234] |
 | `hkdfSha256()` | HKDF-SHA-256 | [RFC 5869] |
@@ -965,7 +1014,7 @@ battle-tested (WireGuard, Lightning Network). SHA-256 is chosen as the hash
 function because it is hardware-accelerated on all modern ARM64 devices via
 ARM Crypto Extensions and natively available on all target platforms.
 
-### 6.4 End-to-End: Noise K (One-Shot, 0-RTT)
+### 6.4 End-to-End: Noise K with Session Ratchet (One-Shot + Fast Path)
 
 The sender knows the recipient's static X25519 public key (exchanged during
 Noise XX handshake). Using the standard Noise K one-pass pattern:
@@ -984,15 +1033,38 @@ The recipient decrypts by: computing `DH(recipientPriv, ephemeralPub)` and
 `DH(recipientPriv, senderStaticPub)`, concatenating the session secret (if
 available), deriving the same key, and decrypting.
 
+**Session Ratchet (fast path for repeated sends to the same recipient):**
+
+The full Noise K seal (ephemeral keygen + 2× `scalarMult`) costs 4–10ms on
+the pure-Kotlin fallback. For high-throughput scenarios (IoT telemetry,
+rapid chat), a **session ratchet** avoids repeated DH operations:
+
+1. **First message** to a recipient: full Noise K seal (steps 1–7 above).
+   Store the derived key as `ratchet_key_0`.
+2. **Subsequent messages** to the same recipient within a session: derive
+   the next key via HKDF: `ratchet_key_N = HKDF(ratchet_key_{N-1}, "", "NoiseK-ratchet", 44)`.
+   One HKDF call (~µs) replaces two `scalarMult` calls (~ms).
+3. **Periodic re-key** (every N messages or T seconds, configurable) with a
+   fresh ephemeral to maintain forward secrecy. The re-key message uses the
+   full Noise K seal; subsequent messages resume ratcheting.
+4. **Session break** (reconnect, key rotation) requires a full Noise K seal.
+
+**Wire format:** Ratcheted messages use the same sealed layout but replace
+the 32-byte ephemeral public key with a **1-byte ratchet index** (mod 256)
+and a **1-bit flag** in the envelope indicating ratchet mode. The recipient
+maintains a small window of derived keys for reorder tolerance.
+
 **Properties:**
 - **Confidentiality:** recipient-only decryption
 - **Sender authentication:** built-in via `DH(s, rs)` — the recipient
   verifies the sender holds the expected static private key. The optional
   session secret provides an additional authentication layer binding to
   the Noise XX session.
-- **Sender forward secrecy:** ephemeral key per message
+- **Sender forward secrecy:** ephemeral key per re-key cycle (not per message
+  in ratchet mode, but periodic re-key bounds the exposure window)
 - **Recipient forward secrecy:** session-key mixing — session secrets are
   memory-only, deleted on restart
+- **Performance:** 100–1000× faster per-message encryption in ratchet mode
 - **No server/prekey distribution needed**
 
 **Broadcasts do NOT use Noise K** — they are Ed25519-signed but unencrypted
@@ -1000,12 +1072,20 @@ available), deriving the same key, and decrypting.
 
 ### 6.5 Identity Management
 
-**Two independent static keypairs** generated on first launch:
-- **X25519 keypair** — Noise protocol encryption (key agreement)
-- **Ed25519 keypair** — broadcast signing and delivery ACK authentication
+**Single Ed25519 static keypair** generated on first launch. The X25519 key
+for Noise protocol encryption is **derived** from the Ed25519 key using the
+standard birational map ([RFC 8032] §5.1.5 → [RFC 7748]):
 
-The **peer ID** (Key Hash) is the first 12 bytes of SHA-256 of the X25519
-public key.
+- Ed25519 keypair → broadcast signing, delivery ACK authentication
+- Derived X25519 keypair → Noise XX key agreement, Noise K E2E encryption
+
+This approach (used by libsodium's `crypto_sign_ed25519_pk_to_curve25519`)
+cryptographically binds signing and encryption identity, halves key storage,
+and simplifies key rotation (one keygen, not two). The `CryptoProvider`
+interface includes an `ed25519ToCurve25519(key)` method for the conversion.
+
+The **peer ID** (Key Hash) is the first 8 bytes of SHA-256 of the derived
+X25519 public key.
 
 **Storage:** Both private keys MUST be stored in platform secure storage:
 - Android: `EncryptedSharedPreferences` (backed by Android Keystore)
@@ -1064,8 +1144,21 @@ Consuming Apps SHOULD display this for out-of-band verification.
 
 ### 6.8 Replay Protection
 
-The `routed_message` envelope includes a **replay counter** (uint64 LE) per
-sender. The recipient maintains a **64-counter sliding window** per sender
+The replay counter is placed **inside** the E2E-encrypted payload (Noise K
+sealed), not in the cleartext `routed_message` envelope. This eliminates the
+relay replay-counter manipulation attack where a relay could artificially
+advance the recipient's sliding window by modifying a cleartext counter field.
+
+**E2E payload layout:**
+```
+[replayCounter: 8B LE][application payload...]
+```
+
+The counter is only visible after decryption at the final destination. The
+cleartext `routed_message` envelope uses the `messageId` (already present)
+for relay-level deduplication via the Dedup Set.
+
+The recipient maintains a **64-counter sliding window** per sender
 (DTLS-style, per [RFC 6347 §4.1.2.6]):
 
 - Track highest-seen counter N and a 64-bit bitmap for [N-63, N]
@@ -1159,9 +1252,20 @@ known neighbors are treated as keepalives only.
 number, and the destination's 32-byte Ed25519 public key. An Update with
 `metric = 0xFFFF` is a **Route Retraction**.
 
-**Periodic full Update:** Every 4× Hello interval, the peer bumps its local
-sequence number and sends a full routing table dump. This is a safety net —
-triggered Updates handle most topology changes in real time.
+**Periodic full Update:** Every **10× Hello interval** (not 4×), the peer
+bumps its local sequence number and sends a full routing table dump. This is
+a rare safety net only. The primary mechanism is **differential
+(incremental) Updates:**
+
+- Track `lastSentSeqNo` per neighbor per destination.
+- On the periodic timer, send only routes where `currentSeqNo > lastSentSeqNo`
+  for that neighbor (changed since last dump to that neighbor).
+- Full dumps are reserved for rare cases: new neighbor join, or the 10×
+  timer as a safety net.
+
+This reduces periodic routing traffic by 80–95% in stable meshes. In a
+500-peer mesh where most routes don't change between intervals, the savings
+are hundreds of KB/min of BLE airtime.
 
 **On-demand fallback:** If no proactive route exists when `send()` is called,
 a Hello is broadcast to all neighbors, triggering Update responses. The
@@ -1204,8 +1308,11 @@ link_cost = RSSI_base_cost × loss_rate_multiplier × freshness_penalty + stabil
 2. **Loss rate multiplier** (from SACK retransmission ratio):
    `1 + (loss_rate × 10)` — 0% = ×1.0, 5% = ×1.5, 20% = ×3.0
 
-3. **Freshness penalty:** `1.0` if last measurement within 2× keepalive
-   interval; `1.5` if older. Biases toward links with recent quality data.
+3. **Freshness penalty** (continuous decay, not binary step):
+   `freshness_penalty = 1.0 + 0.5 × min(1.0, age / (4 × keepaliveInterval))`
+   Smoothly increases from 1.0 (fresh) to 1.5 (4× keepalive old).
+   A continuous function avoids the route flapping that a binary
+   1.0/1.5 step causes at the threshold boundary.
    Precedent: [RFC 8966 §3.5.2] decays idle links toward unknown quality.
 
 4. **Stability penalty:** `max(0, 3 - consecutive_stable_intervals)` — new
@@ -1240,21 +1347,33 @@ to find a new backup. No proactive backup probing.
 - **Discovery rate limiting:** Max 1 Hello broadcast per destination per
   `routeDiscoveryTimeoutMillis` window.
 
-### 7.7 Loop Prevention: Visited List
+### 7.7 Loop Prevention: Visited Filter (Bloom Filter)
 
-Each Routed Message carries a **Visited List** of 12-byte peer IDs. A relay
-seeing its own ID in the list drops the message.
+Each Routed Message carries a **Visited Filter** — a fixed 16-byte (128-bit)
+Bloom filter with 3 hash functions. A relay seeing its own bits set in the
+filter drops the message.
 
 **Relay processing sequence:**
 1. Receive message
-2. Check visited list for own hash → if present, DROP
-3. Add own hash to visited list
+2. Check Bloom filter for own peer ID bits → if all set, DROP (probable loop)
+3. Set own peer ID bits in the Bloom filter
 4. Look up next-hop in routing table
-5. Forward with updated visited list
+5. Decrement hop limit
+6. Forward with updated filter
 
-The dedup set handles concurrent multipath copies arriving simultaneously.
-The hop counter provides a secondary backstop. `LOOP_DETECTED` diagnostic
-emitted on drop.
+**Advantages over a variable-length visited list:**
+- Fixed 16 bytes regardless of hop count (vs. 8–80 bytes for an 8-byte-ID
+  list at 1–10 hops)
+- At 10 hops on GATT, saves ~64 bytes per chunk — recovering significant
+  payload capacity
+- False-positive rate is ~3% at 10 entries — acceptable because:
+  - The dedup set (keyed on messageId) provides backup duplicate detection
+  - The hop counter provides a secondary loop backstop
+  - False positives only cause an occasional unnecessary drop; the sender
+    retries
+
+`LOOP_DETECTED` diagnostic emitted on drop. The dedup set handles concurrent
+multipath copies arriving simultaneously.
 
 ### 7.8 Message Deduplication
 
@@ -1263,10 +1382,21 @@ Every peer maintains a **Dedup Set** bounded by time and count:
 - **Time bound:** entries older than `maxHops × bufferTtlMillis` evicted
   (default 150 min)
 - **Count bound:** 100,000 entries (configurable via `dedupCapacity`).
-  Memory: ~2.4 MB.
 - **LRU eviction** when at capacity
 - **In-memory only** — on crash, recent messages may be redelivered
 - **Monotonic clock** — immune to NTP jumps
+
+**Implementation:** A flat-array structure for memory efficiency:
+- Allocate a `ByteArray(capacity × 16)` for message IDs = 1.6MB
+- Parallel `LongArray(capacity)` for timestamps = 0.8MB
+- Total: ~2.4MB flat (vs. 8–12MB with `LinkedHashMap` due to JVM object
+  overhead per entry: wrapper objects, hash bucket pointers, linked-list
+  pointers)
+- Hash-based indexing from message ID for O(1) lookup
+- Time-based expiry via periodic sweep of the timestamp array
+- Better cache locality and zero GC pressure from object churn
+- On Kotlin/Native (iOS, macOS, Linux) the savings are even greater since
+  Kotlin/Native lacks a generational GC
 
 ### 7.9 Message Buffering (Store-and-Forward)
 
@@ -1378,15 +1508,31 @@ The SACK window adapts to connection quality via an **Additive Increase /
 Multiplicative Decrease (AIMD)** congestion window (Chiu & Jain, 1989):
 
 ```
-Initial window:  1 chunk
 Multiplicative decrease:  On 2 consecutive ACK timeouts → halve window (min 1)
 Additive increase:  On 4 consecutive clean ACK rounds → window += 2
-On reconnect:  Reset to 1
+On reconnect:  Reset to initial window
 ```
 
-This avoids oscillation in the interference-prone 2.4 GHz band. Config
-reserves `ackWindowMin` (default 2) and `ackWindowMax` (default 16) for
-future clamping.
+**Link-quality-informed initial window:** Instead of always starting at 1
+chunk (which wastes 100–300ms in slow-start on good links), the initial
+window is derived from the link's RSSI base cost (already computed by
+`RouteCostCalculator`):
+
+```
+initial_window = clamp(ceil(8 / RSSI_base_cost), 1, 8)
+```
+
+| RSSI Base Cost | Initial Window | Link Quality |
+|----------------|---------------|--------------|
+| 1 (Excellent)  | 8             | Fast start   |
+| 2 (Good)       | 4             |              |
+| 4 (Fair)       | 2             |              |
+| 6+ (Weak)      | 1             | Conservative |
+
+This eliminates the slow-start penalty on good links while preserving
+conservative behavior on poor links. The RSSI data is already available
+from the advertisement / connection event. Config reserves `ackWindowMin`
+(default 2) and `ackWindowMax` (default 16) for clamping.
 
 **L2CAP mode:** AIMD is not needed — L2CAP credit-based flow control provides
 automatic backpressure. The OS Bluetooth stack manages credits.
@@ -1396,9 +1542,19 @@ automatic backpressure. The OS Bluetooth stack manages credits.
 Multiple chunked transfers can be in-flight simultaneously on a single BLE
 connection.
 
-**Interleaving strategy:** Simple round-robin — each active transfer sends
-one chunk per round. Fair and predictable. The 100KB max limits worst-case
-starvation to ~8 seconds at GATT rates.
+**Interleaving strategy:** **Weighted round-robin** based on message
+priority. High-priority messages get more chunks per round, preventing
+starvation by large low-priority transfers:
+
+| Priority | Chunks per round |
+|----------|------------------|
+| High (+1) | 3 |
+| Normal (0) | 1 |
+| Low (-1) | 1, skip every other round |
+
+This ensures high-priority messages (e.g., emergency alerts) get ~3× the
+bandwidth of normal messages while low-priority background transfers yield
+gracefully. Still fair within the same priority class.
 
 **Per-power-mode concurrent transfer limits:**
 
@@ -1500,9 +1656,13 @@ detects a duplicate.
 - `broadcastTtl` (default 2, configurable 1–`maxHops`) controls reach vs
   overhead
 - At TTL=2 with 5 neighbors → ~10–15 relay messages per broadcast
-- **GATT size constraint:** Must fit in a single GATT write. Max signed
-  payload = MTU − 136 bytes. On L2CAP, broadcasts can be up to
-  `maxMessageSize`.
+- **Chunked broadcasts:** Broadcasts larger than a single GATT write are
+  chunked using the same chunking infrastructure as direct messages. The
+  broadcast header goes in the first chunk; subsequent chunks carry the
+  payload. Dedup by messageId prevents duplicate reassembly. A separate
+  `maxBroadcastSize` config (default 10,000 bytes) limits broadcast
+  payload to prevent excessive relay amplification. On GATT, small
+  broadcasts (≤ single write) are sent as a single frame for efficiency.
 - **No self-delivery:** Sender's `messages` flow does not emit broadcasts
   the sender originated
 
@@ -1554,8 +1714,12 @@ terminal callback** — either `deliveryConfirmations` or `transferFailures`,
 never both. Late ACKs after timeout are silently dropped +
 `LATE_DELIVERY_ACK` diagnostic.
 
-**ACK routing:** Reverse-path unicast. On failure (2 attempts × 2s timeout),
-buffered and retried on next available route.
+**ACK routing:** Reverse-path unicast, or re-routed via the current best
+path to the sender if the reverse path has changed. On failure:
+3 attempts with exponential backoff (2s, 4s, 8s = 14s total), then buffered
+and retried on next available route. The longer retry window (14s vs. the
+original 4s) accommodates route discovery latency in PowerSaver mode
+(5–15s).
 
 **ACK authentication:** Ed25519 signature over message ID + recipient peer
 ID. Verified against recipient's public key from local peer table. Prevents
@@ -1584,23 +1748,45 @@ convenience for echo/testing. No BLE activity occurs.
 
 ## 10. Power Management & Presence Detection
 
-### 10.1 Automatic 3-Tier Power Modes
+### 10.1 Automatic Power Scaling
 
-Power modes are selected **automatically** — the Consuming App does not
-choose a mode. Precedence chain:
+Power parameters are scaled **continuously** based on battery level, avoiding
+the cliff effects of fixed tiers. Precedence chain:
 
 1. **`customPowerMode`** (highest) — if set, overrides everything
-2. **Charging state** — if plugged in, use Performance
-3. **Battery-based tier** (default)
+2. **Charging state** — if plugged in, use Performance parameters
+3. **Battery-based interpolation** (default) — parameters scale linearly
+   between PowerSaver (0%) and Performance (100%) values
 
-| Power Mode | Battery | Scan Duty | Ad Interval | Presence Timeout | Sweep Interval | Keepalive Interval |
-|------------|---------|-----------|-------------|------------------|----------------|-------------------|
-| **Performance** | >80% or charging | 80% | 250ms | 2.5s | 1.25s | 5s |
-| **Balanced** | 30–80% | 50% | 500ms | 5s | 2.5s | 15s |
-| **Power Saver** | <30% | ~17% | 1000ms | 10s | 5s | 30s |
+The three logical Power Mode **labels** (Performance, Balanced, PowerSaver)
+are retained for API, diagnostics, and configuration presets, but the
+underlying parameters interpolate smoothly:
 
-**Derived ratios:** Presence Timeout = 10× ad interval. Sweep Interval = 5×
-ad interval.
+```
+scan_duty     = lerp(17%, 80%, battery_pct / 100)
+ad_interval   = lerp(1000ms, 250ms, battery_pct / 100)
+max_connections = floor(lerp(2, 8, battery_pct / 100))
+keepalive     = lerp(30s, 5s, battery_pct / 100)
+```
+
+**Logical mode labels** for diagnostics and config presets:
+
+| Label | Battery Range | Approximate Parameters |
+|-------|--------------|------------------------|
+| **Performance** | >80% or charging | ~80% scan, ~250ms ad, 8 connections, 5s keepalive |
+| **Balanced** | 30–80% | ~50% scan, ~500ms ad, 4–6 connections, 15s keepalive |
+| **PowerSaver** | <30% | ~17% scan, ~1000ms ad, 2–3 connections, 30s keepalive |
+
+Continuous scaling eliminates the behavioral cliff where a 2% battery change
+(e.g., 81% → 79%) previously halved scan duty and connection count. A device
+at 79% now behaves almost identically to one at 81%.
+
+The connection limit (which must be integer) rounds down from the
+interpolated value. Scan duty and advertising interval benefit most from
+interpolation.
+
+**Derived ratios:** Presence Timeout = ad_interval × timeout_multiplier.
+Sweep Interval = ad_interval × 5.
 
 ### 10.2 Scanning Duty Cycle
 
@@ -1671,13 +1857,28 @@ connection state.
 ### 10.7 Adaptive Timeout
 
 ```
-timeout(peer) = max(own_mode.presenceTimeout, peer_mode.presenceTimeout)
+timeout(peer) = max(own_timeout, peer_timeout)
 ```
 
 Read from the peer's power mode in their advertisement payload. Prevents
-a Performance-mode device from falsely evicting a Power Saver-mode peer.
+a Performance-mode device from falsely evicting a PowerSaver-mode peer.
 
-**Unknown power mode fallback:** Use Balanced timeout (5s) as default.
+**Timeout multiplier** varies by power mode to match the expected
+advertisement cadence:
+
+| Mode | Ad Interval | Multiplier | Timeout |
+|------|-------------|------------|--------|
+| Performance | ~250ms | 6× | ~1.5s |
+| Balanced | ~500ms | 8× | ~4s |
+| PowerSaver | ~1000ms | 10× | ~10s |
+
+Performance mode uses a tighter multiplier (6×) because rapid topology
+changes are most likely when many connections exist and scanning is fast.
+Tighter timeouts reduce ghost peers and improve routing table accuracy.
+PowerSaver retains a generous 10× to tolerate its longer advertising
+interval.
+
+**Unknown power mode fallback:** Use Balanced timeout (8×) as default.
 
 ### 10.8 Eviction Hardening
 
@@ -1702,7 +1903,9 @@ confirms no advertisements.
 
 ### 10.10 Bounded-State Sweep Architecture
 
-All long-lived mutable maps have documented sweep paths:
+All long-lived mutable maps have documented sweep paths. Sweeps are
+**automatic and internal** — driven by the existing sweep timer. The
+Consuming App never needs to call sweep methods.
 
 | Module | Sweep Action |
 |--------|-------------|
@@ -1711,7 +1914,10 @@ All long-lived mutable maps have documented sweep paths:
 | CutThroughBuffer | Evict TTL-expired sessions, clean dangling chunk state |
 | RateLimiter | Evict dormant sender keys (no activity in 30min) |
 
-`MeshStateManager` orchestrates these via the sweep timer.
+`MeshStateManager` orchestrates these via the sweep timer. Manual sweep
+methods (`sweepStaleTransfers()`, etc.) are `internal` for testing only —
+not part of the public API. This eliminates an entire class of memory leak
+bugs in consuming apps.
 
 ---
 
@@ -1787,7 +1993,25 @@ Each event carries:
 | `monotonicMillis` | Long | Monotonic clock timestamp |
 | `wallClockMillis` | Long | Wall-clock (epoch) timestamp |
 | `droppedCount` | Int | Events dropped since last emit (buffer overflow) |
-| `payload` | Map<String, Any> | Event-specific key-value data |
+| `payload` | DiagnosticPayload (sealed) | Type-safe, per-code payload |
+
+**Type-safe payloads** replace the untyped `Map<String, Any>` of the original
+design. Each `DiagnosticCode` has a corresponding sealed interface subtype:
+
+```kotlin
+sealed interface DiagnosticPayload {
+    data class DecryptionFailed(val peerId: ByteArray, val reason: String) : DiagnosticPayload
+    data class RateLimitHit(val peerId: ByteArray, val limit: Int, val window: Long) : DiagnosticPayload
+    data class RouteChanged(val destination: String, val cost: Double) : DiagnosticPayload
+    data class BufferPressure(val utilization: Int) : DiagnosticPayload
+    data class TextMessage(val message: String) : DiagnosticPayload
+    // ... one per DiagnosticCode
+}
+```
+
+This provides compile-time type safety, exhaustive `when` matching, no string
+key lookups, no primitive boxing, and better IDE support (autocomplete fields
+instead of guessing string keys).
 
 ### 11.5 MeshHealthSnapshot
 
@@ -2168,7 +2392,8 @@ Babel [RFC 8966] won on every criterion except implementation complexity
 | Babel Timer | Performance | Balanced | Power Saver |
 |-------------|-------------|----------|------------|
 | Hello interval | 5s | 15s | 30s |
-| Update interval | 20s | 60s | 120s |
+| Full Update interval (safety net) | 50s (10×) | 150s (10×) | 300s (10×) |
+| Differential Update check | 20s (4×) | 60s (4×) | 120s (4×) |
 | Route expiry | 70s | 210s | 420s |
 
 ### 15.4 Public API Summary
@@ -2194,9 +2419,8 @@ The public API surface (`MeshLinkApi` interface):
 **Identity & Trust:** `localPublicKey`, `peerPublicKey(id)`, `peerDetail(id)`,
 `allPeerDetails()`, `peerFingerprint(id)`, `rotateIdentity()`, `repinKey(id)`
 
-**Health:** `meshHealth()`, `sweep()`, `sweepStaleTransfers()`,
-`sweepStaleReassemblies()`, `sweepExpiredPendingMessages()`,
-`shedMemoryPressure()`
+**Health:** `meshHealth()`, `shedMemoryPressure()`
+(All sweep operations are automatic and internal — see §10.10.)
 
 **Routing:** `addRoute(destination, nextHop, cost, sequenceNumber)`
 
@@ -2213,6 +2437,30 @@ Also `RECOVERABLE` (retryable failure) and `TERMINAL` (permanent failure).
 | `minimalOverhead` | 1,000 | 64 KB | Sensor telemetry |
 
 All presets accept an override block for fine-tuning.
+
+**Configuration structure:** Fields are grouped into **nested config objects**
+for discoverability, rather than a flat 40+ field data class:
+
+```kotlin
+data class MeshLinkConfig(
+    val messaging: MessagingConfig = MessagingConfig(),   // maxMessageSize, bufferCapacity, broadcastTtl, ...
+    val transport: TransportConfig = TransportConfig(),   // mtu, l2capEnabled, l2capRetryAttempts, ...
+    val security: SecurityConfig = SecurityConfig(),      // requireEncryption, trustMode, paddingBlockSize, ...
+    val power: PowerConfig = PowerConfig(),               // powerModeThresholds, customPowerMode, ...
+    val routing: RoutingConfig = RoutingConfig(),          // routeCacheTtlMillis, maxHops, dedupCapacity, ...
+    val diagnostics: DiagnosticsConfig = DiagnosticsConfig(), // enabled, bufferCapacity, redactPeerIds, ...
+    val rateLimiting: RateLimitConfig = RateLimitConfig(), // maxSends, broadcastLimit, handshakeLimit, ...
+    val transfer: TransferConfig = TransferConfig(),       // ackWindowMin/Max, chunkInactivityTimeout, ...
+)
+```
+
+Each nested config has 5–8 fields. The DSL builder supports nested scoping:
+```kotlin
+meshLinkConfig {
+    security { trustMode = TrustMode.SOFT_REPIN }
+    transport { l2capEnabled = false }
+}
+```
 
 ### 15.6 Threat Model Summary
 
