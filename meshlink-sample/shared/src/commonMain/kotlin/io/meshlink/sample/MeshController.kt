@@ -10,7 +10,9 @@ import io.meshlink.model.SendResult
 import io.meshlink.power.PowerMode
 import io.meshlink.transport.BleTransport
 import io.meshlink.transport.L2capChannel
+import io.meshlink.util.PlatformLock
 import io.meshlink.util.monotonicMillis
+import io.meshlink.util.withLock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -50,6 +52,7 @@ class MeshController(
 
     /** Buffered diagnostic events collected from the diagnosticEvents flow. */
     private val _diagnosticBuffer = ArrayDeque<DiagnosticEvent>()
+    private val diagnosticBufferLock = PlatformLock()
 
     private var transport: BleTransport = transportFactory()
     private var mesh: MeshLink = MeshLink(
@@ -303,12 +306,18 @@ class MeshController(
         return CommandResult.Data("Mesh Health", lines)
     }
 
+    /**
+     * Drain and format buffered diagnostics collected from [MeshLink.diagnosticEvents].
+     *
+     * This command returns all currently buffered events in FIFO order and clears the
+     * buffer after the snapshot is taken. A second diagnostics command therefore
+     * returns no events unless new diagnostics were collected in the meantime.
+     */
     private fun cmdDiagnostics(): CommandResult {
         if (!requireRunning()) return CommandResult.Error("Mesh is not running")
-        val events = _diagnosticBuffer.toList()
-        _diagnosticBuffer.clear()
+        val events = drainDiagnosticBuffer()
         if (events.isEmpty()) return CommandResult.Data("Diagnostics", listOf("No buffered diagnostic events."))
-        val lines = events.takeLast(20).map { evt ->
+        val lines = events.map { evt ->
             val code = evt.code.name.lowercase().replace('_', ' ')
             val extra = if (evt.payload.isNotEmpty()) {
                 evt.payload.entries.joinToString { "${it.key}=${it.value}" }
@@ -576,11 +585,7 @@ class MeshController(
         }
         scope.launch {
             mesh.diagnosticEvents.collect { evt ->
-                // Buffer all events for on-demand drain via cmdDiagnostics()
-                if (_diagnosticBuffer.size >= MAX_DIAGNOSTIC_BUFFER) {
-                    _diagnosticBuffer.removeFirst()
-                }
-                _diagnosticBuffer.addLast(evt)
+                bufferDiagnosticEvent(evt)
 
                 if (evt.severity == Severity.ERROR || evt.severity == Severity.FATAL) {
                     val code = evt.code.name.lowercase().replace('_', ' ')
@@ -593,6 +598,21 @@ class MeshController(
     }
 
     // ── Helpers ──────────────────────────────────────────────────
+
+    internal fun bufferDiagnosticEvent(event: DiagnosticEvent) {
+        diagnosticBufferLock.withLock {
+            if (_diagnosticBuffer.size >= MAX_DIAGNOSTIC_BUFFER) {
+                _diagnosticBuffer.removeFirst()
+            }
+            _diagnosticBuffer.addLast(event)
+        }
+    }
+
+    private fun drainDiagnosticBuffer(): List<DiagnosticEvent> = diagnosticBufferLock.withLock {
+        val events = _diagnosticBuffer.toList()
+        _diagnosticBuffer.clear()
+        events
+    }
 
     private fun requireRunning(): Boolean = _state.value.isRunning
 

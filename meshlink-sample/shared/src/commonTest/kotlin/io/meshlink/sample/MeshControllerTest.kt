@@ -2,21 +2,27 @@ package io.meshlink.sample
 
 import io.meshlink.config.MeshLinkConfig
 import io.meshlink.crypto.CryptoProvider
+import io.meshlink.diagnostics.DiagnosticCode
+import io.meshlink.diagnostics.DiagnosticEvent
+import io.meshlink.diagnostics.Severity
 import io.meshlink.transport.AdvertisementEvent
 import io.meshlink.transport.BleTransport
 import io.meshlink.transport.IncomingData
 import io.meshlink.transport.PeerLostEvent
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /** No-op BLE transport for controller tests. */
-private class StubTransport : BleTransport {
+private open class StubTransport : BleTransport {
     override val localPeerId: ByteArray = ByteArray(12) { it.toByte() }
     override var advertisementServiceData: ByteArray = ByteArray(0)
     override suspend fun startAdvertisingAndScanning() {}
@@ -27,10 +33,13 @@ private class StubTransport : BleTransport {
     override val incomingData: Flow<IncomingData> = emptyFlow()
 }
 
-private fun testController(clock: () -> Long = { 0L }): MeshController {
+private fun testController(
+    clock: () -> Long = { 0L },
+    transportFactory: () -> BleTransport = { StubTransport() }
+): MeshController {
     val config = MeshLinkConfig.smallPayloadLowLatency { diagnosticsEnabled = true }
     val controller = MeshController(
-        transportFactory = { StubTransport() },
+        transportFactory = transportFactory,
         initialConfig = config,
         crypto = CryptoProvider(),
         clock = clock
@@ -53,6 +62,7 @@ private suspend fun TestScope.withStarted(
     }
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class MeshControllerTest {
 
     // ── Initial state ────────────────────────────────────────────
@@ -246,6 +256,66 @@ class MeshControllerTest {
         val ctrl = testController()
         val result = ctrl.execute(MeshCommand.Diagnostics)
         assertIs<CommandResult.Error>(result)
+    }
+
+    @Test
+    fun diagnosticsReturnsBufferedEventsAndDrainsBuffer() = runTest {
+        val ctrl = testController()
+        withStarted(ctrl) {
+            advanceUntilIdle()
+            ctrl.bufferDiagnosticEvent(
+                DiagnosticEvent(
+                    code = DiagnosticCode.MALFORMED_DATA,
+                    severity = Severity.WARN,
+                    monotonicMillis = 1L,
+                    wallClockMillis = 1L,
+                    droppedCount = 0,
+                    payload = mapOf("message" to "pre-handshake message rejected")
+                )
+            )
+
+            val first = ctrl.execute(MeshCommand.Diagnostics)
+            assertIs<CommandResult.Data>(first)
+            assertEquals("Diagnostics (1 events)", first.label)
+            assertEquals(1, first.lines.size)
+            assertTrue(first.lines.single().contains("malformed data"))
+            assertTrue(first.lines.single().contains("message=pre-handshake message rejected"))
+
+            val second = ctrl.execute(MeshCommand.Diagnostics)
+            assertIs<CommandResult.Data>(second)
+            assertEquals(listOf("No buffered diagnostic events."), second.lines)
+        }
+    }
+
+    @Test
+    fun diagnosticsRetainsMostRecentBufferedEventsOnly() = runTest {
+        val ctrl = testController()
+        withStarted(ctrl) {
+            advanceUntilIdle()
+            repeat(260) { index ->
+                ctrl.bufferDiagnosticEvent(
+                    DiagnosticEvent(
+                        code = DiagnosticCode.MALFORMED_DATA,
+                        severity = Severity.WARN,
+                        monotonicMillis = index.toLong(),
+                        wallClockMillis = index.toLong(),
+                        droppedCount = 0,
+                        payload = mapOf("peer" to index.toString().padStart(3, '0'))
+                    )
+                )
+            }
+
+            val result = ctrl.execute(MeshCommand.Diagnostics)
+            assertIs<CommandResult.Data>(result)
+            assertEquals("Diagnostics (256 events)", result.label)
+            assertEquals(256, result.lines.size)
+            assertFalse(result.lines.any { it.contains("peer=000") })
+            assertFalse(result.lines.any { it.contains("peer=001") })
+            assertFalse(result.lines.any { it.contains("peer=002") })
+            assertFalse(result.lines.any { it.contains("peer=003") })
+            assertTrue(result.lines.first().contains("peer=004"))
+            assertTrue(result.lines.last().contains("peer=259"))
+        }
     }
 
     @Test
