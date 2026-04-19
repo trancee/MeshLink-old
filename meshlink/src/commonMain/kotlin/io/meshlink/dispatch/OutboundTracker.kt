@@ -17,6 +17,7 @@ internal class OutboundTracker(
     private val instanceReplayGuard = ReplayGuard()
     private val recipients = mutableMapOf<ByteArrayKey, ByteArray>()
     private val nextHops = mutableMapOf<ByteArrayKey, ByteArrayKey>()
+    private val expectedAckRecipients = mutableMapOf<ByteArrayKey, ByteArray>()
 
     /** Register a direct send: message key → recipient peerId. */
     fun registerRecipient(key: ByteArrayKey, recipient: ByteArray) {
@@ -43,9 +44,21 @@ internal class OutboundTracker(
     /** Snapshot of all tracked message keys (for iteration during shutdown). */
     fun allRecipientKeys(): Set<ByteArrayKey> = recipients.keys.toSet()
 
+    /** Register the expected final recipient for a delivery ACK. */
+    fun registerExpectedAckRecipient(key: ByteArrayKey, destination: ByteArray) {
+        expectedAckRecipients[key] = destination
+    }
+
+    /** Look up the expected ACK recipient for a message. */
+    fun expectedAckRecipient(key: ByteArrayKey): ByteArray? = expectedAckRecipients[key]
+
+    /** Remove and return the expected ACK recipient. */
+    fun removeExpectedAckRecipient(key: ByteArrayKey): ByteArray? = expectedAckRecipients.remove(key)
+
     /** Clear all tracked state. */
     fun clear() {
         recipients.clear()
         nextHops.clear()
+        expectedAckRecipients.clear()
     }
 }

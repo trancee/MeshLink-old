@@ -32,10 +32,19 @@ internal class SecurityEngine(
     private var broadcastKeyPair: CryptoKeyPair = crypto.generateEd25519KeyPair()
     private var sealer: NoiseKSealer = NoiseKSealer(crypto)
 
+    // Append local broadcast Ed25519 public key to the handshake payload.
+    // Legacy peers decode only the first 5 bytes; expanded peers get the full 37.
+    private val expandedPayload: ByteArray = if (handshakePayload.size >= HandshakePayload.LEGACY_SIZE) {
+        handshakePayload + broadcastKeyPair.publicKey
+    } else {
+        handshakePayload
+    }
+
     private val peerPublicKeys = mutableMapOf<ByteArrayKey, ByteArray>()
     private val sessionSecrets = mutableMapOf<ByteArrayKey, ByteArray>()
     private val transportCiphers = mutableMapOf<ByteArrayKey, TransportCipher>()
     private val lastRotationTimestampMillis = mutableMapOf<ByteArrayKey, ULong>()
+    private val peerIdentityBundles = mutableMapOf<ByteArrayKey, PeerIdentityBundle>()
 
     private val handshakeManager = PeerHandshakeManager(
         crypto,
@@ -44,7 +53,7 @@ internal class SecurityEngine(
         // Both peers derive each other's ID from the advertisement key hash,
         // so the tie-breaker must use the same ID space.
         localPeerId = crypto.sha256(localKeyPair.publicKey).copyOfRange(0, 12),
-        localPayload = handshakePayload,
+        localPayload = expandedPayload,
         diagnosticSink = diagnosticSink,
         redactPeerIds = redactPeerIds,
     )
@@ -139,6 +148,14 @@ internal class SecurityEngine(
 
         peerPublicKeys[key] = result.remoteStaticKey
         sessionSecrets[key] = result.sessionSecret
+        // Extract remote Ed25519 broadcast key from expanded handshake payload
+        val remotePayload = handshakeManager.getPeerPayload(peerId)
+        val remoteEd25519Key = if (remotePayload != null && remotePayload.size >= HandshakePayload.EXTENDED_SIZE) {
+            remotePayload.copyOfRange(HandshakePayload.LEGACY_SIZE, HandshakePayload.EXTENDED_SIZE)
+        } else {
+            null // Legacy peer — no broadcast key trust
+        }
+        peerIdentityBundles[key] = PeerIdentityBundle(result.remoteStaticKey, remoteEd25519Key)
         // Install transport cipher for hop-by-hop encryption
         transportCiphers[key]?.destroy()
         transportCiphers[key] = TransportCipher(crypto, result.sendKey, result.receiveKey)
@@ -184,7 +201,7 @@ internal class SecurityEngine(
      */
     fun peerHandshakePayload(peerId: ByteArray): HandshakePayload? {
         val raw = handshakeManager.getPeerPayload(peerId) ?: return null
-        return if (raw.size >= HandshakePayload.SIZE) {
+        return if (raw.size >= HandshakePayload.LEGACY_SIZE) {
             HandshakePayload.decode(raw)
         } else {
             null
@@ -213,6 +230,13 @@ internal class SecurityEngine(
             KeyRegistrationResult.New
         }
     }
+
+    /**
+     * Return the pinned Ed25519 broadcast key for [peerId], or null if
+     * the peer has no pinned broadcast key (legacy handshake or unknown peer).
+     */
+    fun getPinnedBroadcastKey(peerId: ByteArrayKey): ByteArray? =
+        peerIdentityBundles[peerId]?.ed25519Key
 
     fun handleRotationAnnouncement(
         fromPeerId: ByteArrayKey,
@@ -250,8 +274,18 @@ internal class SecurityEngine(
         if (!knownKey.constantTimeEquals(announcement.oldX25519Key)) {
             return RotationResult.Rejected
         }
+        // Phase 1: Also verify Ed25519 key matches pinned bundle
+        val bundle = peerIdentityBundles[fromPeerId]
+        if (bundle?.ed25519Key != null && !bundle.ed25519Key.constantTimeEquals(announcement.oldEd25519Key)) {
+            return RotationResult.Rejected
+        }
         peerPublicKeys[fromPeerId] = announcement.newX25519Key
         lastRotationTimestampMillis[fromPeerId] = ts
+        // Update identity bundle with new keys from rotation
+        peerIdentityBundles[fromPeerId] = PeerIdentityBundle(
+            x25519Key = announcement.newX25519Key,
+            ed25519Key = announcement.newEd25519Key,
+        )
         return RotationResult.Accepted(
             KeyChangeEvent(
                 peerId = fromPeerId.bytes,
@@ -344,6 +378,7 @@ internal class SecurityEngine(
         peerPublicKeys.remove(key)?.zeroize()
         transportCiphers.remove(key)?.destroy()
         lastRotationTimestampMillis.remove(key)
+        peerIdentityBundles.remove(key)
     }
 
     /**
@@ -372,6 +407,7 @@ internal class SecurityEngine(
         sessionSecrets.clear()
         transportCiphers.clear()
         lastRotationTimestampMillis.clear()
+        peerIdentityBundles.clear()
     }
 
     fun clear() {

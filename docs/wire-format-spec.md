@@ -118,17 +118,19 @@ See [design.md §3](design.md) for rationale on field sizes.
 
 ---
 
-## Noise XX Handshake Payload (5 bytes)
+## Noise XX Handshake Payload (5 or 37 bytes)
 
 Carried **inside** the Noise XX handshake messages for protocol version
-negotiation and capability exchange. This is not a standalone framed message; it
+negotiation, capability exchange, and Ed25519 broadcast key binding. This is not a standalone framed message; it
 is embedded in the `noiseMessage` field of a Handshake message (type `0x00`).
 
-**Source:** `HandshakePayload.kt` · `SIZE = 5`
+**Source:** `HandshakePayload.kt` · `LEGACY_SIZE = 5` · `EXTENDED_SIZE = 37`
+
+### Legacy Format (5 bytes)
 
 ```mermaid
 ---
-title: "Noise XX Handshake Payload (5 bytes)"
+title: "Noise XX Handshake Payload — Legacy (5 bytes)"
 ---
 packet
 0-15: "protocolVersion (BE)"
@@ -141,6 +143,34 @@ packet
 | 0–1 | 2 | `protocolVersion` | UShort | **BE** | Protocol version number. |
 | 2 | 1 | `capabilityFlags` | UByte | — | Bitfield. Bit 0 (`0x01`) = L2CAP support (`CAP_L2CAP`). |
 | 3–4 | 2 | `l2capPsm` | UShort | **BE** | L2CAP PSM value; `0` if L2CAP is not supported. |
+
+### Extended Format (37 bytes)
+
+New peers (Phase 1+) include their Ed25519 broadcast signing key for identity binding:
+
+```mermaid
+---
+title: "Noise XX Handshake Payload — Extended (37 bytes)"
+---
+packet
+0-15: "protocolVersion (BE)"
+16-23: "capabilityFlags"
+24-39: "l2capPsm (BE)"
+40-319: "ed25519PublicKey (32 bytes)"
+```
+
+| Offset | Size | Field | Type | Endianness | Description |
+|--------|------|-------|------|------------|-------------|
+| 0–1 | 2 | `protocolVersion` | UShort | **BE** | Protocol version number. |
+| 2 | 1 | `capabilityFlags` | UByte | — | Bitfield. Bit 0 (`0x01`) = L2CAP support (`CAP_L2CAP`). |
+| 3–4 | 2 | `l2capPsm` | UShort | **BE** | L2CAP PSM value; `0` if L2CAP is not supported. |
+| 5–36 | 32 | `ed25519PublicKey` | ByteArray | — | Ed25519 public key for broadcast/ACK signing. Absent in legacy payloads. |
+
+### Backward Compatibility
+
+Decoders accept both formats:
+- **5-byte payload:** Decoded with `ed25519PublicKey = null`. Peer is treated as lacking broadcast-key trust.
+- **37-byte payload:** Decoded with `ed25519PublicKey` extracted and pinned. Peer broadcasts are validated against pinned key.
 
 ---
 

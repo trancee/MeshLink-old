@@ -70,6 +70,7 @@ private val NO_CONTIGUOUS_ACK: UShort = UShort.MAX_VALUE
  * Outbound lifecycle management is delegated to [OutboundLifecycleManager].
  * Outbound send logic is delegated to [OutboundSender].
  */
+@Suppress("LargeClass") // Tracked: audit report recommends further extraction
 internal class MeshEngine(
     private val securityEngine: SecurityEngine?,
     private val routingEngine: RoutingEngine,
@@ -472,7 +473,9 @@ internal class MeshEngine(
             publicKey = update.publicKey,
         )
         if (propagatedKey != null) {
-            securityEngine?.registerPeerKey(destKey, propagatedKey)
+            // Phase 1: Route-propagated keys are treated as routing hints only.
+            // They are NOT registered as trusted identity because route update
+            // messages are unsigned. Only keys from Noise XX handshakes are trusted.
         }
     }
 
@@ -608,7 +611,13 @@ internal class MeshEngine(
         }
 
         val signedData = broadcast.messageId + broadcast.origin + broadcast.appIdHash + broadcast.payload
-        if (!validator.validateSignature(broadcast.signature, broadcast.signerPublicKey, signedData)) {
+        if (!validator.validateIdentityBoundSignature(
+                broadcast.signature,
+                broadcast.signerPublicKey,
+                signedData,
+                broadcast.origin.toKey(),
+            )
+        ) {
             diagnosticSink.emit(
                 DiagnosticCode.MALFORMED_DATA,
                 Severity.WARN,
@@ -726,7 +735,28 @@ internal class MeshEngine(
         val key = ack.messageId.toKey()
 
         val signedData = ack.messageId + ack.recipientId
-        if (!validator.validateSignature(ack.signature, ack.signerPublicKey, signedData)) return
+        if (!validator.validateIdentityBoundSignature(
+                ack.signature,
+                ack.signerPublicKey,
+                signedData,
+                ack.recipientId.toKey()
+            )
+        ) {
+            diagnosticSink.emit(
+                DiagnosticCode.MALFORMED_DATA,
+                Severity.WARN,
+            ) { "delivery ACK rejected: signature or identity binding failed" }
+            return
+        }
+        // Validate expected ACK recipient if tracked
+        val expectedRecipient = outboundTracker.removeExpectedAckRecipient(key)
+        if (expectedRecipient != null && !expectedRecipient.contentEquals(ack.recipientId)) {
+            diagnosticSink.emit(
+                DiagnosticCode.MALFORMED_DATA,
+                Severity.WARN,
+            ) { "delivery ACK recipient mismatch" }
+            return
+        }
 
         when (val result = deliveryPipeline.processAck(key)) {
             is AckResult.Confirmed -> {

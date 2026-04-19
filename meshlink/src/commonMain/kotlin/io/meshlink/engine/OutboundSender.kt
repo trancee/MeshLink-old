@@ -91,6 +91,7 @@ internal class OutboundSender(
         val messageId = MessageId.random()
         val key = messageId.bytes.toKey()
         outboundTracker.registerNextHop(key, nextHopId)
+        outboundTracker.registerExpectedAckRecipient(key, destination)
 
         val wirePayload = wrapAndSeal(destination.toKey(), payload)
         val encoded = MessagingCodec.encodeRoutedMessage(

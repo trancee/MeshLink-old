@@ -44,6 +44,28 @@ internal class InboundValidator(
         return se.verify(signerPublicKey, signedData, signature)
     }
 
+    /**
+     * Validate that [signature] over [signedData] is valid AND that
+     * [signerPublicKey] matches the pinned Ed25519 broadcast key for
+     * [claimedOrigin]. Returns false if:
+     *   - the signature is invalid, OR
+     *   - we have a pinned broadcast key for the origin and it doesn't match.
+     *
+     * If no broadcast key is pinned (legacy peer or unknown peer), falls
+     * back to basic signature validation only.
+     */
+    fun validateIdentityBoundSignature(
+        signature: ByteArray,
+        signerPublicKey: ByteArray,
+        signedData: ByteArray,
+        claimedOrigin: ByteArrayKey,
+    ): Boolean {
+        if (!validateSignature(signature, signerPublicKey, signedData)) return false
+        val se = securityEngine ?: return true
+        val pinnedKey = se.getPinnedBroadcastKey(claimedOrigin) ?: return true
+        return pinnedKey.contentEquals(signerPublicKey)
+    }
+
     fun checkAppId(key: ByteArrayKey, appIdHash: ByteArray): Boolean {
         if (appIdFilter.accepts(appIdHash)) return true
         diagnosticSink.emit(
