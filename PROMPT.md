@@ -85,9 +85,9 @@
 
 # Documentation
 
-> analyze the codebase and update the docs to align with each other
+> analyze the codebase and update the docs to reflect the implementation
 
-> go through all the documentation and propose changes to be aligned with the Diátaxis framework
+> /skill:diataxis go through all the documentation and propose changes to be aligned with the Diátaxis framework
 
 `proceed` multiple times until satisfactory
 

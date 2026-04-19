@@ -98,7 +98,15 @@ internal class DeliveryPipeline(
     private val deadlineTimers = mutableMapOf<ByteArrayKey, Job>()
 
     // -- Other state --
-    private val routedMsgSources = mutableMapOf<ByteArrayKey, ByteArray>()
+    private data class ReversePathEntry(val fromPeerId: ByteArray, val timestampMillis: Long) {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is ReversePathEntry) return false
+            return timestampMillis == other.timestampMillis && fromPeerId.contentEquals(other.fromPeerId)
+        }
+        override fun hashCode(): Int = 31 * fromPeerId.contentHashCode() + timestampMillis.hashCode()
+    }
+    private val routedMsgSources = mutableMapOf<ByteArrayKey, ReversePathEntry>()
     private val inboundReplayGuards = mutableMapOf<ByteArrayKey, ReplayGuard>()
     private val replayGuardLastAccess = mutableMapOf<ByteArrayKey, Long>()
     private val inboundRateCounts = mutableMapOf<ByteArrayKey, List<Long>>()
@@ -122,7 +130,7 @@ internal class DeliveryPipeline(
 
     fun processAck(key: ByteArrayKey): AckResult {
         if (isTombstoned(key)) return AckResult.Late(key)
-        val source = routedMsgSources.remove(key)
+        val source = routedMsgSources.remove(key)?.fromPeerId
         val outcome = recordOutcome(key, DeliveryOutcome.CONFIRMED)
         if (outcome != null || !deliveryStates.containsKey(key)) {
             cancelDeadline(key)
@@ -158,7 +166,7 @@ internal class DeliveryPipeline(
     // ── Reverse path tracking ─────────────────────────────────────
 
     fun recordReversePath(messageId: ByteArrayKey, fromPeerId: ByteArray) {
-        routedMsgSources[messageId] = fromPeerId
+        routedMsgSources[messageId] = ReversePathEntry(fromPeerId, clock())
     }
 
     // ── Replay guard ──────────────────────────────────────────────
@@ -254,12 +262,61 @@ internal class DeliveryPipeline(
      * (TransportCipher nonce counters) remain intact across reconnects.
      */
     fun clear() {
+        deliveryStates.clear()
+        for ((_, job) in deadlineTimers) job.cancel()
+        deadlineTimers.clear()
         routedMsgSources.clear()
         inboundReplayGuards.clear()
         replayGuardLastAccess.clear()
         inboundRateCounts.clear()
         pendingMessages.clear()
         tombstoneEntries.clear()
+    }
+
+    /**
+     * Remove expired tombstone entries. Returns the number of entries swept.
+     * Should be called periodically from state-management paths.
+     */
+    fun sweepTombstones(): Int {
+        val now = clock()
+        val expired = tombstoneEntries.entries.filter { now >= it.value }
+        for ((key, _) in expired) tombstoneEntries.remove(key)
+        return expired.size
+    }
+
+    /**
+     * Remove reverse-path entries older than [ttlMillis]. Returns the count swept.
+     */
+    fun sweepReversePaths(ttlMillis: Long): Int {
+        val cutoff = clock() - ttlMillis
+        val expired = routedMsgSources.entries.filter { it.value.timestampMillis < cutoff }
+        for ((key, _) in expired) routedMsgSources.remove(key)
+        return expired.size
+    }
+
+    /**
+     * Remove inbound rate-count entries with no recent activity. Returns the count swept.
+     */
+    fun sweepInboundRateCounts(): Int {
+        val now = clock()
+        val dormant = inboundRateCounts.entries.filter { entry ->
+            entry.value.isEmpty() || entry.value.all { now - it > RATE_WINDOW_MILLIS }
+        }
+        for ((key, _) in dormant) inboundRateCounts.remove(key)
+        return dormant.size
+    }
+
+    /**
+     * Remove resolved delivery states that have been tombstoned. Returns the count swept.
+     */
+    fun sweepResolvedDeliveryStates(): Int {
+        val now = clock()
+        val swept = deliveryStates.entries.filter { entry ->
+            entry.value == DeliveryState.RESOLVED &&
+                (tombstoneEntries[entry.key]?.let { now >= it } ?: true)
+        }
+        for ((key, _) in swept) deliveryStates.remove(key)
+        return swept.size
     }
 
     // ── Private: delivery state tracking ──────────────────────────

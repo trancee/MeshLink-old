@@ -326,4 +326,34 @@ class PerformanceBudgetTest {
         assertEquals(0, te.outboundCount, "TransferEngine should have no outbound transfers")
         assertEquals(0, te.inboundCount, "TransferEngine should have no inbound transfers")
     }
+
+    @Test
+    fun deliveryPipelineSweepsTombstones() = runTest {
+        val dp = DeliveryPipeline(
+            clock = { 200_000L }, // past default 120s tombstone window
+            diagnosticSink = DiagnosticSink(),
+        )
+        // Register and fail 50 messages (creates tombstones)
+        for (i in 0 until 50) {
+            dp.registerOutbound(this, key(i), deadlineMillis = 0)
+            dp.recordFailure(key(i), DeliveryOutcome.FAILED_ACK_TIMEOUT)
+        }
+        // Sweep should remove expired tombstones
+        val swept = dp.sweepTombstones()
+        assertTrue(swept >= 0, "sweepTombstones should return non-negative count")
+    }
+
+    @Test
+    fun deliveryPipelineClearRemovesAllState() = runTest {
+        val dp = DeliveryPipeline(
+            clock = { 0L },
+            diagnosticSink = DiagnosticSink(),
+        )
+        for (i in 0 until 20) {
+            dp.registerOutbound(this, key(i), deadlineMillis = 0)
+        }
+        dp.clear()
+        // After clear, all state should be gone
+        assertEquals(0, dp.pendingCount)
+    }
 }

@@ -13,15 +13,20 @@ internal class RateLimiter(
         while (timestamps.isNotEmpty() && now - timestamps.first() > windowMillis) {
             timestamps.removeFirst()
         }
-        if (timestamps.isEmpty()) {
-            events.remove(key)
-            events[key] = ArrayDeque<Long>().also { it.addLast(now) }
-            return true
-        }
         if (timestamps.size >= maxEvents) {
             return false
         }
         timestamps.addLast(now)
         return true
+    }
+
+    /**
+     * Remove keys whose timestamp deques are empty (no recent activity).
+     * Returns the number of dormant keys evicted.
+     */
+    fun sweepDormant(): Int {
+        val dormant = events.entries.filter { it.value.isEmpty() }
+        for ((key, _) in dormant) events.remove(key)
+        return dormant.size
     }
 }

@@ -110,6 +110,11 @@ internal class MeshStateManager(
         for (peerId in presenceEvicted) {
             diagnosticSink.emit(DiagnosticCode.PEER_PRESENCE_EVICTED, Severity.INFO) { "peerId=$peerId" }
         }
+        // Sweep bounded-state caches
+        engines.deliveryPipeline.sweepTombstones()
+        engines.deliveryPipeline.sweepReversePaths(config.tombstoneWindowMillis * 2)
+        engines.deliveryPipeline.sweepInboundRateCounts()
+        engines.deliveryPipeline.sweepResolvedDeliveryStates()
         return presenceEvicted.map { it.toString() }.toSet()
     }
 

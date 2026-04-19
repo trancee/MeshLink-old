@@ -9,6 +9,7 @@ import io.meshlink.util.ByteArrayKey
  */
 internal class CutThroughBuffer(
     private val maxBufferBytes: Int = 262_144, // 256 KB default
+    private val clock: () -> Long = { io.meshlink.util.monotonicMillis() },
 ) {
     data class BufferedChunk(
         val sequenceNumber: Int,
@@ -35,6 +36,7 @@ internal class CutThroughBuffer(
         val messageId: ByteArrayKey,
         val totalChunks: Int,
         val nextHop: ByteArray,
+        val createdAtMillis: Long = 0L,
         val chunks: MutableMap<Int, BufferedChunk> = mutableMapOf(),
         var forwardedCount: Int = 0,
     ) {
@@ -46,6 +48,7 @@ internal class CutThroughBuffer(
             if (other !is RelaySession) return false
             return messageId == other.messageId &&
                 totalChunks == other.totalChunks &&
+                createdAtMillis == other.createdAtMillis &&
                 forwardedCount == other.forwardedCount &&
                 nextHop.contentEquals(other.nextHop) &&
                 chunks == other.chunks
@@ -55,6 +58,7 @@ internal class CutThroughBuffer(
             var result = messageId.hashCode()
             result = 31 * result + totalChunks
             result = 31 * result + nextHop.contentHashCode()
+            result = 31 * result + createdAtMillis.hashCode()
             result = 31 * result + chunks.hashCode()
             result = 31 * result + forwardedCount
             return result
@@ -70,7 +74,7 @@ internal class CutThroughBuffer(
     fun startSession(messageId: ByteArrayKey, totalChunks: Int, nextHop: ByteArray): Boolean {
         if (sessions.containsKey(messageId)) return true
         if (totalBufferedBytes() >= maxBufferBytes) return false
-        sessions[messageId] = RelaySession(messageId, totalChunks, nextHop.copyOf())
+        sessions[messageId] = RelaySession(messageId, totalChunks, nextHop.copyOf(), createdAtMillis = clock())
         return true
     }
 
@@ -139,6 +143,21 @@ internal class CutThroughBuffer(
      */
     fun clear() {
         sessions.clear()
+    }
+
+    /**
+     * Remove relay sessions older than [ttlMillis].
+     * Returns the number of sessions swept and bytes reclaimed.
+     */
+    fun sweepExpiredSessions(ttlMillis: Long): Pair<Int, Int> {
+        val cutoff = clock() - ttlMillis
+        val expired = sessions.entries.filter { it.value.createdAtMillis < cutoff }
+        var bytesReclaimed = 0
+        for ((key, session) in expired) {
+            bytesReclaimed += session.bufferBytes
+            sessions.remove(key)
+        }
+        return Pair(expired.size, bytesReclaimed)
     }
 
     /**

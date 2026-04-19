@@ -23,6 +23,7 @@ import platform.posix.mkdir
 import platform.posix.opendir
 import platform.posix.readdir
 import platform.posix.remove
+import platform.posix.rename
 import platform.posix.rewind
 
 /**
@@ -92,10 +93,14 @@ class LinuxFileSecureStorage(
         val existing = readFile(keyPath)
         if (existing != null && existing.size == KEY_SIZE) return existing
         val newKey = secureRandomBytes(KEY_SIZE)
-        writeFile(keyPath, newKey)
-        // Restrict master key file to owner-only access (0600).
+        // Atomic secure creation: write to temp file with 0600 permissions,
+        // then rename into place. This avoids the TOCTOU window where the
+        // key file is briefly world-readable.
+        val tmpPath = "$storagePath/master.key.tmp"
+        writeFile(tmpPath, newKey)
         @Suppress("MagicNumber")
-        chmod(keyPath, 384u) // 0600 octal = 384 decimal
+        chmod(tmpPath, 384u) // 0600 octal = 384 decimal
+        rename(tmpPath, keyPath)
         // Security: return a copy and zeroize the original (R3)
         val copy = newKey.copyOf()
         newKey.fill(0)

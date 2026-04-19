@@ -297,7 +297,16 @@ class MeshLink(
         // keeping transport teardown deterministic in coroutine tests.
         val shutdownScope = CoroutineScope(Dispatchers.Default + baseContext + SupervisorJob())
         shutdownScope.launch {
-            withTimeoutOrNull(STOP_TIMEOUT_MILLIS) { transport.stopAll() }
+            val completed = withTimeoutOrNull(STOP_TIMEOUT_MILLIS) {
+                transport.stopAll()
+                true
+            }
+            if (completed == null) {
+                components.diagnosticSink.emit(
+                    DiagnosticCode.BLE_STACK_UNRESPONSIVE,
+                    Severity.WARN,
+                ) { "transport.stopAll() timed out after ${STOP_TIMEOUT_MILLIS}ms" }
+            }
             shutdownScope.cancel()
         }
         components.deliveryPipeline.cancelAllDeadlines()

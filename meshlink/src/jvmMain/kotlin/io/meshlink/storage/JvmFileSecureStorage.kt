@@ -90,8 +90,12 @@ class JvmFileSecureStorage(
                 )
                 Files.write(keyFile.toPath(), keyBytes)
             } catch (_: UnsupportedOperationException) {
-                // Non-POSIX filesystem (e.g. Windows) — fall back to write then best-effort chmod
+                // Non-POSIX filesystem (e.g. Windows) — write then best-effort permission restriction
                 keyFile.writeBytes(keyBytes)
+                keyFile.setReadable(false, false) // remove read for everyone
+                keyFile.setWritable(false, false) // remove write for everyone
+                keyFile.setReadable(true, true) // owner read
+                keyFile.setWritable(true, true) // owner write
             }
             // Security: zeroize raw key material after wrapping (R3)
             val key = SecretKeySpec(keyBytes.copyOf(), AES)

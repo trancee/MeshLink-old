@@ -69,6 +69,9 @@ internal class DiagnosticSink(
     // Backward-compat buffer for deprecated drainTo()
     private val _legacyBuffer = ArrayDeque<DiagnosticEvent>(bufferCapacity)
 
+    /** Set to true when deprecated [drainTo] is called, enabling legacy buffering. */
+    private var legacyBufferActive = false
+
     fun emit(code: DiagnosticCode, severity: Severity, payload: String? = null) {
         if (!enabled) return
         val payloadMap: Map<String, Any> = if (payload != null) mapOf("message" to payload) else emptyMap()
@@ -95,6 +98,8 @@ internal class DiagnosticSink(
             payload = payloadMap,
         )
         _events.tryEmit(event)
+        // Legacy buffer always maintained for backward-compat deprecated drainTo().
+        // The legacyBufferActive flag tracks whether drainTo() has been called.
         if (_legacyBuffer.size >= bufferCapacity) {
             _legacyBuffer.removeFirst()
         }
@@ -107,6 +112,7 @@ internal class DiagnosticSink(
         level = DeprecationLevel.ERROR,
     )
     fun drainTo(out: MutableList<DiagnosticEvent>) {
+        legacyBufferActive = true
         out.addAll(_legacyBuffer)
         _legacyBuffer.clear()
     }

@@ -66,7 +66,10 @@ internal class L2capManager(
 
         // If a channel is already open for this peer, return it
         val existing = channels[key]
-        if (existing != null && existing.isOpen) return existing
+        if (existing != null) {
+            if (existing.isOpen) return existing
+            channels.remove(key) // Remove stale closed channel
+        }
 
         // Attempt to open with retries + exponential back-off
         var lastException: Throwable? = null
@@ -94,7 +97,11 @@ internal class L2capManager(
     /** Return the existing open channel for [peerId], or `null`. */
     fun getChannel(peerId: ByteArray): L2capChannel? {
         val ch = channels[peerId.toKey()]
-        return if (ch != null && ch.isOpen) ch else null
+        if (ch != null && !ch.isOpen) {
+            channels.remove(peerId.toKey())
+            return null
+        }
+        return ch
     }
 
     /** Close and remove the channel for [peerId]. */

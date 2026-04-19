@@ -93,6 +93,10 @@ internal class RoutingEngine(
         val evicted = presence.sweep(seenPeers)
         for (peerId in evicted) {
             costCalculator.removePeer(peerId)
+            feasibilityDistance.remove(peerId)
+            peerPublicKeys.remove(peerId)
+            nextHopFailures.remove(peerId)
+            nextHopSuccesses.remove(peerId)
         }
         return evicted
     }

@@ -38,6 +38,29 @@ Attach profiling output when your change:
 Use the tools documented in [docs/performance-testing.md](../docs/performance-testing.md).
 </details>
 
+## Security Review
+
+> **Required when touching `commonMain` trust, crypto, or identity paths** (engine handlers, SecurityEngine, TrustStore, InboundValidator, MeshEngine dispatch).
+> Skip this section for documentation, CI, or sample-only changes.
+
+- [ ] Attacker-controlled key material is never the sole input to signature acceptance
+- [ ] No unsigned data (route-propagated keys, peer-supplied IDs) is used as trusted identity
+- [ ] New mutable maps/collections have documented sweep or eviction paths
+- [ ] Wire-format changes are backward-compatible with existing peers
+- [ ] `docs/threat-model.md` and `docs/design.md` updated if trust model changed
+
+<details>
+<summary>What qualifies as a trust-path change?</summary>
+
+Any change that:
+- Modifies signature verification in `InboundValidator`, `MeshEngine`, or `SecurityEngine`
+- Changes how peer identity is pinned, rotated, or verified
+- Alters broadcast, ACK, or rotation acceptance logic
+- Adds new long-lived mutable state to `DeliveryPipeline`, `RoutingEngine`, `TransferEngine`, or `L2capManager`
+
+See `docs/threat-model.md` for the full threat model.
+</details>
+
 ## Platform Verification
 
 > For `commonMain` changes, verify on all affected platforms:

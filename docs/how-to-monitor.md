@@ -128,3 +128,34 @@ When diagnostic alerts fire in production, use the following triage guide:
 - [How to Debug Mesh Issues](how-to-debug.md) — symptom-oriented debugging
   walkthroughs
 - [Threat Model](threat-model.md) — security-related diagnostic events
+
+## State Sweep Surfaces
+
+The library exposes several sweep methods that reclaim stale state. Call these
+periodically (e.g., every 30–60 seconds) or when memory pressure is detected:
+
+| Component | Sweep Method | What It Reclaims |
+|-----------|-------------|------------------|
+| `MeshLink` | `sweepStaleTransfers(maxAgeMillis)` | Stale outbound transfers past timeout |
+| `MeshLink` | `sweepStaleReassemblies(maxAgeMillis)` | Stale inbound reassembly sessions |
+| `MeshLink` | `sweepExpiredPendingMessages()` | Pending messages past TTL |
+| `MeshLink` | `sweep(seenPeers)` | Evicted peers + associated routing/delivery/rate state |
+| `DeliveryPipeline` | `sweepTombstones()` | Expired tombstone entries |
+| `DeliveryPipeline` | `sweepReversePaths(ttlMillis)` | Stale reverse-path relay entries |
+| `DeliveryPipeline` | `sweepInboundRateCounts()` | Dormant per-origin rate-limit counters |
+| `DeliveryPipeline` | `sweepResolvedDeliveryStates()` | Resolved delivery tracking entries |
+| `CutThroughBuffer` | `sweepExpiredSessions(ttlMillis)` | Stale relay sessions past TTL |
+| `RateLimiter` | `sweepDormant()` | Empty rate-limiter key entries |
+
+### Shutdown Timeout Diagnostic
+
+If `transport.stopAll()` takes longer than 5 seconds during `MeshLink.stop()`,
+a `BLE_STACK_UNRESPONSIVE` diagnostic event is emitted. Monitor for this event
+to detect BLE stack hangs on specific devices.
+
+### Nonce Exhaustion
+
+If a transport cipher nonce reaches its maximum value, a `NonceExhaustedException`
+is thrown. This is a controlled failure indicating the session must be rekeyed.
+In practice, nonce exhaustion requires sending 2^64 frames on a single session,
+which is unreachable under normal operation.

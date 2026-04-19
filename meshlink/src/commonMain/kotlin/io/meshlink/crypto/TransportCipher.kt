@@ -2,6 +2,9 @@ package io.meshlink.crypto
 
 import io.meshlink.util.zeroize
 
+/** Thrown when a [TransportCipher] nonce counter reaches its maximum value. */
+class NonceExhaustedException(message: String) : IllegalStateException(message)
+
 /**
  * Per-peer transport cipher for Noise XX hop-by-hop encryption.
  *
@@ -32,7 +35,9 @@ internal class TransportCipher(
      * Returns the ciphertext (frame.size + 16 bytes for the Poly1305 tag).
      */
     fun encrypt(plaintext: ByteArray): ByteArray {
-        check(sendNonce < ULong.MAX_VALUE) { "Transport cipher send nonce exhausted" }
+        if (sendNonce >= ULong.MAX_VALUE) {
+            throw NonceExhaustedException("Transport cipher send nonce exhausted — session must be rekeyed")
+        }
         val nonce = nonceBytes(sendNonce++)
         return crypto.aeadEncrypt(sendKey, nonce, plaintext)
     }
@@ -42,7 +47,9 @@ internal class TransportCipher(
      * @throws IllegalArgumentException if authentication fails (tampered or wrong key).
      */
     fun decrypt(ciphertext: ByteArray): ByteArray {
-        check(receiveNonce < ULong.MAX_VALUE) { "Transport cipher receive nonce exhausted" }
+        if (receiveNonce >= ULong.MAX_VALUE) {
+            throw NonceExhaustedException("Transport cipher receive nonce exhausted — session must be rekeyed")
+        }
         val nonce = nonceBytes(receiveNonce++)
         return crypto.aeadDecrypt(receiveKey, nonce, ciphertext)
     }

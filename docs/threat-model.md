@@ -344,3 +344,11 @@ quadrantChart
 - [x] Runtime vs CI/dev separation (CI reviewed separately; test classes in commonTest excluded from threats)
 - [x] User clarifications reflected (consumer deployment, encryption mandatory, large mesh)
 - [x] Assumptions and open questions explicit (A1–A5 documented)
+
+---
+
+## Current Limitations
+
+- **Unsigned route updates:** Route update messages are currently unsigned. Route-propagated public keys are treated as routing hints only and should not be trusted as identity assertions. Full route signing is planned as part of the identity binding work (Phase 1 of the hardening audit).
+- **Ed25519 broadcast key binding:** The current trust model pins X25519 transport keys via Noise XX but does not yet bind Ed25519 broadcast/ACK signing keys to peer identities. This is tracked for Phase 1 remediation.
+- **State sweep automation:** Bounded-state sweeps are available (see `docs/how-to-monitor.md`) but must be called by the application layer. Automatic periodic sweeping is planned.
