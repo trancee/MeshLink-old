@@ -226,6 +226,44 @@ jobs:
           path: meshlink/build/reports/tests/macosArm64Test/
           retention-days: 14
 
+  perf-regression:
+    name: Performance Budgets
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5
+        with:
+          distribution: 'zulu'
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@50e97c2cd7a37755bbfafc9c5b7cafaece252f6e # v6
+        with:
+          build-scan-terms-of-use-url: 'https://gradle.com/help/legal-terms-of-use'
+          build-scan-terms-of-use-agree: 'yes'
+
+      - name: Run performance budget tests
+        run: ./gradlew :meshlink:jvmTest --tests "io.meshlink.PerformanceBudgetTest" --parallel --build-cache
+
+      - name: Publish test report
+        if: success() || failure()
+        uses: mikepenz/action-junit-report@bccf2e31636835cf0874589931c4116687171386 # v6
+        with:
+          report_paths: 'meshlink/build/test-results/jvmTest/**/*.xml'
+          check_name: 'Performance Budget Results'
+
+      - name: Upload test reports
+        if: success() || failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: perf-budget-reports
+          path: meshlink/build/reports/tests/jvmTest/
+          retention-days: 14
+
   linux-test:
     name: Linux Tests
     needs: lint
