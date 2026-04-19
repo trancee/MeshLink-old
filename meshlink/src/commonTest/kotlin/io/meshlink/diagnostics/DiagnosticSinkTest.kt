@@ -11,11 +11,9 @@ import kotlin.test.assertTrue
 class DiagnosticSinkTest {
 
     @Test
-    fun emitsEventsWithCorrectFieldsViaDrain() {
+    fun emitsEventsWithCorrectFields() {
         var monotonicMillis = 0L
         val sink = DiagnosticSink(bufferCapacity = 3, clock = { monotonicMillis })
-
-        val collected = mutableListOf<DiagnosticEvent>()
 
         monotonicMillis = 100L
         sink.emit(DiagnosticCode.ROUTE_CHANGED, Severity.INFO, "route to A updated")
@@ -24,8 +22,7 @@ class DiagnosticSinkTest {
         monotonicMillis = 300L
         sink.emit(DiagnosticCode.BLE_STACK_UNRESPONSIVE, Severity.ERROR, "no response 60s")
 
-        @Suppress("DEPRECATION_ERROR")
-        sink.drainTo(collected)
+        val collected = sink.events.replayCache
         assertEquals(3, collected.size)
 
         assertEquals(DiagnosticCode.ROUTE_CHANGED, collected[0].code)
@@ -45,9 +42,7 @@ class DiagnosticSinkTest {
             sink.emit(DiagnosticCode.RATE_LIMIT_HIT, Severity.WARN, "event $i")
         }
 
-        val collected = mutableListOf<DiagnosticEvent>()
-        @Suppress("DEPRECATION_ERROR")
-        sink.drainTo(collected)
+        val collected = sink.events.replayCache
         assertEquals(3, collected.size, "Buffer retains only bufferCapacity events")
         assertEquals("event 3", collected[0].payload["message"])
         assertEquals("event 4", collected[1].payload["message"])
@@ -65,37 +60,10 @@ class DiagnosticSinkTest {
         ms = 4L; sink.emit(DiagnosticCode.RATE_LIMIT_HIT, Severity.WARN, "e4")
         ms = 5L; sink.emit(DiagnosticCode.RATE_LIMIT_HIT, Severity.WARN, "e5")
 
-        val events = mutableListOf<DiagnosticEvent>()
-        @Suppress("DEPRECATION_ERROR")
-        sink.drainTo(events)
+        val events = sink.events.replayCache
         assertEquals(2, events.size, "Buffer holds exactly 2")
         assertEquals("e4", events[0].payload["message"])
         assertEquals("e5", events[1].payload["message"])
-    }
-
-    @Test
-    fun emitAfterDrainStartsFresh() {
-        var ms = 0L
-        val sink = DiagnosticSink(bufferCapacity = 10, clock = { ms })
-
-        ms = 1L; sink.emit(DiagnosticCode.ROUTE_CHANGED, Severity.INFO, "first")
-        val batch1 = mutableListOf<DiagnosticEvent>()
-        @Suppress("DEPRECATION_ERROR")
-        sink.drainTo(batch1)
-        assertEquals(1, batch1.size)
-
-        val batch2 = mutableListOf<DiagnosticEvent>()
-        @Suppress("DEPRECATION_ERROR")
-        sink.drainTo(batch2)
-        assertEquals(0, batch2.size, "Second drain should be empty")
-
-        ms = 2L; sink.emit(DiagnosticCode.BUFFER_PRESSURE, Severity.WARN, "second")
-        val batch3 = mutableListOf<DiagnosticEvent>()
-        @Suppress("DEPRECATION_ERROR")
-        sink.drainTo(batch3)
-        assertEquals(1, batch3.size)
-        assertEquals(0, batch3[0].droppedCount, "Fresh emit after drain should have 0 drops")
-        assertEquals("second", batch3[0].payload["message"])
     }
 
     // --- SharedFlow reactive API tests ---
@@ -109,7 +77,6 @@ class DiagnosticSinkTest {
         val job = launch {
             sink.events.take(2).toList(received)
         }
-        // Ensure subscriber is active before emitting
         testScheduler.advanceUntilIdle()
 
         ms = 10L; sink.emit(DiagnosticCode.ROUTE_CHANGED, Severity.INFO, "a")
@@ -126,22 +93,17 @@ class DiagnosticSinkTest {
     }
 
     @Test
-    fun sharedFlowDropsOldestOnOverflow() = runTest {
+    fun sharedFlowDropsOldestOnOverflow() {
         val sink = DiagnosticSink(bufferCapacity = 2, clock = { 0L })
 
-        // Emit 4 events with no active subscriber — buffer holds only the last 2
         repeat(4) { i ->
             sink.emit(DiagnosticCode.RATE_LIMIT_HIT, Severity.WARN, "ev$i")
         }
 
-        // A subscriber collecting from now should not see the dropped events.
-        // Verify via the legacy drain that buffer retained the newest 2.
-        val drained = mutableListOf<DiagnosticEvent>()
-        @Suppress("DEPRECATION_ERROR")
-        sink.drainTo(drained)
-        assertEquals(2, drained.size)
-        assertEquals("ev2", drained[0].payload["message"])
-        assertEquals("ev3", drained[1].payload["message"])
+        val replay = sink.events.replayCache
+        assertEquals(2, replay.size)
+        assertEquals("ev2", replay[0].payload["message"])
+        assertEquals("ev3", replay[1].payload["message"])
     }
 
     @Test
@@ -152,9 +114,7 @@ class DiagnosticSinkTest {
             sink.emit(DiagnosticCode.RATE_LIMIT_HIT, Severity.WARN, "x")
         }
 
-        val events = mutableListOf<DiagnosticEvent>()
-        @Suppress("DEPRECATION_ERROR")
-        sink.drainTo(events)
+        val events = sink.events.replayCache
         assertTrue(events.all { it.droppedCount == 0 }, "All events should have droppedCount=0")
     }
 }

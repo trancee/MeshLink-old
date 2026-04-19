@@ -39,6 +39,7 @@ enum class DiagnosticCode {
     DELIVERY_TIMEOUT,
     HANDSHAKE_EVENT,
     DUPLICATE_IDENTITY,
+    PEER_DISCOVERED,
 }
 
 /** A diagnostic event emitted by the mesh engine, accessible via [MeshLinkApi.diagnosticEvents]. */
@@ -60,17 +61,11 @@ internal class DiagnosticSink(
     val enabled: Boolean = true,
 ) {
     private val _events = MutableSharedFlow<DiagnosticEvent>(
-        extraBufferCapacity = bufferCapacity,
+        replay = bufferCapacity,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
 
     val events: SharedFlow<DiagnosticEvent> = _events.asSharedFlow()
-
-    // Backward-compat buffer for deprecated drainTo()
-    private val _legacyBuffer = ArrayDeque<DiagnosticEvent>(bufferCapacity)
-
-    /** Set to true when deprecated [drainTo] is called, enabling legacy buffering. */
-    private var legacyBufferActive = false
 
     fun emit(code: DiagnosticCode, severity: Severity, payload: String? = null) {
         if (!enabled) return
@@ -98,22 +93,5 @@ internal class DiagnosticSink(
             payload = payloadMap,
         )
         _events.tryEmit(event)
-        // Legacy buffer always maintained for backward-compat deprecated drainTo().
-        // The legacyBufferActive flag tracks whether drainTo() has been called.
-        if (_legacyBuffer.size >= bufferCapacity) {
-            _legacyBuffer.removeFirst()
-        }
-        _legacyBuffer.addLast(event)
-    }
-
-    @Deprecated(
-        "Use events SharedFlow instead",
-        replaceWith = ReplaceWith("events"),
-        level = DeprecationLevel.ERROR,
-    )
-    fun drainTo(out: MutableList<DiagnosticEvent>) {
-        legacyBufferActive = true
-        out.addAll(_legacyBuffer)
-        _legacyBuffer.clear()
     }
 }

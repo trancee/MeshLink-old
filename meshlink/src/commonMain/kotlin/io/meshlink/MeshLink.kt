@@ -393,17 +393,6 @@ class MeshLink(
 
     override fun meshHealth(): MeshHealthSnapshot = components.stateManager.snapshot()
 
-    @Deprecated(
-        "Use diagnosticEvents flow instead",
-        replaceWith = ReplaceWith("diagnosticEvents"),
-        level = DeprecationLevel.ERROR,
-    )
-    override fun drainDiagnostics(): List<DiagnosticEvent> {
-        val events = mutableListOf<DiagnosticEvent>()
-        @Suppress("DEPRECATION_ERROR")
-        components.diagnosticSink.drainTo(events)
-        return events
-    }
     override val diagnosticEvents: Flow<DiagnosticEvent> = components.diagnosticSink.events
     override fun sweep(seenPeers: Set<String>): Set<String> = components.stateManager.sweep(seenPeers)
 

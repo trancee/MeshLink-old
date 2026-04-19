@@ -254,21 +254,7 @@ class MeshLinkConfigTest {
         assertEquals(120_000L, config.deliveryTimeoutMillis)
     }
 
-    @Suppress("DEPRECATION_ERROR")
-    @Test
-    fun deprecatedPresetAliasesStillWork() {
-        val chat = MeshLinkConfig.chatOptimized()
-        assertEquals(MeshLinkConfig.smallPayloadLowLatency(), chat)
 
-        val file = MeshLinkConfig.fileTransferOptimized()
-        assertEquals(MeshLinkConfig.largePayloadHighThroughput(), file)
-
-        val power = MeshLinkConfig.powerOptimized()
-        assertEquals(MeshLinkConfig.minimalResourceUsage(), power)
-
-        val sensor = MeshLinkConfig.sensorOptimized()
-        assertEquals(MeshLinkConfig.minimalOverhead(), sensor)
-    }
 
     // --- Updated default values ---
 

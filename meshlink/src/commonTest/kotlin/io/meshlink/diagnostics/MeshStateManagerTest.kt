@@ -189,7 +189,6 @@ class MeshStateManagerTest {
 
     @Test
     fun checkBufferPressureEmitsDiagnosticWhenAboveThreshold() {
-        val emittedEvents = mutableListOf<DiagnosticEvent>()
         val diagnosticSink = DiagnosticSink(enabled = true)
         val routingEngine = RoutingEngine(localPeerId = localPeerId.toKey())
         val engines = MeshEngines(
@@ -211,8 +210,7 @@ class MeshStateManagerTest {
         )
 
         manager.checkBufferPressure()
-        @Suppress("DEPRECATION_ERROR")
-        diagnosticSink.drainTo(emittedEvents)
+        val emittedEvents = diagnosticSink.events.replayCache.toMutableList()
         assertTrue(emittedEvents.none { it.code == DiagnosticCode.BUFFER_PRESSURE },
             "No pressure warning when buffer is empty")
     }

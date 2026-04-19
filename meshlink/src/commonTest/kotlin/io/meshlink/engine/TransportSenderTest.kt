@@ -109,9 +109,7 @@ class TransportSenderTest {
         sender.sendFrame(peerA, byteArrayOf(0x05))
 
         // Verify diagnostic was emitted
-        val events = mutableListOf<io.meshlink.diagnostics.DiagnosticEvent>()
-        @Suppress("DEPRECATION_ERROR")
-        diagnosticSink.drainTo(events)
+        val events = diagnosticSink.events.replayCache
         assertTrue(events.any { it.code == io.meshlink.diagnostics.DiagnosticCode.SEND_FAILED })
     }
 

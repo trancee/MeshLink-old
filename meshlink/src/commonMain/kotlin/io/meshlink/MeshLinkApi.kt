@@ -96,14 +96,6 @@ interface MeshLinkApi {
     /** Returns a point-in-time snapshot of mesh state. */
     fun meshHealth(): MeshHealthSnapshot
 
-    /** Use [diagnosticEvents] flow instead. */
-    @Deprecated(
-        "Use diagnosticEvents flow instead",
-        replaceWith = ReplaceWith("diagnosticEvents"),
-        level = DeprecationLevel.ERROR,
-    )
-    fun drainDiagnostics(): List<DiagnosticEvent>
-
     // ── Memory & State Management ───────────────────────────────
 
     /** Remove peers not in [seenPeers]. Returns hex IDs of removed peers. */

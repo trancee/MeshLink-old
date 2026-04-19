@@ -342,9 +342,7 @@ class SecurityEngineTest {
         engine.registerPeerKey(key("peer-bbb"), sharedKey)
 
         // Collect diagnostic events emitted
-        val events = mutableListOf<io.meshlink.diagnostics.DiagnosticEvent>()
-        @Suppress("DEPRECATION_ERROR")
-        sink.drainTo(events)
+        val events = sink.events.replayCache
 
         val duplicateEvents = events.filter {
             it.code == io.meshlink.diagnostics.DiagnosticCode.DUPLICATE_IDENTITY
@@ -548,9 +546,7 @@ class SecurityEngineTest {
         assertNotNull(msg3)
         engineB.handleHandshakeMessage(peerA, msg3)
 
-        val events = mutableListOf<DiagnosticEvent>()
-        @Suppress("DEPRECATION_ERROR")
-        sink.drainTo(events)
+        val events = sink.events.replayCache
         val duplicates = events.filter { it.code == DiagnosticCode.DUPLICATE_IDENTITY }
         assertTrue(
             duplicates.isNotEmpty(),

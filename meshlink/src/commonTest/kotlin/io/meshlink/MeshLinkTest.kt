@@ -3225,11 +3225,12 @@ class MeshLinkTest {
         assertTrue(firstCollector.isNotEmpty(), "Flow collector should have events")
         diagJob.cancel()
 
-        // Second collector started after events were emitted sees no new events
+        // Second collector started after events were emitted sees replayed events
         val secondCollector = mutableListOf<DiagnosticEvent>()
         val diagJob2 = launch { alice.diagnosticEvents.collect { secondCollector.add(it) } }
         advanceUntilIdle()
-        assertEquals(0, secondCollector.size, "Late collector should not receive already-emitted events")
+        // With replay buffer, late collectors receive replayed events
+        assertTrue(secondCollector.isNotEmpty(), "Late collector receives replayed events")
         diagJob2.cancel()
 
         alice.stop()
@@ -7781,7 +7782,7 @@ class MeshLinkTest {
     // ── Coverage gap tests: lifecycle delegation + power mode + L2CAP ──
 
     @Test
-    fun drainDiagnosticsReturnsDiagnosticEvents() = runTest {
+    fun diagnosticEventsReplayCacheContainsEvents() = runTest {
         val transport = VirtualMeshTransport(peerIdAlice)
         val alice = MeshLink(transport, testMeshLinkConfig {
             requireEncryption = false
@@ -7794,8 +7795,7 @@ class MeshLinkTest {
         transport.simulateDiscovery(peerIdBob)
         advanceUntilIdle()
 
-        @Suppress("DEPRECATION_ERROR")
-        val events = alice.drainDiagnostics()
+        val events = (alice.diagnosticEvents as kotlinx.coroutines.flow.SharedFlow).replayCache
         assertNotNull(events)
 
         alice.stop()
