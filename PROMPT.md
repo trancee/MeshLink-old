@@ -1,4 +1,4 @@
-> never use the `anthropic` provider, only use models from the `github-copilot` provider when spawning subagents
+> never use the `anthropic` provider, only use models from the `github-copilot` provider when spawning subagents, use the command `pi --list-models` to find available models, for long-running subagents check every 30 seconds to see their status and always wait for all of them to complete before proceeding
 
 # Plan
 
