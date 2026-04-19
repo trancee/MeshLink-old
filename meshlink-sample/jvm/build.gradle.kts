@@ -24,5 +24,5 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
     implementation("com.github.hypfvieh:dbus-java-core:5.1.1")
     implementation("com.github.hypfvieh:dbus-java-transport-native-unixsocket:5.1.1")
-    runtimeOnly("org.slf4j:slf4j-nop:2.0.16")
+    runtimeOnly("org.slf4j:slf4j-nop:2.0.17")
 }
