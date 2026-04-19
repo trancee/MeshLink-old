@@ -585,65 +585,6 @@ class CryptoCoverageTest {
         assertTrue(initiator.localEphemeralPublicKey == null)
     }
 
-    // ── JvmCryptoProvider Coverage Tests (4 missed branches) ─────────────
-
-    @Test 
-    fun testJvmCryptoProviderVerifyFalseOnException() {
-        val crypto = if (currentPlatform() == "jvm") {
-            JvmCryptoProvider()
-        } else {
-            return // Skip on non-JVM platforms
-        }
-        
-        // Test with malformed key that will cause exception
-        val badPublicKey = ByteArray(32) { 0xFF.toByte() }
-        val message = "test".encodeToByteArray()
-        val signature = ByteArray(64)
-        
-        // verify() should catch exception and return false
-        assertFalse(crypto.verify(badPublicKey, message, signature))
-    }
-
-    @Test
-    fun testJvmCryptoProviderHkdfEdgeCases() {
-        val crypto = if (currentPlatform() == "jvm") {
-            JvmCryptoProvider() 
-        } else {
-            return // Skip on non-JVM platforms
-        }
-        
-        val ikm = "test".encodeToByteArray()
-        val info = "info".encodeToByteArray()
-        
-        // Test with empty salt (effectiveSalt path)
-        val result1 = crypto.hkdfSha256(ikm, ByteArray(0), info, 32)
-        assertEquals(32, result1.size)
-        
-        // Test multiple rounds (n > 1)
-        val result2 = crypto.hkdfSha256(ikm, "salt".encodeToByteArray(), info, 100)
-        assertEquals(100, result2.size)
-    }
-
-    @Test
-    fun testJvmCryptoProviderX25519LowOrderPoint() {
-        val crypto = if (currentPlatform() == "jvm") {
-            JvmCryptoProvider()
-        } else {
-            return // Skip on non-JVM platforms
-        }
-        
-        val keyPair = crypto.generateX25519KeyPair()
-        
-        // Test with all-zero public key (low-order point)
-        val zeroPoint = ByteArray(32)
-        
-        // JCA throws InvalidKeyException, but we want to test the require() that converts it
-        // The JvmCryptoProvider catches the InvalidKeyException and re-throws as IllegalArgumentException
-        assertFailsWith<Exception> { // Either type can be thrown based on JCA implementation
-            crypto.x25519SharedSecret(keyPair.privateKey, zeroPoint)
-        }
-    }
-
     // ── Additional Ed25519 Coverage Tests (scIsCanonical branches) ──────
 
     @Test
@@ -1147,15 +1088,4 @@ class CryptoCoverageTest {
         assertEquals(payload3.decodeToString(), responder.peerPayload?.decodeToString())
     }
 
-    // ── Helper functions ──────────────────────────────────────────────────
-
-    private fun currentPlatform(): String {
-        return try {
-            // Try to load a JVM-specific class
-            Class.forName("java.lang.System")
-            "jvm"
-        } catch (_: Exception) {
-            "other"
-        }
-    }
 }

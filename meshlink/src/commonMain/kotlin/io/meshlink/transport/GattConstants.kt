@@ -13,7 +13,7 @@ package io.meshlink.transport
  * - Control Write/Notify: handshake + gossip (write-with-response)
  * - Data Write/Notify: chunked data transfer (write-with-response)
  */
-internal object GattConstants {
+object GattConstants {
     /** MeshLink GATT service UUID (128-bit, used for GATT service registration) */
     const val SERVICE_UUID = "4d455348-0001-1000-8000-000000000000"
 

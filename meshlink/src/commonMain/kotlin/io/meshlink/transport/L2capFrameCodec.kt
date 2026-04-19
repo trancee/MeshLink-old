@@ -3,7 +3,7 @@ package io.meshlink.transport
 /**
  * A decoded L2CAP frame containing the frame type and payload.
  */
-internal data class L2capFrame(
+data class L2capFrame(
     val type: Byte,
     val payload: ByteArray,
 ) {
@@ -28,7 +28,7 @@ internal data class L2capFrame(
  *
  * Maximum payload size: 16 777 215 bytes (2^24 − 1).
  */
-internal object L2capFrameCodec {
+object L2capFrameCodec {
 
     /** Regular data frame. */
     const val TYPE_DATA: Byte = 0x00
