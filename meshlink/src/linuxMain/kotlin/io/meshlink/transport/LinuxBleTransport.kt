@@ -232,7 +232,7 @@ class LinuxBleTransport(
                 val peerHex = unframed.senderPeerId.toHexString()
                 val existing = deviceManager.knownPeers.values.any { it.peerId.toHexString() == peerHex }
                 if (!existing) {
-                    val now = io.meshlink.util.currentTimeMillis()
+                    val now = io.meshlink.util.monotonicMillis()
                     deviceManager.knownPeers[devicePath] = LinuxBleDeviceManager.TrackedPeer(
                         unframed.senderPeerId, devicePath, now, ByteArray(0)
                     )

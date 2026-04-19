@@ -1,6 +1,6 @@
 package io.meshlink.power
 
-import io.meshlink.util.currentTimeMillis
+import io.meshlink.util.monotonicMillis
 
 /**
  * Connection limiter with LRU eviction and active-transfer protection.
@@ -21,7 +21,7 @@ internal class ConnectionLimiter(
     ),
     private val hasActiveTransfer: (peerId: String) -> Boolean = { false },
     private val routeCost: (peerId: String) -> Double = { 0.0 },
-    private val clock: () -> Long = { currentTimeMillis() },
+    private val clock: () -> Long = { monotonicMillis() },
 ) {
     private var currentLimit = limits[PowerMode.PERFORMANCE] ?: 8
 

@@ -6,7 +6,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import io.meshlink.model.MessageId
 
-
 class TransferFailureTest {
 
     @Test

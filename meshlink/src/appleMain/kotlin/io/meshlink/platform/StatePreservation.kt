@@ -1,6 +1,6 @@
 package io.meshlink.platform
 
-import io.meshlink.util.currentTimeMillis
+import io.meshlink.util.monotonicMillis
 
 /**
  * Handles CoreBluetooth state preservation and restoration for iOS
@@ -15,7 +15,7 @@ import io.meshlink.util.currentTimeMillis
  * Every restored peer must complete a fresh Noise XX handshake.
  */
 class StatePreservation(
-    private val clock: () -> Long = { currentTimeMillis() },
+    private val clock: () -> Long = { monotonicMillis() },
 ) {
     /**
      * A peer that was connected before the app was terminated.

@@ -35,7 +35,7 @@ data class ReceivedFile(
     val senderHex: String,
     val fileName: String,
     val data: ByteArray,
-    val receivedAt: Long = System.currentTimeMillis()
+    val receivedAt: Long = System.monotonicMillis()
 )
 
 class MeshLinkViewModel(application: Application) : AndroidViewModel(application) {
@@ -168,7 +168,7 @@ class MeshLinkViewModel(application: Application) : AndroidViewModel(application
                         log("🔵 Peer found: ${event.peerIdHex}")
                         _discoveredPeers.update { peers ->
                             val rssi = (-90..-40).random()
-                            val now = System.currentTimeMillis()
+                            val now = System.monotonicMillis()
                             val existing = peers.find { it.id == event.peerIdHex }
                             peers.filterNot { it.id == event.peerIdHex } + PeerInfo(
                                 event.peerIdHex, rssi, lastSeen = now,
@@ -218,7 +218,7 @@ class MeshLinkViewModel(application: Application) : AndroidViewModel(application
     fun startMesh() {
         val result = controller.execute(MeshCommand.Start)
         if (result is CommandResult.Success) {
-            _startTime.value = System.currentTimeMillis()
+            _startTime.value = System.monotonicMillis()
             val psmInfo = if (l2capPsm > 0) ", L2CAP PSM=$l2capPsm" else ""
             log("🟢 Mesh started — peer ID: ${controller.state.value.localPeerIdHex}$psmInfo")
         } else if (result is CommandResult.Error) {

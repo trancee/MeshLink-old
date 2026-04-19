@@ -30,6 +30,7 @@ import sdbus.sd_bus_message_read_basic
 import sdbus.sd_bus_message_unref
 import sdbus.sd_bus_send
 import sdbus.sd_bus_slot_unref
+
 /**
  * Registers a GATT server application with BlueZ via D-Bus.
  *

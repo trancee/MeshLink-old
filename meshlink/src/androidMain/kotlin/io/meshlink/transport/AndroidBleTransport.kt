@@ -511,12 +511,12 @@ class AndroidBleTransport(
 
         val existing = knownPeers[peerKey]
         if (existing != null) {
-            existing.lastSeenMillis = System.currentTimeMillis()
+            existing.lastSeenMillis = System.monotonicMillis()
         } else {
             knownPeers[peerKey] = TrackedPeer(
                 device = device,
                 address = address,
-                lastSeenMillis = System.currentTimeMillis(),
+                lastSeenMillis = System.monotonicMillis(),
             )
             val serviceUuids = scanRecord?.serviceUuids?.joinToString { it.uuid.toString() } ?: "none"
             val deviceName = scanRecord?.deviceName ?: "unknown"
@@ -552,7 +552,7 @@ class AndroidBleTransport(
         scope.launch {
             while (isActive) {
                 delay(BleConstants.PEER_TIMEOUT_CHECK_INTERVAL_MS)
-                val now = System.currentTimeMillis()
+                val now = System.monotonicMillis()
                 val timedOut = knownPeers.entries.filter { (_, peer) ->
                     now - peer.lastSeenMillis > BleConstants.PEER_LOST_TIMEOUT_MS
                 }
@@ -730,7 +730,7 @@ class AndroidBleTransport(
                     val entry = knownPeers[peerKey]
                     if (entry != null) {
                         entry.gattAddress = address
-                        entry.lastSeenMillis = System.currentTimeMillis()
+                        entry.lastSeenMillis = System.monotonicMillis()
                     } else {
                         // Peer not yet discovered via scan. Buffer the write
                         // and replay it once handleScanResult registers the peer.

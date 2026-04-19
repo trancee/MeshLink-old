@@ -1,7 +1,7 @@
 package io.meshlink.routing
 
 import io.meshlink.util.ByteArrayKey
-import io.meshlink.util.currentTimeMillis
+import io.meshlink.util.monotonicMillis
 import io.meshlink.wire.RoutingCodec
 
 /** Routing lookup result for a destination peer. */
@@ -30,7 +30,7 @@ internal class RoutingEngine(
     private val localPeerId: ByteArrayKey,
     private val dedupCapacity: Int = 100_000,
     private val routeCacheTtlMillis: Long = 300_000L,
-    private val clock: () -> Long = { currentTimeMillis() },
+    private val clock: () -> Long = { monotonicMillis() },
     private val keepaliveIntervalMillis: Long = 15_000L,
 ) {
     private val routingTable = RoutingTable(

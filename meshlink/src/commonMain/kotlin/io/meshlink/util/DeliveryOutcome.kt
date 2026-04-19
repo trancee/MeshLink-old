@@ -1,5 +1,8 @@
 package io.meshlink.util
 
+import kotlin.experimental.ExperimentalObjCName
+import kotlin.native.ObjCName
+
 /**
  * Terminal outcome of a message delivery attempt.
  *
@@ -7,6 +10,8 @@ package io.meshlink.util
  * All `FAILED_*` variants describe specific failure reasons exposed
  * via [MeshLinkApi.transferFailures].
  */
+@OptIn(ExperimentalObjCName::class)
+@ObjCName("MeshLinkDeliveryOutcome")
 enum class DeliveryOutcome {
     CONFIRMED,
     FAILED_NO_ROUTE,

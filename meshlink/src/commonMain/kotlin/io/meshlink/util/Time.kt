@@ -1,4 +1,9 @@
+@file:kotlin.jvm.JvmName("MonotonicTime")
+
 package io.meshlink.util
 
-/** KMP-compatible wall-clock milliseconds (epoch). */
-expect fun currentTimeMillis(): Long
+/** Monotonic clock in milliseconds (not affected by NTP or user clock changes). */
+expect fun monotonicMillis(): Long
+
+@Deprecated("Renamed to monotonicMillis()", ReplaceWith("monotonicMillis()"))
+fun currentTimeMillis(): Long = monotonicMillis()

@@ -4,7 +4,7 @@ import io.meshlink.config.MeshLinkConfig
 import io.meshlink.crypto.CryptoProvider
 import io.meshlink.transport.AppleBleTransport
 import io.meshlink.transport.L2capChannel
-import io.meshlink.util.currentTimeMillis
+import io.meshlink.util.monotonicMillis
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlin.coroutines.EmptyCoroutineContext
@@ -39,7 +39,7 @@ object MeshLinkFactory {
             config = config,
             crypto = CryptoProvider(),
             coroutineContext = EmptyCoroutineContext,
-            clock = { currentTimeMillis() },
+            clock = { monotonicMillis() },
             l2capChannelFactory = createL2capFactory(transport),
             localL2capPsm = { transport.localL2capPsm }
         )
@@ -61,7 +61,7 @@ object MeshLinkFactory {
             config = config,
             crypto = CryptoProvider(),
             coroutineContext = EmptyCoroutineContext,
-            clock = { currentTimeMillis() },
+            clock = { monotonicMillis() },
             l2capChannelFactory = createL2capFactory(transport),
             localL2capPsm = { transport.localL2capPsm }
         )
@@ -79,7 +79,7 @@ object MeshLinkFactory {
             config = config,
             crypto = CryptoProvider(),
             coroutineContext = EmptyCoroutineContext,
-            clock = { currentTimeMillis() },
+            clock = { monotonicMillis() },
             l2capChannelFactory = createL2capFactory(transport),
             localL2capPsm = { transport.localL2capPsm }
         )

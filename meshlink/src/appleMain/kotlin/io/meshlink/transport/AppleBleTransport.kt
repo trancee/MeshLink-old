@@ -368,7 +368,7 @@ class AppleBleTransport(
     }
 
     private fun sweepTimedOutPeers() {
-        val now = io.meshlink.util.currentTimeMillis()
+        val now = io.meshlink.util.monotonicMillis()
         // Deep copy to avoid ConcurrentModificationException — EntryRef objects
         // hold references to the backing HashMap and crash if the map is rehashed.
         val snapshot = knownPeers.toMap()
@@ -524,7 +524,7 @@ class AppleBleTransport(
             RSSI: NSNumber,
         ) {
             val peripheralUUID = didDiscoverPeripheral.identifier.UUIDString
-            val now = io.meshlink.util.currentTimeMillis()
+            val now = io.meshlink.util.monotonicMillis()
 
             val advertisementPayload = extractAdvertisementPayload(advertisementData)
 
@@ -674,7 +674,7 @@ class AppleBleTransport(
                 val entry = knownPeers[peerKey]
                 if (entry != null) {
                     entry.centralUUID = centralId
-                    entry.lastSeenMillis = io.meshlink.util.currentTimeMillis()
+                    entry.lastSeenMillis = io.meshlink.util.monotonicMillis()
                 } else {
                     // Peer not yet discovered via scan. Buffer the payload
                     // and replay it once didDiscoverPeripheral registers the peer.

@@ -16,10 +16,8 @@ import io.meshlink.transport.VirtualMeshTransport
 import io.meshlink.util.DeliveryOutcome
 import io.meshlink.util.toHex
 import io.meshlink.wire.AdvertisementCodec
-
 import io.meshlink.wire.WireConstants
 import io.meshlink.wire.MessagingCodec
-
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take

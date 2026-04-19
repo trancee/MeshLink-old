@@ -4,7 +4,7 @@ internal class CircuitBreaker(
     private val maxFailures: Int,
     private val windowMillis: Long,
     private val cooldownMillis: Long,
-    private val clock: () -> Long = { currentTimeMillis() },
+    private val clock: () -> Long = { monotonicMillis() },
 ) {
     private var failures = listOf<Long>()
     private var trippedAt: Long? = null

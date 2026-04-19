@@ -1,7 +1,7 @@
 package io.meshlink.power
 
 import io.meshlink.util.ByteArrayKey
-import io.meshlink.util.currentTimeMillis
+import io.meshlink.util.monotonicMillis
 
 /**
  * Manages graceful drain during power mode transitions.
@@ -10,7 +10,7 @@ import io.meshlink.util.currentTimeMillis
  */
 internal class GracefulDrainManager(
     private val graceMillis: Long = 30_000L,
-    private val clock: () -> Long = { currentTimeMillis() },
+    private val clock: () -> Long = { monotonicMillis() },
 ) {
     data class DrainEntry(
         val peerId: ByteArrayKey,
@@ -36,8 +36,9 @@ internal class GracefulDrainManager(
     /**
      * Get all peers whose grace period has expired (ready to disconnect).
      *
-     * TODO: wire into PeerLifecycleManager.handlePeerLost() so expired peers are
-     *  eagerly disconnected when the power-mode grace window closes.
+     * Expired peers are candidates for disconnection. The caller
+     * (typically PowerManager or PeerLifecycleManager) should invoke
+     * this periodically and disconnect returned peers.
      */
     fun expiredPeers(): List<ByteArrayKey> {
         val now = clock()

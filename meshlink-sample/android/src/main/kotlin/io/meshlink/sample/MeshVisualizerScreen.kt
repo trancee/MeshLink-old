@@ -239,8 +239,8 @@ private fun PeerDetailCard(
             // Identity
             DetailRow("Peer ID", peer.id.take(16).uppercase() + "…")
             DetailRow("Signal", "${peer.rssi} dBm (${rssiLabel(peer.rssi)})")
-            DetailRow("First seen", formatRelativeTime(System.currentTimeMillis() - peer.firstSeen))
-            DetailRow("Last seen", formatRelativeTime(System.currentTimeMillis() - peer.lastSeen))
+            DetailRow("First seen", formatRelativeTime(System.monotonicMillis() - peer.firstSeen))
+            DetailRow("Last seen", formatRelativeTime(System.monotonicMillis() - peer.lastSeen))
 
             if (detail != null) {
                 Spacer(modifier = Modifier.height(4.dp))

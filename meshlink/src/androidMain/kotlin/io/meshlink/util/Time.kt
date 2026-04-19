@@ -8,4 +8,4 @@ package io.meshlink.util
  * Uses [android.os.SystemClock.elapsedRealtime] which is monotonic,
  * unaffected by NTP adjustments, user clock changes, or deep sleep.
  */
-actual fun currentTimeMillis(): Long = android.os.SystemClock.elapsedRealtime()
+actual fun monotonicMillis(): Long = android.os.SystemClock.elapsedRealtime()

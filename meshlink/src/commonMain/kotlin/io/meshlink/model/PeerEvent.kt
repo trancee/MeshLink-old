@@ -10,10 +10,10 @@ import kotlin.native.ObjCName
  * a previously discovered neighbor is no longer reachable.
  */
 @OptIn(ExperimentalObjCName::class)
-sealed class PeerEvent {
+sealed interface PeerEvent {
     /** A new BLE neighbor was discovered with the given 12-byte [peerId]. */
     @ObjCName("MeshLinkPeerFound")
-    data class Found(val peerId: ByteArray) : PeerEvent() {
+    data class Found(val peerId: ByteArray) : PeerEvent {
         override fun equals(other: Any?): Boolean =
             other is Found && peerId.contentEquals(other.peerId)
 
@@ -22,7 +22,7 @@ sealed class PeerEvent {
 
     /** A previously discovered BLE neighbor with [peerId] is no longer reachable. */
     @ObjCName("MeshLinkPeerLost")
-    data class Lost(val peerId: ByteArray) : PeerEvent() {
+    data class Lost(val peerId: ByteArray) : PeerEvent {
         override fun equals(other: Any?): Boolean =
             other is Lost && peerId.contentEquals(other.peerId)
 

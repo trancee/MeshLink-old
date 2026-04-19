@@ -9,5 +9,5 @@ import platform.Foundation.NSProcessInfo
  * since boot (monotonic, unaffected by clock adjustments). Multiplied
  * by 1000 to convert to milliseconds.
  */
-actual fun currentTimeMillis(): Long =
+actual fun monotonicMillis(): Long =
     (NSProcessInfo.processInfo.systemUptime * 1000).toLong()

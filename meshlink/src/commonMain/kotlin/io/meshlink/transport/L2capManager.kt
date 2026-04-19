@@ -1,7 +1,7 @@
 package io.meshlink.transport
 
 import io.meshlink.util.ByteArrayKey
-import io.meshlink.util.currentTimeMillis
+import io.meshlink.util.monotonicMillis
 import io.meshlink.util.toKey
 
 /**
@@ -32,7 +32,7 @@ internal class L2capManager(
     private val circuitBreakerFailures: Int = 3,
     private val circuitBreakerWindowMillis: Long = 5 * 60 * 1_000L,
     private val circuitBreakerCooldownMillis: Long = 30 * 60 * 1_000L,
-    private val clock: () -> Long = { currentTimeMillis() },
+    private val clock: () -> Long = { monotonicMillis() },
     private val delayFn: suspend (ms: Long) -> Unit = { kotlinx.coroutines.delay(it) },
 ) {
 

@@ -70,7 +70,7 @@ internal class LinuxBleDeviceManager(
 
     fun handleDeviceDiscovered(devicePath: String, advertisementPayload: ByteArray) {
         if (advertisementPayload.size < 16) return
-        val now = io.meshlink.util.currentTimeMillis()
+        val now = io.meshlink.util.monotonicMillis()
         val peerId = advertisementPayload.copyOfRange(4, 16)
         val peerHex = peerId.toHexString()
         val existing = knownPeers[devicePath]
@@ -301,7 +301,7 @@ internal class LinuxBleDeviceManager(
     // ── Peer sweep ───────────────────────────────────────────────
 
     fun sweepTimedOutPeers() {
-        val now = io.meshlink.util.currentTimeMillis()
+        val now = io.meshlink.util.monotonicMillis()
         val timedOut = knownPeers.entries.toList().filter { (_, peer) ->
             now - peer.lastSeenMillis > PEER_TIMEOUT_MS
         }

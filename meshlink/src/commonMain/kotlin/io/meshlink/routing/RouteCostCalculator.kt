@@ -1,7 +1,7 @@
 package io.meshlink.routing
 
 import io.meshlink.util.ByteArrayKey
-import io.meshlink.util.currentTimeMillis
+import io.meshlink.util.monotonicMillis
 import kotlin.math.max
 import kotlin.math.round
 
@@ -15,7 +15,7 @@ import kotlin.math.round
  * Cost range: ~1 (excellent/reliable/stable) to ~30 (marginal+loss+new).
  */
 internal class RouteCostCalculator(
-    private val clock: () -> Long = { currentTimeMillis() },
+    private val clock: () -> Long = { monotonicMillis() },
     private val keepaliveIntervalMillis: Long = 15_000L,
     private val routeCostChangeThreshold: Double = 0.30,
 ) {

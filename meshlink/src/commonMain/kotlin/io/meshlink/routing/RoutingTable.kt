@@ -1,7 +1,7 @@
 package io.meshlink.routing
 
 import io.meshlink.util.ByteArrayKey
-import io.meshlink.util.currentTimeMillis
+import io.meshlink.util.monotonicMillis
 
 /**
  * Babel route cache.
@@ -12,7 +12,7 @@ internal class RoutingTable(
     private val expiryMillis: Long = Long.MAX_VALUE,
     private val neighborCapFraction: Double = 1.0,
     private val maxDestinations: Int = Int.MAX_VALUE,
-    private val clock: () -> Long = { currentTimeMillis() },
+    private val clock: () -> Long = { monotonicMillis() },
 ) {
 
     data class Route(

@@ -1,11 +1,15 @@
 package io.meshlink.model
 
 import io.meshlink.util.constantTimeEquals
+import kotlin.experimental.ExperimentalObjCName
+import kotlin.native.ObjCName
 
 /**
  * Emitted via [MeshLinkApi.keyChanges] when a peer rotates their
  * Ed25519 identity key, carrying both the previous and new public keys.
  */
+@OptIn(ExperimentalObjCName::class)
+@ObjCName("MeshLinkKeyChangeEvent")
 data class KeyChangeEvent(
     val peerId: ByteArray,
     val previousKey: ByteArray,

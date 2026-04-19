@@ -6,7 +6,7 @@ import io.meshlink.diagnostics.DiagnosticSink
 import io.meshlink.diagnostics.Severity
 import io.meshlink.util.ByteArrayKey
 import io.meshlink.util.DeliveryOutcome
-import io.meshlink.util.currentTimeMillis
+import io.meshlink.util.monotonicMillis
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -76,7 +76,7 @@ internal data class PendingMessage(
  * Flow emissions.
  */
 internal class DeliveryPipeline(
-    private val clock: () -> Long = { currentTimeMillis() },
+    private val clock: () -> Long = { monotonicMillis() },
     private val tombstoneWindowMillis: Long = 120_000L,
     private val diagnosticSink: DiagnosticSink,
     private val replayGuardMaxEntries: Int = 1_000,

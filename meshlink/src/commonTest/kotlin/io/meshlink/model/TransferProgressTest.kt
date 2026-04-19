@@ -4,7 +4,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import io.meshlink.model.MessageId
 
-
 class TransferProgressTest {
 
     private val id = MessageId.random()

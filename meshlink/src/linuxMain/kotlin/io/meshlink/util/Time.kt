@@ -11,11 +11,11 @@ import platform.posix.timespec
 /**
  * Monotonic clock in milliseconds.
  *
- * Uses `clock_gettime(CLOCK_MONOTONIC)` which is immune to NTP
- * adjustments, timezone changes, and user clock manipulation.
+ * Uses POSIX `clock_gettime(CLOCK_MONOTONIC)` which is unaffected
+ * by wall-clock adjustments.
  */
 @OptIn(ExperimentalForeignApi::class)
-actual fun currentTimeMillis(): Long = memScoped {
+actual fun monotonicMillis(): Long = memScoped {
     val ts = alloc<timespec>()
     clock_gettime(CLOCK_MONOTONIC, ts.ptr)
     ts.tv_sec * 1000L + ts.tv_nsec / 1_000_000L

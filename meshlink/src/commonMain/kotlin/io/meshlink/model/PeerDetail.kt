@@ -1,6 +1,8 @@
 package io.meshlink.model
 
 import io.meshlink.routing.PresenceState
+import kotlin.experimental.ExperimentalObjCName
+import kotlin.native.ObjCName
 
 /**
  * Detailed snapshot of a single peer's connection, routing, and identity state.
@@ -8,6 +10,8 @@ import io.meshlink.routing.PresenceState
  * Returned by [io.meshlink.MeshLinkApi.peerDetail] and
  * [io.meshlink.MeshLinkApi.allPeerDetails] for visualizers and diagnostics UIs.
  */
+@OptIn(ExperimentalObjCName::class)
+@ObjCName("MeshLinkPeerDetail")
 data class PeerDetail(
     val peerIdHex: String,
     val presenceState: PresenceState,

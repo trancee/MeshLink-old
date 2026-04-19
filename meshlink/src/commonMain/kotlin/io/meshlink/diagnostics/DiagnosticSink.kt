@@ -1,15 +1,21 @@
 package io.meshlink.diagnostics
 
-import io.meshlink.util.currentTimeMillis
+import io.meshlink.util.monotonicMillis
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlin.experimental.ExperimentalObjCName
+import kotlin.native.ObjCName
 
 /** Severity level for diagnostic events emitted by the mesh engine. */
+@OptIn(ExperimentalObjCName::class)
+@ObjCName("MeshLinkSeverity")
 enum class Severity { INFO, WARN, ERROR, FATAL }
 
 /** Categorized diagnostic event codes for monitoring and troubleshooting. */
+@OptIn(ExperimentalObjCName::class)
+@ObjCName("MeshLinkDiagnosticCode")
 enum class DiagnosticCode {
     L2CAP_FALLBACK,
     RATE_LIMIT_HIT,
@@ -36,6 +42,8 @@ enum class DiagnosticCode {
 }
 
 /** A diagnostic event emitted by the mesh engine, accessible via [MeshLinkApi.diagnosticEvents]. */
+@OptIn(ExperimentalObjCName::class)
+@ObjCName("MeshLinkDiagnosticEvent")
 data class DiagnosticEvent(
     val code: DiagnosticCode,
     val severity: Severity,
@@ -47,8 +55,8 @@ data class DiagnosticEvent(
 
 internal class DiagnosticSink(
     private val bufferCapacity: Int = 256,
-    private val clock: () -> Long = { currentTimeMillis() },
-    private val epochClock: () -> Long = { currentTimeMillis() },
+    private val clock: () -> Long = { monotonicMillis() },
+    private val epochClock: () -> Long = { monotonicMillis() },
     val enabled: Boolean = true,
 ) {
     private val _events = MutableSharedFlow<DiagnosticEvent>(

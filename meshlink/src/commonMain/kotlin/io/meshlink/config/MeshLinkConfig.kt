@@ -132,6 +132,90 @@ data class MeshLinkConfig(
         return violations
     }
 
+    // ── Grouped accessors ─────────────────────────────────────────
+    // These provide a structured view of the flat config for callers
+    // that prefer logically grouped parameters.
+
+    /** Messaging behavior: payload limits, compression, delivery. */
+    val messaging: MessagingConfig get() = MessagingConfig(
+        maxMessageSize = maxMessageSize,
+        bufferCapacity = bufferCapacity,
+        mtu = mtu,
+        maxHops = maxHops,
+        broadcastTtl = broadcastTtl,
+        deliveryAckEnabled = deliveryAckEnabled,
+        compressionEnabled = compressionEnabled,
+        compressionMinBytes = compressionMinBytes,
+        paddingBlockSize = paddingBlockSize,
+        deliveryTimeoutMillis = deliveryTimeoutMillis,
+        bufferTtlMillis = bufferTtlMillis,
+        chunkInactivityTimeoutMillis = chunkInactivityTimeoutMillis,
+        pendingMessageTtlMillis = pendingMessageTtlMillis,
+        pendingMessageCapacity = pendingMessageCapacity,
+        relayQueueCapacity = relayQueueCapacity,
+        evictionGracePeriodMillis = evictionGracePeriodMillis,
+        maxConcurrentInboundSessions = maxConcurrentInboundSessions,
+    )
+
+    /** Encryption, trust, and handshake settings. */
+    val security: SecurityConfig get() = SecurityConfig(
+        trustMode = trustMode,
+        requireEncryption = requireEncryption,
+        handshakeRateLimitPerSec = handshakeRateLimitPerSec,
+        nackRateLimitPerSec = nackRateLimitPerSec,
+    )
+
+    /** Power management thresholds and mode overrides. */
+    val power: PowerConfig get() = PowerConfig(
+        customPowerMode = customPowerMode,
+        powerModeThresholds = powerModeThresholds,
+    )
+
+    /** BLE transport layer settings. */
+    val transport: TransportConfig get() = TransportConfig(
+        l2capEnabled = l2capEnabled,
+        l2capRetryAttempts = l2capRetryAttempts,
+        l2capBackpressureWindowMillis = l2capBackpressureWindowMillis,
+        ackWindowMin = ackWindowMin,
+        ackWindowMax = ackWindowMax,
+    )
+
+    /** Routing protocol parameters. */
+    val routing: RoutingConfig get() = RoutingConfig(
+        dedupCapacity = dedupCapacity,
+        routeCacheTtlMillis = routeCacheTtlMillis,
+        routeDiscoveryTimeoutMillis = routeDiscoveryTimeoutMillis,
+        keepaliveIntervalMillis = keepaliveIntervalMillis,
+        tombstoneWindowMillis = tombstoneWindowMillis,
+        visitedListEnabled = visitedListEnabled,
+    )
+
+    /** Rate limiting and circuit breaker settings. */
+    val rateLimiting: RateLimitConfig get() = RateLimitConfig(
+        rateLimitMaxSends = rateLimitMaxSends,
+        rateLimitWindowMillis = rateLimitWindowMillis,
+        circuitBreakerMaxFailures = circuitBreakerMaxFailures,
+        circuitBreakerWindowMillis = circuitBreakerWindowMillis,
+        circuitBreakerCooldownMillis = circuitBreakerCooldownMillis,
+        inboundRateLimitPerSenderPerMin = inboundRateLimitPerSenderPerMin,
+        broadcastRateLimitPerMin = broadcastRateLimitPerMin,
+        neighborAggregateLimitPerMin = neighborAggregateLimitPerMin,
+        senderNeighborLimitPerMin = senderNeighborLimitPerMin,
+    )
+
+    /** Diagnostic event buffering and redaction. */
+    val diagnostics: DiagnosticsConfig get() = DiagnosticsConfig(
+        diagnosticsEnabled = diagnosticsEnabled,
+        diagnosticRedactPeerIds = diagnosticRedactPeerIds,
+        diagnosticBufferCapacity = diagnosticBufferCapacity,
+    )
+
+    /** Protocol version and application identity. */
+    val protocol: ProtocolConfig get() = ProtocolConfig(
+        protocolVersion = protocolVersion,
+        appId = appId,
+    )
+
     companion object {
         fun smallPayloadLowLatency(overrides: MeshLinkConfigBuilder.() -> Unit = {}): MeshLinkConfig =
             MeshLinkConfigBuilder(

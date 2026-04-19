@@ -3,6 +3,8 @@ package io.meshlink.routing
 import io.meshlink.util.ByteArrayKey
 
 /** Peer reachability state tracked by the routing subsystem. */
+@OptIn(kotlin.experimental.ExperimentalObjCName::class)
+@kotlin.native.ObjCName("MeshLinkPresenceState")
 enum class PresenceState { CONNECTED, DISCONNECTED, GONE }
 
 internal class PresenceTracker(

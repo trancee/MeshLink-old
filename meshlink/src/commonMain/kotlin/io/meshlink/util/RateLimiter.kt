@@ -3,7 +3,7 @@ package io.meshlink.util
 internal class RateLimiter(
     private val maxEvents: Int,
     private val windowMillis: Long,
-    private val clock: () -> Long = { currentTimeMillis() },
+    private val clock: () -> Long = { monotonicMillis() },
 ) {
     private val events = mutableMapOf<ByteArrayKey, ArrayDeque<Long>>()
 

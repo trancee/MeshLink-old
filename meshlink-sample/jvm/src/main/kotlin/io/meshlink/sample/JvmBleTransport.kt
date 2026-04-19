@@ -388,7 +388,7 @@ class JvmBleTransport(
 
     private fun handleDeviceDiscovered(devicePath: String, advertisementPayload: ByteArray) {
         if (advertisementPayload.size < 16) return
-        val now = io.meshlink.util.currentTimeMillis()
+        val now = io.meshlink.util.monotonicMillis()
         val peerId = advertisementPayload.copyOfRange(4, 16)
         val existing = knownPeers[devicePath]
         if (existing != null) {
@@ -546,7 +546,7 @@ class JvmBleTransport(
                     val peerHex = unframed.senderPeerId.toHexString()
                     val existing = knownPeers.values.any { it.peerId.toHexString() == peerHex }
                     if (!existing) {
-                        val now = io.meshlink.util.currentTimeMillis()
+                        val now = io.meshlink.util.monotonicMillis()
                         knownPeers[devicePath] = TrackedPeer(
                             unframed.senderPeerId, devicePath, now, ByteArray(0)
                         )
@@ -740,7 +740,7 @@ class JvmBleTransport(
     }
 
     private fun sweepTimedOutPeers() {
-        val now = io.meshlink.util.currentTimeMillis()
+        val now = io.meshlink.util.monotonicMillis()
         val timedOut = knownPeers.entries.filter { (_, peer) ->
             now - peer.lastSeenMillis > PEER_TIMEOUT_MS
         }

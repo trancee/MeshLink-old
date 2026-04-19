@@ -284,7 +284,7 @@ private fun printPrompt(state: MeshState) {
 }
 
 private fun printLogLine(tag: String, message: String) {
-    val ts = formatTimestamp(io.meshlink.util.currentTimeMillis())
+    val ts = formatTimestamp(io.meshlink.util.monotonicMillis())
     println("\r  $BRIGHT_BLACK$ts$RESET  $tag  $message")
 }
 

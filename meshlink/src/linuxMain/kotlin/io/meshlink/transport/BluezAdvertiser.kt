@@ -22,6 +22,7 @@ import sdbus.sd_bus_message_new_method_return
 import sdbus.sd_bus_message_unref
 import sdbus.sd_bus_send
 import sdbus.sd_bus_slot_unref
+
 /**
  * Registers an LE advertisement with BlueZ via D-Bus.
  *

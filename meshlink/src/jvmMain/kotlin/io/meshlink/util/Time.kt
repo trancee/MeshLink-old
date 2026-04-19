@@ -12,4 +12,4 @@ package io.meshlink.util
  * Note: the epoch is arbitrary (JVM start time), not Unix epoch.
  * This is correct for MeshLink — all timers are relative durations.
  */
-actual fun currentTimeMillis(): Long = System.nanoTime() / 1_000_000L
+actual fun monotonicMillis(): Long = System.nanoTime() / 1_000_000L

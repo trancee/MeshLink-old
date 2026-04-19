@@ -1,9 +1,7 @@
 package io.meshlink.routing
 
 import io.meshlink.util.ByteArrayKey
-
 import io.meshlink.wire.RoutingCodec
-
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals

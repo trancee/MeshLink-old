@@ -1,6 +1,6 @@
 package io.meshlink.transport
 
-import io.meshlink.util.currentTimeMillis
+import io.meshlink.util.monotonicMillis
 
 /**
  * Monitors BLE transport health and triggers recovery when the stack
@@ -9,7 +9,7 @@ import io.meshlink.util.currentTimeMillis
 internal class BleAutoRecovery(
     private val silenceThresholdMillis: Long = 60_000L,
     private val maxRecoveriesPerHour: Int = 3,
-    private val clock: () -> Long = { currentTimeMillis() },
+    private val clock: () -> Long = { monotonicMillis() },
 ) {
     private var lastActivityMillis: Long = clock()
     private val recoveryTimestamps = mutableListOf<Long>()

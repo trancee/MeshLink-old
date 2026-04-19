@@ -329,7 +329,7 @@ private fun StatusRow(label: String, value: String) {
 
 private fun formatUptime(startTimeMillis: Long): String {
     if (startTimeMillis == 0L) return "—"
-    val elapsed = System.currentTimeMillis() - startTimeMillis
+    val elapsed = System.monotonicMillis() - startTimeMillis
     val s = (elapsed / 1_000) % 60
     val m = (elapsed / 60_000) % 60
     val h = elapsed / 3_600_000

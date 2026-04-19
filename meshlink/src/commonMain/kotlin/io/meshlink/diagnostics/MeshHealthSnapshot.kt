@@ -1,6 +1,8 @@
 package io.meshlink.diagnostics
 
 import io.meshlink.power.PowerMode
+import kotlin.experimental.ExperimentalObjCName
+import kotlin.native.ObjCName
 
 /**
  * Point-in-time snapshot of mesh network health.
@@ -8,6 +10,8 @@ import io.meshlink.power.PowerMode
  * Emitted periodically via [MeshLinkApi.meshHealthFlow] and returned
  * by [MeshLinkApi.meshHealth] for on-demand diagnostics.
  */
+@OptIn(ExperimentalObjCName::class)
+@ObjCName("MeshLinkHealthSnapshot")
 data class MeshHealthSnapshot(
     /** Number of peers with an active BLE connection. */
     val connectedPeers: Int,

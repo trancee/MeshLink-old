@@ -19,7 +19,7 @@ internal sealed interface RateLimitResult {
  */
 internal class RateLimitPolicy(
     config: MeshLinkConfig,
-    private val clock: () -> Long = { currentTimeMillis() },
+    private val clock: () -> Long = { monotonicMillis() },
 ) {
     private val sendLimiter: RateLimiter? =
         if (config.rateLimitMaxSends > 0) {

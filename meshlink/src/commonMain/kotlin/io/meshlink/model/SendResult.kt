@@ -1,21 +1,29 @@
 package io.meshlink.model
 
+import kotlin.experimental.ExperimentalObjCName
+import kotlin.native.ObjCName
+
 /**
  * Result of a [MeshLinkApi.send] call, indicating whether the message
  * was sent immediately or queued for deferred delivery.
  */
-sealed class SendResult {
+@OptIn(ExperimentalObjCName::class)
+sealed interface SendResult {
     /** The message ID assigned to this send operation. */
-    abstract val messageId: MessageId
+    val messageId: MessageId
 
     /** Message was accepted and transmission has started (direct or routed). */
-    data class Sent(override val messageId: MessageId) : SendResult()
+    @ObjCName("MeshLinkSendResultSent")
+    data class Sent(override val messageId: MessageId) : SendResult
 
     /** Message was queued for deferred delivery. */
-    data class Queued(override val messageId: MessageId, val reason: QueueReason) : SendResult()
+    @ObjCName("MeshLinkSendResultQueued")
+    data class Queued(override val messageId: MessageId, val reason: QueueReason) : SendResult
 }
 
 /** Why a message was queued instead of sent immediately. */
+@OptIn(ExperimentalObjCName::class)
+@ObjCName("MeshLinkQueueReason")
 enum class QueueReason {
     /** The mesh is paused — message will be sent on [MeshLinkApi.resume]. */
     PAUSED,

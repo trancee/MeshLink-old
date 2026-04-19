@@ -1,6 +1,6 @@
 package io.meshlink.power
 
-import io.meshlink.util.currentTimeMillis
+import io.meshlink.util.monotonicMillis
 
 /**
  * Unified power management — owns mode transitions, operating profiles,
@@ -13,7 +13,7 @@ import io.meshlink.util.currentTimeMillis
 internal class PowerManager(
     thresholds: List<Int> = listOf(80, 30),
     hysteresisMillis: Long = 30_000L,
-    private val clock: () -> Long = { currentTimeMillis() },
+    private val clock: () -> Long = { monotonicMillis() },
 ) {
     private val engine = PowerModeEngine(
         hysteresisMillis = hysteresisMillis,

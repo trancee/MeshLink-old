@@ -8,7 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.IBinder
 import io.meshlink.MeshLink
-import io.meshlink.util.currentTimeMillis
+import io.meshlink.util.monotonicMillis
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -60,7 +60,7 @@ abstract class MeshLinkService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(notificationId, createNotification())
 
-        val now = currentTimeMillis()
+        val now = monotonicMillis()
         startTimestamps.add(now)
         startTimestamps.removeAll { now - it > crashWindowMillis }
 

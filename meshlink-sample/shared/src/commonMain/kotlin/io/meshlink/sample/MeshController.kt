@@ -9,7 +9,7 @@ import io.meshlink.model.SendResult
 import io.meshlink.power.PowerMode
 import io.meshlink.transport.BleTransport
 import io.meshlink.transport.L2capChannel
-import io.meshlink.util.currentTimeMillis
+import io.meshlink.util.monotonicMillis
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -36,7 +36,7 @@ class MeshController(
     private val crypto: CryptoProvider,
     private val l2capChannelFactory: (suspend (peerId: ByteArray, psm: Int) -> L2capChannel?)? = null,
     private val localL2capPsm: () -> Int = { 0 },
-    private val clock: () -> Long = { currentTimeMillis() },
+    private val clock: () -> Long = { monotonicMillis() },
     private val maxLogLines: Int = 200
 ) {
     private val _state = MutableStateFlow(MeshState())
