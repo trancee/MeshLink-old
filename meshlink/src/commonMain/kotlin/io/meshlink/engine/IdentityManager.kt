@@ -103,7 +103,7 @@ internal class IdentityManager(
             timestampMillis = timestampMillis,
         )
         val signature = c.sign(rotation.oldEd25519PrivateKey, signable)
-        zeroize(rotation.oldEd25519PrivateKey)
+        rotation.oldEd25519PrivateKey.zeroize()
 
         val announcement = RotationAnnouncement.encode(
             oldX25519Key = rotation.oldX25519PublicKey,

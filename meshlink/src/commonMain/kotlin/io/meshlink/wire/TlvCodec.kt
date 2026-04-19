@@ -8,7 +8,7 @@ package io.meshlink.wire
  * Tags 0x00–0x7F are reserved for protocol use.
  * Tags 0x80–0xFF are available for application use.
  */
-data class TlvEntry(
+internal data class TlvEntry(
     val tag: UByte,
     val value: ByteArray
 ) {

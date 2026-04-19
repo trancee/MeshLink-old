@@ -111,9 +111,9 @@ internal class PeerHandshakeManager(
         // the previous session don't interfere with the new handshake.
         if (isNewResponder && hsMsg.step.toInt() == 0 && key in sessionKeys) {
             sessionKeys.remove(key)?.let { result ->
-                zeroize(result.sendKey)
-                zeroize(result.receiveKey)
-                zeroize(result.sessionSecret)
+                result.sendKey.zeroize()
+                result.receiveKey.zeroize()
+                result.sessionSecret.zeroize()
             }
             diagnosticSink?.emit(
                 DiagnosticCode.HANDSHAKE_EVENT,
@@ -187,9 +187,9 @@ internal class PeerHandshakeManager(
         val key = peerId.toKey()
         handshakes.remove(key)?.destroy()
         sessionKeys.remove(key)?.let { result ->
-            zeroize(result.sendKey)
-            zeroize(result.receiveKey)
-            zeroize(result.sessionSecret)
+            result.sendKey.zeroize()
+            result.receiveKey.zeroize()
+            result.sessionSecret.zeroize()
         }
     }
 
@@ -198,9 +198,9 @@ internal class PeerHandshakeManager(
         handshakes.values.forEach { it.destroy() }
         handshakes.clear()
         sessionKeys.values.forEach { result ->
-            zeroize(result.sendKey)
-            zeroize(result.receiveKey)
-            zeroize(result.sessionSecret)
+            result.sendKey.zeroize()
+            result.receiveKey.zeroize()
+            result.sessionSecret.zeroize()
         }
         sessionKeys.clear()
     }

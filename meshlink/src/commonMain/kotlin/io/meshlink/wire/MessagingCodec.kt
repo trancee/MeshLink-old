@@ -17,7 +17,7 @@ private const val FLAG_HAS_SIGNATURE = 0x01
  * Encode/decode for routed message (0x0A), broadcast (0x09),
  * and delivery ack (0x0B) wire messages.
  */
-object MessagingCodec {
+internal object MessagingCodec {
 
     // routed_message: type(1) + messageId(16) + origin(12) + destination(12)
     //   + hopLimit(1) + replayCounter(8 LE) + visitedCount(1) + visited(N×12)
@@ -225,7 +225,7 @@ object MessagingCodec {
     }
 }
 
-data class RoutedMessage(
+internal data class RoutedMessage(
     val messageId: ByteArray,
     val origin: ByteArray,
     val destination: ByteArray,
@@ -236,7 +236,7 @@ data class RoutedMessage(
     val priority: Byte = 0,
 )
 
-data class BroadcastMessage(
+internal data class BroadcastMessage(
     val messageId: ByteArray,
     val origin: ByteArray,
     val remainingHops: UByte,
@@ -247,7 +247,7 @@ data class BroadcastMessage(
     val priority: Byte = 0,
 )
 
-data class DeliveryAckMessage(
+internal data class DeliveryAckMessage(
     val messageId: ByteArray,
     val recipientId: ByteArray,
     val signature: ByteArray = EMPTY_BYTES,

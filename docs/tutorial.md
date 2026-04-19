@@ -479,7 +479,7 @@ The [Integration Guide](integration-guide.md) covers wiring MeshLink to real
 BLE transports:
 
 - **Android** — `AndroidBleTransport` with GATT + L2CAP
-- **iOS** — `IosBleTransport` via `MeshLinkFactory`
+- **iOS** — `AppleBleTransport` via `MeshLinkFactory`
 - **Linux** — `LinuxBleTransport` with BlueZ kernel sockets
 - **JVM** — `JvmBleTransport` with BlueZ D-Bus
 

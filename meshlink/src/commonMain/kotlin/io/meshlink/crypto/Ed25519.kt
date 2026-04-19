@@ -84,7 +84,7 @@ internal object Ed25519 {
 
         // Security: constant-time comparison prevents timing side-channel
         // attacks that could leak information about the expected point encoding.
-        return constantTimeEquals(geToBytes(sB), geToBytes(rhs))
+        return geToBytes(sB).constantTimeEquals(geToBytes(rhs))
     }
 
     // ── Curve constants ─────────────────────────────────────────────────
@@ -478,7 +478,7 @@ internal object Ed25519 {
     private fun feEqual(a: LongArray, b: LongArray): Boolean {
         val pa = Field25519.fePack(a)
         val pb = Field25519.fePack(b)
-        return constantTimeEquals(pa, pb)
+        return pa.constantTimeEquals(pb)
     }
 
     /** sqrt(-1) mod p = 2^((p-1)/4) mod p */

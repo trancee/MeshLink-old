@@ -42,7 +42,7 @@ data class DiagnosticEvent(
     val payload: Map<String, Any>,
 )
 
-class DiagnosticSink(
+internal class DiagnosticSink(
     private val bufferCapacity: Int = 256,
     private val clock: () -> Long = { currentTimeMillis() },
     private val epochClock: () -> Long = { currentTimeMillis() },

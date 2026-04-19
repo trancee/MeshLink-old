@@ -1,6 +1,6 @@
 package io.meshlink.util
 
-class CircuitBreaker(
+internal class CircuitBreaker(
     private val maxFailures: Int,
     private val windowMillis: Long,
     private val cooldownMillis: Long,

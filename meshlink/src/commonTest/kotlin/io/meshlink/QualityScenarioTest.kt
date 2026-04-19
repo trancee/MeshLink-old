@@ -315,10 +315,10 @@ class QualityScenarioTest {
     @Test
     fun scenario_13_constantTimeEqualsWorks() {
         // [Req: formal — Design S5 R2 / Delta FIND-NEW-04]
-        assertTrue(constantTimeEquals(byteArrayOf(1, 2, 3), byteArrayOf(1, 2, 3)))
-        assertFalse(constantTimeEquals(byteArrayOf(1, 2, 3), byteArrayOf(1, 2, 4)))
-        assertFalse(constantTimeEquals(byteArrayOf(1, 2, 3), byteArrayOf(1, 2)))
-        assertTrue(constantTimeEquals(ByteArray(0), ByteArray(0)))
+        assertTrue(byteArrayOf(1, 2, 3).constantTimeEquals(byteArrayOf(1, 2, 3)))
+        assertFalse(byteArrayOf(1, 2, 3).constantTimeEquals(byteArrayOf(1, 2, 4)))
+        assertFalse(byteArrayOf(1, 2, 3).constantTimeEquals(byteArrayOf(1, 2)))
+        assertTrue(ByteArray(0).constantTimeEquals(ByteArray(0)))
     }
 
     // ── Scenario 14: Master Key File Permissions ──

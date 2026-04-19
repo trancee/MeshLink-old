@@ -8,7 +8,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * Polls an "active count" function and waits for it to reach zero,
  * or until a timeout expires.
  */
-class DrainController(
+internal class DrainController(
     private val drainTimeoutMillis: Long = 5_000L,
     private val pollIntervalMillis: Long = 100L,
 ) {

@@ -23,7 +23,7 @@ sealed interface VerifyResult {
     data class KeyChanged(val previousKey: ByteArray) : VerifyResult {
         // Constant-time: prevents timing side-channel leaks about key material.
         override fun equals(other: Any?): Boolean =
-            other is KeyChanged && constantTimeEquals(previousKey, other.previousKey)
+            other is KeyChanged && previousKey.constantTimeEquals(other.previousKey)
 
         override fun hashCode(): Int = previousKey.contentHashCode()
     }
@@ -48,7 +48,7 @@ class TrustStore private constructor(val mode: TrustMode, private val pins: Muta
         }
         // Security: constant-time comparison prevents timing side-channel leaks
         // about stored peer keys.
-        if (constantTimeEquals(pinned, publicKey)) {
+        if (pinned.constantTimeEquals(publicKey)) {
             return VerifyResult.Trusted
         }
         return when (mode) {
@@ -73,7 +73,7 @@ class TrustStore private constructor(val mode: TrustMode, private val pins: Muta
             if (pins.size != other.pins.size) return false
             return pins.all { (k, v) ->
                 val otherV = other.pins[k] ?: return false
-                constantTimeEquals(v, otherV)
+                v.constantTimeEquals(otherV)
             }
         }
 

@@ -1,6 +1,6 @@
 package io.meshlink.util
 
-class RateLimiter(
+internal class RateLimiter(
     private val maxEvents: Int,
     private val windowMillis: Long,
     private val clock: () -> Long = { currentTimeMillis() },

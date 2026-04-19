@@ -2,7 +2,7 @@
 // MeshLink macOS Sample — ViewModel managing MeshLink lifecycle and state
 //
 // Uses `MeshLinkFactory` to create a MeshLink instance backed by
-// `IosBleTransport` (CoreBluetooth). Identical API to the iOS sample.
+// `AppleBleTransport` (CoreBluetooth). Identical API to the iOS sample.
 
 import Foundation
 import MeshLink
@@ -84,7 +84,7 @@ final class MeshLinkViewModel: ObservableObject {
 
     init() {
         // Enable BLE debug logging — output appears in Xcode console
-        IosBleTransport.companion.debugLogging = true
+        AppleBleTransport.companion.debugLogging = true
 
         let config = ConfigPreset.smallPayloadLowLatency.makeConfig()
         self.meshLink = MeshLinkFactory.shared.create(config: config)

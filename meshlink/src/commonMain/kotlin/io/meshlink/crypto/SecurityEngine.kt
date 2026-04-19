@@ -199,7 +199,7 @@ internal class SecurityEngine(
 
     fun registerPeerKey(peerId: ByteArrayKey, publicKey: ByteArray): KeyRegistrationResult {
         val previousKey = peerPublicKeys[peerId]
-        if (previousKey != null && constantTimeEquals(previousKey, publicKey)) {
+        if (previousKey != null && previousKey.constantTimeEquals(publicKey)) {
             return KeyRegistrationResult.Unchanged
         }
 
@@ -247,7 +247,7 @@ internal class SecurityEngine(
 
         val knownKey = peerPublicKeys[fromPeerId]
             ?: return RotationResult.UnknownPeer
-        if (!constantTimeEquals(knownKey, announcement.oldX25519Key)) {
+        if (!knownKey.constantTimeEquals(announcement.oldX25519Key)) {
             return RotationResult.Rejected
         }
         peerPublicKeys[fromPeerId] = announcement.newX25519Key
@@ -278,11 +278,11 @@ internal class SecurityEngine(
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
             if (other !is IdentityRotation) return false
-            return constantTimeEquals(oldX25519PublicKey, other.oldX25519PublicKey) &&
-                constantTimeEquals(newX25519PublicKey, other.newX25519PublicKey) &&
-                constantTimeEquals(oldEd25519PublicKey, other.oldEd25519PublicKey) &&
-                constantTimeEquals(newEd25519PublicKey, other.newEd25519PublicKey) &&
-                constantTimeEquals(oldEd25519PrivateKey, other.oldEd25519PrivateKey)
+            return oldX25519PublicKey.constantTimeEquals(other.oldX25519PublicKey) &&
+                newX25519PublicKey.constantTimeEquals(other.newX25519PublicKey) &&
+                oldEd25519PublicKey.constantTimeEquals(other.oldEd25519PublicKey) &&
+                newEd25519PublicKey.constantTimeEquals(other.newEd25519PublicKey) &&
+                oldEd25519PrivateKey.constantTimeEquals(other.oldEd25519PrivateKey)
         }
 
         override fun hashCode(): Int {
@@ -301,8 +301,8 @@ internal class SecurityEngine(
 
         // Security: zeroize old key material before replacing.
         // Reduces the window for memory-dump attacks.
-        zeroize(localKeyPair.privateKey)
-        zeroize(broadcastKeyPair.privateKey)
+        localKeyPair.privateKey.zeroize()
+        broadcastKeyPair.privateKey.zeroize()
         localKeyPair = crypto.generateX25519KeyPair()
         sealer = NoiseKSealer(crypto)
         broadcastKeyPair = crypto.generateEd25519KeyPair()
@@ -324,7 +324,7 @@ internal class SecurityEngine(
     /** Emit [DiagnosticCode.DUPLICATE_IDENTITY] if [publicKey] is already registered for a different peer. */
     private fun checkDuplicateKey(peerId: ByteArrayKey, publicKey: ByteArray) {
         for ((existingPeer, existingKey) in peerPublicKeys) {
-            if (existingPeer != peerId && constantTimeEquals(existingKey, publicKey)) {
+            if (existingPeer != peerId && existingKey.constantTimeEquals(publicKey)) {
                 diagnosticSink?.emit(
                     DiagnosticCode.DUPLICATE_IDENTITY,
                     Severity.WARN,
@@ -340,8 +340,8 @@ internal class SecurityEngine(
     fun clearPeer(peerId: ByteArray) {
         handshakeManager.clearPeer(peerId)
         val key = peerId.toKey()
-        sessionSecrets.remove(key)?.let { zeroize(it) }
-        peerPublicKeys.remove(key)?.let { zeroize(it) }
+        sessionSecrets.remove(key)?.zeroize()
+        peerPublicKeys.remove(key)?.zeroize()
         transportCiphers.remove(key)?.destroy()
         lastRotationTimestampMillis.remove(key)
     }
@@ -353,8 +353,8 @@ internal class SecurityEngine(
      */
     fun clearSessionState() {
         handshakeManager.clear()
-        sessionSecrets.values.forEach { zeroize(it) }
-        peerPublicKeys.values.forEach { zeroize(it) }
+        sessionSecrets.values.forEach { it.zeroize() }
+        peerPublicKeys.values.forEach { it.zeroize() }
         transportCiphers.values.forEach { it.destroy() }
         peerPublicKeys.clear()
         sessionSecrets.clear()
@@ -366,8 +366,8 @@ internal class SecurityEngine(
         // Security: zeroize all sensitive key material before removing references.
         // Prevents old keys/secrets from lingering in heap memory.
         clearSessionState()
-        zeroize(localKeyPair.privateKey)
-        zeroize(broadcastKeyPair.privateKey)
+        localKeyPair.privateKey.zeroize()
+        broadcastKeyPair.privateKey.zeroize()
     }
 }
 
@@ -379,7 +379,7 @@ internal sealed interface SealResult {
     data class Sealed(val ciphertext: ByteArray) : SealResult {
         // Constant-time: prevents timing side-channel leaks about ciphertext.
         override fun equals(other: Any?): Boolean =
-            other is Sealed && constantTimeEquals(ciphertext, other.ciphertext)
+            other is Sealed && ciphertext.constantTimeEquals(other.ciphertext)
 
         override fun hashCode(): Int = ciphertext.contentHashCode()
     }
@@ -394,7 +394,7 @@ internal sealed interface UnsealResult {
     data class Decrypted(val plaintext: ByteArray) : UnsealResult {
         // Constant-time: prevents timing side-channel leaks about plaintext.
         override fun equals(other: Any?): Boolean =
-            other is Decrypted && constantTimeEquals(plaintext, other.plaintext)
+            other is Decrypted && plaintext.constantTimeEquals(other.plaintext)
 
         override fun hashCode(): Int = plaintext.contentHashCode()
     }
@@ -403,7 +403,7 @@ internal sealed interface UnsealResult {
     data class Failed(val originalPayload: ByteArray) : UnsealResult {
         // Constant-time: consistent with all other byte-array comparisons in this file.
         override fun equals(other: Any?): Boolean =
-            other is Failed && constantTimeEquals(originalPayload, other.originalPayload)
+            other is Failed && originalPayload.constantTimeEquals(other.originalPayload)
 
         override fun hashCode(): Int = originalPayload.contentHashCode()
     }
@@ -412,7 +412,7 @@ internal sealed interface UnsealResult {
     data class TooShort(val originalPayload: ByteArray) : UnsealResult {
         // Constant-time: consistent with all other byte-array comparisons in this file.
         override fun equals(other: Any?): Boolean =
-            other is TooShort && constantTimeEquals(originalPayload, other.originalPayload)
+            other is TooShort && originalPayload.constantTimeEquals(other.originalPayload)
 
         override fun hashCode(): Int = originalPayload.contentHashCode()
     }
@@ -428,8 +428,8 @@ internal data class SignedPayload(
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is SignedPayload) return false
-        return constantTimeEquals(signature, other.signature) &&
-            constantTimeEquals(signerPublicKey, other.signerPublicKey)
+        return signature.constantTimeEquals(other.signature) &&
+            signerPublicKey.constantTimeEquals(other.signerPublicKey)
     }
 
     override fun hashCode(): Int {
@@ -448,7 +448,7 @@ internal sealed interface KeyRegistrationResult {
     data class Changed(val previousKey: ByteArray) : KeyRegistrationResult {
         // Constant-time: prevents timing side-channel leaks about key material.
         override fun equals(other: Any?): Boolean =
-            other is Changed && constantTimeEquals(previousKey, other.previousKey)
+            other is Changed && previousKey.constantTimeEquals(other.previousKey)
 
         override fun hashCode(): Int = previousKey.contentHashCode()
     }

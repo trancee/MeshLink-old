@@ -13,7 +13,7 @@ package io.meshlink.util
  *   remaining TTL ASC (closest to expiry first) →
  *   arrival time ASC (oldest first, FIFO tiebreaker)
  */
-class BufferEvictionPolicy {
+internal class BufferEvictionPolicy {
 
     /**
      * Classify a buffered message for eviction ordering.

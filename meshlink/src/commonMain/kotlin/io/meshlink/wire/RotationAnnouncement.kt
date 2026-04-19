@@ -20,7 +20,7 @@ import io.meshlink.util.constantTimeEquals
  *
  * Total: 201 bytes
  */
-object RotationAnnouncement {
+internal object RotationAnnouncement {
 
     const val TYPE_ROTATION: Byte = 0x02
     const val SIZE = 201
@@ -43,12 +43,12 @@ object RotationAnnouncement {
             if (other !is RotationMessage) return false
             // Constant-time: prevents timing side-channel leaks about key
             // and signature material in rotation announcements.
-            return constantTimeEquals(oldX25519Key, other.oldX25519Key) &&
-                constantTimeEquals(newX25519Key, other.newX25519Key) &&
-                constantTimeEquals(oldEd25519Key, other.oldEd25519Key) &&
-                constantTimeEquals(newEd25519Key, other.newEd25519Key) &&
+            return oldX25519Key.constantTimeEquals(other.oldX25519Key) &&
+                newX25519Key.constantTimeEquals(other.newX25519Key) &&
+                oldEd25519Key.constantTimeEquals(other.oldEd25519Key) &&
+                newEd25519Key.constantTimeEquals(other.newEd25519Key) &&
                 timestampMillis == other.timestampMillis &&
-                constantTimeEquals(signature, other.signature)
+                signature.constantTimeEquals(other.signature)
         }
 
         override fun hashCode(): Int {

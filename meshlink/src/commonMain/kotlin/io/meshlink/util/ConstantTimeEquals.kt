@@ -14,9 +14,9 @@ package io.meshlink.util
  * constant-time comparison is ever needed, this function must be revised
  * to pad and compare in fixed time regardless of input lengths.
  */
-fun constantTimeEquals(a: ByteArray, b: ByteArray): Boolean {
-    if (a.size != b.size) return false
+internal fun ByteArray.constantTimeEquals(other: ByteArray): Boolean {
+    if (size != other.size) return false
     var acc = 0
-    for (i in a.indices) acc = acc or (a[i].toInt() xor b[i].toInt())
+    for (i in indices) acc = acc or (this[i].toInt() xor other[i].toInt())
     return acc == 0
 }

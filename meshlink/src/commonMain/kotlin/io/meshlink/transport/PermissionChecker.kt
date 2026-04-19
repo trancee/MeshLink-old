@@ -4,7 +4,7 @@ package io.meshlink.transport
  * Checks BLE-related permissions required for mesh networking.
  * Platform implementations (Android/iOS) provide actual permission checks.
  */
-interface PermissionChecker {
+internal interface PermissionChecker {
 
     enum class Permission {
         BLUETOOTH_SCAN,
@@ -46,7 +46,7 @@ interface PermissionChecker {
  * Default no-op permission checker that grants all permissions.
  * Used in tests and on platforms where permissions are handled externally.
  */
-class AlwaysGrantedPermissionChecker : PermissionChecker {
+internal class AlwaysGrantedPermissionChecker : PermissionChecker {
     override fun check(permission: PermissionChecker.Permission): PermissionChecker.PermissionStatus =
         PermissionChecker.PermissionStatus.GRANTED
 
@@ -56,7 +56,7 @@ class AlwaysGrantedPermissionChecker : PermissionChecker {
 /**
  * Permission checker that denies specific permissions (useful for testing).
  */
-class ConfigurablePermissionChecker(
+internal class ConfigurablePermissionChecker(
     private val statuses: Map<PermissionChecker.Permission, PermissionChecker.PermissionStatus> = emptyMap(),
     private val defaultStatus: PermissionChecker.PermissionStatus = PermissionChecker.PermissionStatus.GRANTED,
 ) : PermissionChecker {

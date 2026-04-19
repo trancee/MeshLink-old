@@ -38,7 +38,7 @@ internal class PersistedTrustStore(
                 val expectedDigest = computeIndexDigest(indexedIds)
                 val digestValid = storedDigest != null &&
                     storedDigest.size == expectedDigest.size &&
-                    constantTimeEquals(storedDigest, expectedDigest)
+                    storedDigest.constantTimeEquals(expectedDigest)
 
                 if (digestValid) {
                     // Index integrity verified — load pins normally.

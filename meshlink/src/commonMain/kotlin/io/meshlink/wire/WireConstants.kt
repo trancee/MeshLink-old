@@ -6,7 +6,7 @@ package io.meshlink.wire
  *
  * Canonical definitions used across all wire codecs and the dispatch layer.
  */
-object WireConstants {
+internal object WireConstants {
     /** Truncated SHA-256 peer identifier — 12 bytes (96-bit collision resistance). */
     const val PEER_ID_SIZE = 12
 

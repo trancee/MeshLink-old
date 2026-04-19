@@ -62,7 +62,7 @@ KMP abstracts shared protocol logic (~85% of codebase); platform-specific BLE tr
 
 **KMP/Native FFI boundary:** Platform BLE layers (CoreBluetooth delegates, Android BluetoothGattCallback) communicate with the shared Kotlin code via **function-type dependency injection** through the `BleTransport` interface. Platform implementations post lightweight value-type events (e.g., `BleEvent.PeerDiscovered`, `BleEvent.GattWriteComplete`) through the `BleTransport` abstraction - the only FFI surface. No retain cycles, no cross-FFI exception propagation, no lifecycle coupling.
 
-**Module instantiation:** The `createComponents()` factory function in `MeshLinkComponents.kt` creates all modules via **constructor injection**: engines (SecurityEngine, RoutingEngine, TransferEngine, DeliveryPipeline), coordinators (PowerManager, RouteCoordinator, PeerLifecycleManager), the message pipeline (MeshEngine), transport (TransportSender), and identity (IdentityManager). `MeshLink` is a thin lifecycle shell (~420 lines) that delegates to the pre-built `MeshLinkComponents`. No DI frameworks — the wiring is explicit code. `BleTransport` is a constructor parameter: production passes `AndroidBleTransport` / `IosBleTransport`, tests pass `VirtualMeshTransport`.
+**Module instantiation:** The `createComponents()` factory function in `MeshLinkComponents.kt` creates all modules via **constructor injection**: engines (SecurityEngine, RoutingEngine, TransferEngine, DeliveryPipeline), coordinators (PowerManager, RouteCoordinator, PeerLifecycleManager), the message pipeline (MeshEngine), transport (TransportSender), and identity (IdentityManager). `MeshLink` is a thin lifecycle shell (~420 lines) that delegates to the pre-built `MeshLinkComponents`. No DI frameworks — the wiring is explicit code. `BleTransport` is a constructor parameter: production passes `AndroidBleTransport` / `AppleBleTransport`, tests pass `VirtualMeshTransport`.
 
 **Architecture:**
 
@@ -249,7 +249,7 @@ The data plane uses **L2CAP Connection-Oriented Channels** when both peers suppo
 
 **Platform wiring:** L2CAP channel creation is platform-specific. The `MeshLink` constructor accepts an optional `l2capChannelFactory: (suspend (peerId: ByteArray, psm: Int) -> L2capChannel?)` parameter. Platform implementations:
 - **Android:** `AndroidL2capChannel.connect(device, psm, scope)` — wraps `BluetoothSocket`.
-- **iOS:** `IosBleTransport.openL2capChannel(peerId, psm)` — bridges `CBPeripheral.openL2CAPChannel` to a Kotlin coroutine via `CompletableDeferred`; `MeshLinkFactory` wires this automatically.
+- **iOS:** `AppleBleTransport.openL2capChannel(peerId, psm)` — bridges `CBPeripheral.openL2CAPChannel` to a Kotlin coroutine via `CompletableDeferred`; `MeshLinkFactory` wires this automatically.
 - **Linux:** `LinuxL2capChannel.connect(bdaddr, psm, scope)` — kernel `BTPROTO_L2CAP` socket.
 - **JVM:** `JvmL2capChannel.connect(bdaddr, psm, scope)` — kernel `BTPROTO_L2CAP` socket via Java 21 Panama FFI. **Linux-only** — returns `null` on macOS/Windows (GATT fallback). BlueZ's D-Bus API does not expose BLE L2CAP CoC; kernel sockets are required.
 

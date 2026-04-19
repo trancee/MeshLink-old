@@ -13,8 +13,8 @@ data class CryptoKeyPair(val publicKey: ByteArray, val privateKey: ByteArray) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is CryptoKeyPair) return false
-        return constantTimeEquals(publicKey, other.publicKey) &&
-            constantTimeEquals(privateKey, other.privateKey)
+        return publicKey.constantTimeEquals(other.publicKey) &&
+            privateKey.constantTimeEquals(other.privateKey)
     }
 
     override fun hashCode(): Int {

@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
  * Thread-safety: all mutable state is confined to the coroutine that runs
  * the duty-cycle loop, so no external synchronisation is needed.
  */
-class ScanDutyCycleController(
+internal class ScanDutyCycleController(
     private val startScan: suspend () -> Unit = {},
     private val stopScan: suspend () -> Unit = {},
 ) {

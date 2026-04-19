@@ -380,7 +380,7 @@ internal object ChaCha20Poly1305 {
         val polyKey = chacha20Block(key, 0, nonce).copyOf(32)
         val computedTag = poly1305Mac(polyKey, buildMacData(aad, ct))
 
-        if (!constantTimeEquals(tag, computedTag)) {
+        if (!tag.constantTimeEquals(computedTag)) {
             throw IllegalArgumentException("AEAD authentication failed")
         }
         return chacha20Encrypt(key, 1, nonce, ct)

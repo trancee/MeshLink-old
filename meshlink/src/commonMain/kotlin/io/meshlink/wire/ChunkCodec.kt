@@ -7,7 +7,7 @@ import io.meshlink.wire.WireConstants.TYPE_CHUNK_ACK
 /**
  * Encode/decode for chunk (0x05) and chunk_ack (0x06) wire messages.
  */
-object ChunkCodec {
+internal object ChunkCodec {
 
     const val CHUNK_HEADER_SIZE_FIRST = 1 + MESSAGE_ID_SIZE + 2 + 2 // 21
     const val CHUNK_HEADER_SIZE_SUBSEQUENT = 1 + MESSAGE_ID_SIZE + 2 // 19
@@ -100,14 +100,14 @@ object ChunkCodec {
     }
 }
 
-data class ChunkMessage(
+internal data class ChunkMessage(
     val messageId: ByteArray,
     val sequenceNumber: UShort,
     val totalChunks: UShort?,
     val payload: ByteArray,
 )
 
-data class ChunkAckMessage(
+internal data class ChunkAckMessage(
     val messageId: ByteArray,
     val ackSequence: UShort,
     val sackBitmask: ULong,

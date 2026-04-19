@@ -61,7 +61,7 @@ Select your development team under **Signing & Capabilities**.
 - **Simulator:** The app will launch and the UI will work, but BLE is
   unavailable on the simulator. Use the demo transport for UI testing.
 - **Device:** Pair your iPhone, select it as the run destination, and build.
-  The demo transport is a no-op — replace it with a real `IosBleTransport`
+  The demo transport is a no-op — replace it with a real `AppleBleTransport`
   backed by `CBCentralManager` / `CBPeripheralManager` to test actual mesh
   communication.
 

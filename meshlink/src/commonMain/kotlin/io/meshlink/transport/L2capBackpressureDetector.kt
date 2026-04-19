@@ -9,7 +9,7 @@ import io.meshlink.util.currentTimeMillis
  * sliding [windowMillis]-millisecond window, the detector signals that the
  * channel is congested and the caller should fall back to GATT.
  */
-class L2capBackpressureDetector(
+internal class L2capBackpressureDetector(
     private val slowWriteMillis: Long = 100L,
     private val slowThreshold: Int = 3,
     private val windowMillis: Long = 7_000L,

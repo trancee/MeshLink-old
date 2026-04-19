@@ -18,7 +18,7 @@ package io.meshlink.transport
  * [12-byte sender peer ID][message payload...]
  * ```
  */
-object GattPeerIdFraming {
+internal object GattPeerIdFraming {
 
     /** Size of the peer ID prefix in bytes. */
     const val PREFIX_SIZE = 12

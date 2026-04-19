@@ -169,7 +169,7 @@ final class MeshLinkViewModel: ObservableObject {
     }
 
     init() {
-        IosBleTransport.companion.debugLogging = true
+        AppleBleTransport.companion.debugLogging = true
         let config = ConfigPreset.smallPayloadLowLatency.makeConfig()
         self.meshLink = MeshLinkFactory.shared.create(config: config)
         self.currentMtu = Int(config.mtu)

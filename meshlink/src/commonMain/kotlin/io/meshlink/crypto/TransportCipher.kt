@@ -49,8 +49,8 @@ internal class TransportCipher(
 
     /** Zeroize key material when the session is torn down. */
     fun destroy() {
-        zeroize(sendKey)
-        zeroize(receiveKey)
+        sendKey.zeroize()
+        receiveKey.zeroize()
     }
 
     private fun nonceBytes(counter: ULong): ByteArray {

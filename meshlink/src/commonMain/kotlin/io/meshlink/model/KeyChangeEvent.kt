@@ -17,8 +17,8 @@ data class KeyChangeEvent(
         if (this === other) return true
         if (other !is KeyChangeEvent) return false
         return peerId.contentEquals(other.peerId) &&
-            constantTimeEquals(previousKey, other.previousKey) &&
-            constantTimeEquals(newKey, other.newKey)
+            previousKey.constantTimeEquals(other.previousKey) &&
+            newKey.constantTimeEquals(other.newKey)
     }
 
     override fun hashCode(): Int {

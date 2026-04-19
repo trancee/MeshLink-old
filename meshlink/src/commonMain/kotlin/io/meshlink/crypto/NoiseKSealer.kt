@@ -16,7 +16,7 @@ import io.meshlink.wire.WireConstants
  *
  * Sealed layout: [32B ephemeral_pub | encrypted_payload_with_tag]
  */
-class NoiseKSealer(private val crypto: CryptoProvider) {
+internal class NoiseKSealer(private val crypto: CryptoProvider) {
 
     /**
      * Seal a message to a recipient's static public key, authenticated by
@@ -42,7 +42,7 @@ class NoiseKSealer(private val crypto: CryptoProvider) {
         try {
             es = crypto.x25519SharedSecret(ephemeral.privateKey, recipientStaticPub)
             ss = crypto.x25519SharedSecret(senderStaticPriv, recipientStaticPub)
-            zeroize(ephemeral.privateKey)
+            ephemeral.privateKey.zeroize()
             ikm = es + ss + (sessionSecret ?: byteArrayOf())
             derived = crypto.hkdfSha256(ikm, byteArrayOf(), "NoiseK-seal".encodeToByteArray(), 44)
             key = derived.copyOfRange(0, 32)
@@ -50,12 +50,12 @@ class NoiseKSealer(private val crypto: CryptoProvider) {
             val ciphertext = crypto.aeadEncrypt(key, nonce, plaintext, ephemeral.publicKey)
             return ephemeral.publicKey + ciphertext
         } finally {
-            zeroize(ephemeral.privateKey)
-            es?.let { zeroize(it) }
-            ss?.let { zeroize(it) }
-            ikm?.let { zeroize(it) }
-            derived?.let { zeroize(it) }
-            key?.let { zeroize(it) }
+            ephemeral.privateKey.zeroize()
+            es?.zeroize()
+            ss?.zeroize()
+            ikm?.zeroize()
+            derived?.zeroize()
+            key?.zeroize()
         }
     }
 
@@ -94,11 +94,11 @@ class NoiseKSealer(private val crypto: CryptoProvider) {
             val nonce = derived.copyOfRange(32, 44)
             return crypto.aeadDecrypt(key, nonce, ciphertext, ephemeralPub)
         } finally {
-            es?.let { zeroize(it) }
-            ss?.let { zeroize(it) }
-            ikm?.let { zeroize(it) }
-            derived?.let { zeroize(it) }
-            key?.let { zeroize(it) }
+            es?.zeroize()
+            ss?.zeroize()
+            ikm?.zeroize()
+            derived?.zeroize()
+            key?.zeroize()
         }
     }
 }

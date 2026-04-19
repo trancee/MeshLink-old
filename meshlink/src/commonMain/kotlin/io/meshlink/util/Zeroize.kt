@@ -9,6 +9,6 @@ package io.meshlink.util
  * that still significantly reduces the practical attack window compared
  * to leaving key material indefinitely in live objects.
  */
-fun zeroize(data: ByteArray) {
-    data.fill(0)
+internal fun ByteArray.zeroize() {
+    fill(0)
 }

@@ -5,7 +5,7 @@ import io.meshlink.util.zeroize
 /**
  * In-memory [SecureStorage] for testing. Stores defensive copies of all values.
  */
-class InMemorySecureStorage : SecureStorage {
+internal class InMemorySecureStorage : SecureStorage {
 
     private val store = mutableMapOf<String, ByteArray>()
 
@@ -16,11 +16,11 @@ class InMemorySecureStorage : SecureStorage {
     override fun get(key: String): ByteArray? = store[key]?.copyOf()
 
     override fun delete(key: String) {
-        store.remove(key)?.let { zeroize(it) }
+        store.remove(key)?.zeroize()
     }
 
     override fun clear() {
-        store.values.forEach { zeroize(it) }
+        store.values.forEach { it.zeroize() }
         store.clear()
     }
 

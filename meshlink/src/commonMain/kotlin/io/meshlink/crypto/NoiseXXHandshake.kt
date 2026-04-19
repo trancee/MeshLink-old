@@ -11,7 +11,7 @@ package io.meshlink.crypto
  * After 3 messages, both sides derive symmetric transport keys.
  * This is a pure state machine — no I/O, no threads, fully testable.
  */
-class NoiseXXHandshake private constructor(
+internal class NoiseXXHandshake private constructor(
     private val crypto: CryptoProvider,
     private val localStatic: CryptoKeyPair,
     private val isInitiator: Boolean,

@@ -31,7 +31,7 @@ package io.meshlink.wire
  * non-zero, other peers can skip the GATT handshake's PSM exchange and connect
  * directly via L2CAP. BLE dynamic PSMs are in the range 128–255 (fits in 1 byte).
  */
-object AdvertisementCodec {
+internal object AdvertisementCodec {
 
     const val SIZE = 16
     const val KEY_HASH_SIZE = 12
@@ -103,7 +103,7 @@ object AdvertisementCodec {
     }
 }
 
-data class AdvertisementPayload(
+internal data class AdvertisementPayload(
     val versionMajor: Int,
     val versionMinor: Int,
     val powerMode: Int,

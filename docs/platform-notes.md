@@ -102,7 +102,7 @@ val mesh = MeshLink(
 
 ```swift
 // MeshLinkFactory.shared.create() wires L2CAP automatically.
-// It calls IosBleTransport.openL2capChannel(peerId, psm) which
+// It calls AppleBleTransport.openL2capChannel(peerId, psm) which
 // bridges CBPeripheral.openL2CAPChannel to a Kotlin coroutine.
 let meshLink = MeshLinkFactory.shared.create(config: config)
 ```

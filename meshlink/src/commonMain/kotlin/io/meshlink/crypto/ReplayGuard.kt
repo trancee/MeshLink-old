@@ -6,7 +6,7 @@ package io.meshlink.crypto
  * Outbound: `advance()` returns the next counter (pre-increment).
  * Inbound: `check(counter)` returns true if the counter is fresh.
  */
-class ReplayGuard private constructor(
+internal class ReplayGuard private constructor(
     private var outboundCounter: ULong,
     private var highestSeen: ULong,
     private var windowBitmask: ULong,

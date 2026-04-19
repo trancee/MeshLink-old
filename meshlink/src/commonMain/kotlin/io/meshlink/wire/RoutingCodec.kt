@@ -7,7 +7,7 @@ import io.meshlink.wire.WireConstants.TYPE_UPDATE
 /**
  * Encode/decode for Babel Hello (0x03) and Update (0x04) wire messages.
  */
-object RoutingCodec {
+internal object RoutingCodec {
 
     private const val HELLO_SIZE = 1 + PEER_ID_SIZE + 2 // 15
     private const val UPDATE_SIZE = 1 + PEER_ID_SIZE + 2 + 2 + 32 // 49
@@ -63,12 +63,12 @@ object RoutingCodec {
     }
 }
 
-data class HelloMessage(
+internal data class HelloMessage(
     val sender: ByteArray,
     val seqNo: UShort,
 )
 
-data class UpdateMessage(
+internal data class UpdateMessage(
     val destination: ByteArray,
     val metric: UShort,
     val seqNo: UShort,

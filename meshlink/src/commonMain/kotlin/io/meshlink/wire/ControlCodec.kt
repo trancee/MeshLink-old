@@ -10,7 +10,7 @@ import io.meshlink.wire.WireConstants.TYPE_RESUME_REQUEST
  * Encode/decode for connection & control wire messages:
  * handshake (0x00), keepalive (0x01), nack (0x07), resume_request (0x08).
  */
-object ControlCodec {
+internal object ControlCodec {
 
     // handshake: type(1) + step(1) + noiseMessage(variable)
     private const val HANDSHAKE_HEADER_SIZE = 2
@@ -129,24 +129,24 @@ object ControlCodec {
     }
 }
 
-data class HandshakeMessage(
+internal data class HandshakeMessage(
     val step: UByte,
     val noiseMessage: ByteArray,
 )
 
-data class KeepaliveMessage(
+internal data class KeepaliveMessage(
     val flags: UByte,
     val timestampMillis: ULong,
     val extensions: List<TlvEntry> = emptyList(),
 )
 
-data class NackMessage(
+internal data class NackMessage(
     val messageId: ByteArray,
     val reason: NackReason = NackReason.UNKNOWN,
     val extensions: List<TlvEntry> = emptyList(),
 )
 
-data class ResumeRequestMessage(
+internal data class ResumeRequestMessage(
     val messageId: ByteArray,
     val bytesReceived: UInt,
     val extensions: List<TlvEntry> = emptyList(),
@@ -167,7 +167,7 @@ data class ResumeRequestMessage(
     }
 }
 
-enum class NackReason(val code: UByte) {
+internal enum class NackReason(val code: UByte) {
     UNKNOWN(0u),
     BUFFER_FULL(1u),
     UNKNOWN_DESTINATION(2u),

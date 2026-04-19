@@ -25,7 +25,7 @@ import io.meshlink.util.toKey
  * @param clock                   Wall-clock source (injectable for tests).
  * @param delayFn                 Suspending delay (injectable for tests).
  */
-class L2capManager(
+internal class L2capManager(
     private val channelFactory: suspend (peerId: ByteArray, psm: Int) -> L2capChannel? = { _, _ -> null },
     private val maxRetries: Int = 3,
     private val initialBackoffMillis: Long = 200L,

@@ -12,7 +12,7 @@ import io.meshlink.crypto.Sha256
  * When [redact] is false, the first 8 hex characters of the raw peer ID are
  * returned (the existing behaviour).
  */
-fun diagnosticPeerId(peerId: ByteArray, redact: Boolean): String {
+internal fun diagnosticPeerId(peerId: ByteArray, redact: Boolean): String {
     return if (redact) {
         // Security: hash peer ID so logs cannot be used for traffic analysis.
         val hash = Sha256.hash(peerId)
