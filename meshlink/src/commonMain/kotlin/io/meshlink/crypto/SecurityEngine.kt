@@ -347,6 +347,18 @@ internal class SecurityEngine(
     }
 
     /**
+     * Remove rotation timestamps for peers not in [activePeers].
+     * Prevents historical rotation timestamps from accumulating for
+     * peers that have disconnected without an explicit [clearPeer] call.
+     * Returns the number of stale entries evicted.
+     */
+    fun sweepStaleRotationTimestamps(activePeers: Set<ByteArrayKey>): Int {
+        val stale = lastRotationTimestampMillis.keys.filter { it !in activePeers }
+        for (key in stale) lastRotationTimestampMillis.remove(key)
+        return stale.size
+    }
+
+    /**
      * Clear peer session state (handshakes, session secrets, transport ciphers)
      * WITHOUT zeroizing local identity keys. Used during identity rotation where
      * the new keys must survive. (FIND-01)

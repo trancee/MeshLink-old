@@ -683,7 +683,7 @@ configuration recipes and incident response playbooks.
 | Code | Typical Severity | Alert Level | Description |
 |------|-----------------|-------------|-------------|
 | `DUPLICATE_IDENTITY` | WARN | 🔴 Critical | The same Ed25519 public key was observed from two different peer IDs (potential key theft or cloning). Log peer IDs, alert operator. |
-| `BLE_STACK_UNRESPONSIVE` | ERROR | 🔴 Critical | The BLE hardware stack is not responding. Requires recovery action (restart BLE subsystem). |
+| `BLE_STACK_UNRESPONSIVE` | ERROR | 🔴 Critical | The BLE hardware stack is not responding. Emitted when `transport.stopAll()` exceeds `STOP_TIMEOUT_MILLIS` during `MeshLink.stop()`. Requires recovery action (restart BLE subsystem). |
 | `DECRYPTION_FAILED` | WARN | 🔴 Critical | AEAD decryption authentication failed. Message was discarded. If sustained from one peer, investigate key compromise. |
 | `REPLAY_REJECTED` | WARN | 🟡 Threshold (> 10/min) | The replay guard rejected a message with a duplicate or out-of-window counter. |
 | `RATE_LIMIT_HIT` | WARN | 🟡 Threshold (> 5/min) | Outbound rate limit was triggered; message was dropped. |
@@ -732,6 +732,18 @@ data class MeshHealthSnapshot(
 | `relayBufferUtilization` | `Float` | `0f` | Relay (inbound) buffer usage as fraction of total capacity (0.0–1.0). |
 | `ownBufferUtilization` | `Float` | `0f` | Own-outbound buffer usage as fraction of total capacity (0.0–1.0). |
 | `relayQueueSize` | `Int` | `0` | Number of messages in the relay forwarding queue. |
+
+---
+
+## Exceptions
+
+### NonceExhaustedException
+
+`io.meshlink.crypto.NonceExhaustedException`
+
+Thrown when a `TransportCipher` nonce counter reaches `ULong.MAX_VALUE`. This is a controlled failure indicating the session must be rekeyed. Extends `IllegalStateException`.
+
+In practice, nonce exhaustion requires sending 2^64 frames on a single session, which is unreachable under normal operation. If encountered, destroy the session and re-handshake.
 
 ---
 

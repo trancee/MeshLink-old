@@ -129,6 +129,24 @@ internal class RateLimitPolicy(
         }
     }
 
+    // ── Cleanup ───────────────────────────────────────────────────
+
+    /**
+     * Sweep all owned rate limiters, evicting keys with no recent activity.
+     * Returns the total number of dormant keys evicted across all limiters.
+     * Call periodically from state-management paths.
+     */
+    fun sweepDormant(): Int {
+        var total = 0
+        sendLimiter?.let { total += it.sweepDormant() }
+        broadcastLimiter?.let { total += it.sweepDormant() }
+        handshakeLimiter?.let { total += it.sweepDormant() }
+        nackLimiter?.let { total += it.sweepDormant() }
+        neighborAggregateLimiter?.let { total += it.sweepDormant() }
+        senderNeighborLimiter?.let { total += it.sweepDormant() }
+        return total
+    }
+
     companion object {
         val BROADCAST_KEY = ByteArrayKey("broadcast".encodeToByteArray())
     }

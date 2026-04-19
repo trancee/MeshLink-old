@@ -1614,6 +1614,17 @@ stateDiagram-v2
 
 A GATT disconnect immediately transitions a peer to **disconnected** (strong signal), but the peer is NOT evicted until the sweep timer confirms no advertisements have been received within the timeout window.
 
+### Bounded-State Sweep Architecture
+
+All long-lived mutable maps in the engine have documented sweep paths to prevent unbounded memory growth. **MeshStateManager** orchestrates periodic cleanup via the sweep timer:
+
+1. **DeliveryPipeline** — Evicts delivery completion tombstones (→ 5min TTL), stale reverse-path caches, per-sender rate counts, and delivery states for gone peers
+2. **RoutingEngine** — Triggers peer eviction cascade: removes routing table entries for evicted peers, expires stale routes (→ 15min TTL)
+3. **CutThroughBuffer** — Evicts TTL-expired sessions and cleans dangling chunk state for absent recipients
+4. **RateLimiter / RateLimitPolicy** — Evicts dormant sender keys (no activity in 30min) and decays replay counters
+
+This design ensures the engine state remains bounded during the entire peer lifetime, constrained by BLE range rather than wall-clock time.
+
 ---
 
 ## 9. Platform Constraints

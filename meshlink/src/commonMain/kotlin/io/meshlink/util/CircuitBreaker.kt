@@ -6,7 +6,7 @@ internal class CircuitBreaker(
     private val cooldownMillis: Long,
     private val clock: () -> Long = { monotonicMillis() },
 ) {
-    private var failures = listOf<Long>()
+    private val failures = ArrayDeque<Long>()
     private var trippedAt: Long? = null
 
     fun allowAttempt(): Boolean {
@@ -15,7 +15,7 @@ internal class CircuitBreaker(
         if (trip != null) {
             return if (now - trip >= cooldownMillis) {
                 trippedAt = null
-                failures = emptyList()
+                failures.clear()
                 true
             } else {
                 false
@@ -26,9 +26,12 @@ internal class CircuitBreaker(
 
     fun recordFailure() {
         val now = clock()
-        val pruned = failures.filter { now - it <= windowMillis } + now
-        failures = pruned
-        if (pruned.size >= maxFailures) {
+        // Prune in place — oldest entries are at the front
+        while (failures.isNotEmpty() && now - failures.first() > windowMillis) {
+            failures.removeFirst()
+        }
+        failures.addLast(now)
+        if (failures.size >= maxFailures) {
             trippedAt = now
         }
     }
