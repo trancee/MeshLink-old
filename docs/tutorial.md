@@ -510,7 +510,7 @@ third peer as a relay and messages route through it transparently. See the
 
 ### Diagnostics
 
-MeshLink emits 22 diagnostic event codes for observability. See
+MeshLink emits 23 diagnostic event codes for observability. See
 [How to Monitor & Alert](how-to-monitor.md) for setup, alerting thresholds,
 and incident response, and the
 [API Reference § DiagnosticCode](api-reference.md#diagnosticcode) table.

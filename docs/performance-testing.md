@@ -1,6 +1,6 @@
-# Performance Testing Guide
+# How to Run Performance Tests
 
-This document covers how to run performance regression tests, verify budgets, and conduct profiling passes for the MeshLink library.
+This guide covers how to run performance regression tests, verify budgets, and conduct profiling passes for the MeshLink library.
 
 ---
 

@@ -3,6 +3,12 @@
 A practical guide for integrating MeshLink into your Android, iOS, or macOS
 application.
 
+> **Document type:** This is a practical **How-to Guide** — it shows how to
+> integrate MeshLink into your app. For a hands-on learning tutorial, start
+> with [Build Your First Mesh Chat](tutorial.md). For complete API details,
+> see the [API Reference](api-reference.md). For design rationale, see
+> [Design](design.md).
+
 ---
 
 ## Quick Start
@@ -190,34 +196,9 @@ configuration is needed.
 
 ### How Route Propagation Works
 
-When a peer discovers a new neighbor (via BLE advertisement):
-1. The peer sends a **Hello** message to the neighbor.
-2. The neighbor responds with **Update** messages for all known routes.
-3. Each Update carries the destination's public key for E2E encryption.
-4. Routes are accepted only if they pass the **feasibility condition**
-   (metric < feasibility distance), guaranteeing loop-freedom.
-
-If no proactive route exists when `send()` is called, a fallback route
-discovery floods a Hello to all neighbors, triggering Update responses
-that install the needed route (typically 1–3 seconds for ≤ 5 hops).
-
-```mermaid
-sequenceDiagram
-    participant A as Peer A
-    participant B as Peer B (relay)
-    participant C as Peer C
-
-    Note over A,B: A discovers B via BLE
-    A->>B: Hello (seqNo=1)
-    Note over B: New neighbor → send routes
-    B->>A: Update(dest=C, metric=1, key=C_pub)
-    Note over A: Route installed: C via B
-
-    A->>B: RoutedMessage(dest=C, encrypted)
-    B->>C: Forward (re-encrypted)
-    C-->>B: DeliveryACK
-    B-->>A: DeliveryACK
-```
+MeshLink uses Babel (RFC 8966) adapted for BLE. Routes are discovered
+automatically via Hello/Update messages. For the full routing architecture,
+see [Design § Mesh Routing](design.md#4-mesh-routing).
 
 ### Route Cache Tuning
 
@@ -338,14 +319,9 @@ val mesh = MeshLink(
 
 ### Encryption Layers
 
-| Layer               | Protocol    | Scope            | Purpose                            |
-|---------------------|-------------|------------------|------------------------------------|
-| Hop-by-hop          | Noise XX    | Per BLE link     | Session keys, mutual authentication, forward secrecy |
-| End-to-end          | Noise K     | Per message      | Sender-authenticated encryption with ephemeral keys  |
-
-**Noise XX** — automatic handshake on peer discovery producing ChaCha20-Poly1305
-session keys. **Noise K** — each unicast is sealed with an ephemeral X25519 key
-pair; ephemeral keys are discarded after use (per-message forward secrecy).
+MeshLink uses two encryption layers: **Noise XX** for hop-by-hop transport
+security and **Noise K** for end-to-end message confidentiality. For the
+full security architecture, see [Design § Security](design.md#5-security).
 
 ### Trust Modes
 
@@ -412,7 +388,7 @@ See [Threat Model](threat-model.md) for the full security analysis.
 
 ## Diagnostics & Monitoring
 
-MeshLink emits 22 diagnostic event codes for real-time observability. See
+MeshLink emits 23 diagnostic event codes for real-time observability. See
 [How to Monitor & Alert](how-to-monitor.md) for complete setup — diagnostic
 event collection, health snapshots, threshold-based alerting, memory
 management, and incident response playbooks.

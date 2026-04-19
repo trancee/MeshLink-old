@@ -63,6 +63,7 @@ Problem-oriented recipes. Jump to the section you need.
 | [How to Debug Mesh Issues](how-to-debug.md) | Diagnose common problems: messages not arriving, delivery ACKs missing, buffer pressure, encryption failures. |
 | [How to Test with VirtualMeshTransport](how-to-test.md) | Write automated tests using the in-memory BLE simulator — packet loss, latency, topology changes, multi-hop routing. |
 | [How to Implement a Custom Transport](how-to-custom-transport.md) | Replace BLE with WiFi Direct, TCP, or any other communication layer by implementing the `BleTransport` interface. |
+| [How to Run Performance Tests](performance-testing.md) | Run performance budget tests, profiling checklists, and CI integration for regression prevention. |
 
 ### 📖 Look Up (Reference)
 
@@ -73,6 +74,7 @@ Technical descriptions of the machinery. Use as a dictionary.
 | [API Reference](api-reference.md) | Complete public API surface: `MeshLinkApi`, `MeshLinkConfig` (50+ fields), model classes, diagnostics, extension points. |
 | [Wire Format Spec](wire-format-spec.md) | Byte-level binary protocol specification for all 12 message types, BLE advertisement payload, and Noise XX handshake payload. |
 | [Diagrams](diagrams.md) | 14 Mermaid diagrams: state machines, sequence diagrams, architecture overviews, message pipelines, wire format layouts. |
+| [Protocol Sequence Diagrams](protocol-diagrams.md) | Mermaid sequence diagrams for Noise XX handshake, Noise K encryption, and multi-hop message lifecycle. |
 | [Platform Notes](platform-notes.md) | Platform-specific BLE behavior: Android permissions, GATT quirks, iOS background limits, L2CAP wiring per platform. |
 | [Integration Test Scenarios](integration-tests.feature) | Gherkin specification of all 50+ integration tests — living documentation mapped 1:1 to test methods. |
 
