@@ -1,6 +1,6 @@
 [versions]
 kotlin = "2.3.20"
-agp = "9.1.1"
+agp = "9.2.0"
 detekt = "1.23.8"
 coroutines = "1.10.2"
 compose-bom = "2026.03.01"
