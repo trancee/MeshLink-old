@@ -118,7 +118,7 @@ jobs:
       # ── Upload reports ────────────────────────────────────────────────
       - name: Publish JUnit report
         if: success() || failure()
-        uses: mikepenz/action-junit-report@bccf2e31636835cf0874589931c4116687171386 # v6
+        uses: mikepenz/action-junit-report@3a81627bfac62268172037048872e8ebd4207e6d # v6
         with:
           report_paths: 'reports/android/junit-report.xml'
           check_name: 'Android E2E Results'
@@ -269,7 +269,7 @@ jobs:
       # ── Upload reports ────────────────────────────────────────────────
       - name: Publish JUnit report
         if: success() || failure()
-        uses: mikepenz/action-junit-report@bccf2e31636835cf0874589931c4116687171386 # v6
+        uses: mikepenz/action-junit-report@3a81627bfac62268172037048872e8ebd4207e6d # v6
         with:
           report_paths: 'reports/ios/junit-report.xml'
           check_name: 'iOS E2E Results'
