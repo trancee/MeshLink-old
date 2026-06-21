@@ -91,7 +91,7 @@ jobs:
 
       - name: Publish test report
         if: success() || failure()
-        uses: mikepenz/action-junit-report@bccf2e31636835cf0874589931c4116687171386 # v6
+        uses: mikepenz/action-junit-report@d9f48fc87bc235f7e214acf696ca5abc0a986f16 # v6
         with:
           report_paths: 'meshlink/build/test-results/jvmTest/**/*.xml'
           check_name: 'JVM Test Results'
@@ -213,7 +213,7 @@ jobs:
 
       - name: Publish test report
         if: success() || failure()
-        uses: mikepenz/action-junit-report@bccf2e31636835cf0874589931c4116687171386 # v6
+        uses: mikepenz/action-junit-report@d9f48fc87bc235f7e214acf696ca5abc0a986f16 # v6
         with:
           report_paths: 'meshlink/build/test-results/macosArm64Test/**/*.xml'
           check_name: 'macOS Test Results'
@@ -251,7 +251,7 @@ jobs:
 
       - name: Publish test report
         if: success() || failure()
-        uses: mikepenz/action-junit-report@bccf2e31636835cf0874589931c4116687171386 # v6
+        uses: mikepenz/action-junit-report@d9f48fc87bc235f7e214acf696ca5abc0a986f16 # v6
         with:
           report_paths: 'meshlink/build/test-results/jvmTest/**/*.xml'
           check_name: 'Performance Budget Results'
@@ -300,7 +300,7 @@ jobs:
 
       - name: Publish test report
         if: success() || failure()
-        uses: mikepenz/action-junit-report@bccf2e31636835cf0874589931c4116687171386 # v6
+        uses: mikepenz/action-junit-report@d9f48fc87bc235f7e214acf696ca5abc0a986f16 # v6
         with:
           report_paths: 'meshlink/build/test-results/linuxX64Test/**/*.xml'
           check_name: 'Linux Test Results'
